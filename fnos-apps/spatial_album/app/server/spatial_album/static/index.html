@@ -1,0 +1,2383 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>飞牛空间相册 — Spatial Album</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #090d14;
+      --surface: #121926;
+      --surface2: #1a2333;
+      --border: rgba(255, 255, 255, 0.11);
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.18);
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --err: #f87171;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --card-size: 178px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+      min-height: 100vh; user-select: none;
+    }
+    input, textarea { user-select: text; }
+
+    header {
+      position: sticky; top: 0; z-index: 25;
+      background: rgba(9, 13, 20, 0.92); backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--border); padding: 10px 18px;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+    .pill {
+      font-size: 11px; padding: 3px 10px; border-radius: 999px;
+      background: rgba(56, 189, 248, 0.14); color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.25); font-weight: 500;
+    }
+    nav { display: flex; gap: 6px; flex-wrap: wrap; }
+    button, select, input[type="text"] {
+      background: var(--surface2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 6px 11px; font-size: 13px; transition: border-color 0.12s, background 0.12s;
+    }
+    button, select { cursor: pointer; }
+    button:hover, select:hover { border-color: var(--accent); }
+    button.active { background: rgba(56, 189, 248, 0.22); border-color: var(--accent); color: #fff; font-weight: 600; }
+    button.primary { background: #0284c7; border-color: #38bdf8; color: #fff; font-weight: 600; }
+    button.danger { background: rgba(248, 113, 113, 0.16); border-color: rgba(248, 113, 113, 0.45); color: #fca5a5; }
+    button.danger:hover { background: rgba(248, 113, 113, 0.28); border-color: #f87171; }
+    button:disabled { opacity: 0.42; cursor: not-allowed; }
+    .btn-sm { padding: 4px 9px; font-size: 12px; }
+
+    main { max-width: 1560px; margin: 0 auto; padding: 14px 18px 96px; }
+    .pane { display: none; flex-direction: column; gap: 10px; }
+    .pane.active { display: flex; }
+
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .toolbar > select, .toolbar > input[type="text"] { max-width: 230px; }
+    .ro-notice {
+      display: none; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      padding: 8px 12px; border-radius: 10px; font-size: 12px;
+      background: rgba(251, 191, 36, 0.10); border: 1px solid rgba(251, 191, 36, 0.35); color: #fde68a;
+    }
+    .ro-notice.show { display: flex; }
+
+    .chips { display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+    .chip {
+      font-size: 12px; padding: 4px 11px; border-radius: 999px; background: var(--surface);
+      border: 1px solid var(--border); color: var(--muted); white-space: nowrap; cursor: pointer;
+    }
+    .chip.active { background: rgba(56, 189, 248, 0.22); border-color: var(--accent); color: #fff; font-weight: 600; }
+    .chk-lbl { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer; }
+    .size-wrap { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); margin-left: auto; }
+    .size-wrap input[type="range"] { width: 84px; accent-color: var(--accent); }
+
+    .grid {
+      position: relative;
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--card-size), 1fr)); gap: 10px;
+      min-height: 220px; padding: 4px 2px;
+    }
+    .grid.box-mode { cursor: crosshair; }
+    .day-header {
+      grid-column: 1 / -1; position: sticky; top: 57px; z-index: 10;
+      background: rgba(9, 13, 20, 0.96);
+      padding: 6px 4px; font-size: 13px; font-weight: 600; color: #cbd5e1;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .card {
+      position: relative; border-radius: 10px; overflow: hidden; background: var(--surface);
+      border: 1.5px solid var(--border); cursor: pointer; display: flex; flex-direction: column;
+      content-visibility: auto; contain-intrinsic-size: auto 215px; contain: layout style;
+      transition: border-color 0.1s ease;
+    }
+    .card:hover { border-color: var(--accent); }
+    .card.selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.45); background: #142235; }
+    .card.focused { outline: 2px solid rgba(255, 255, 255, 0.35); }
+    .card-thumb-wrap { position: relative; width: 100%; aspect-ratio: 1; background: #0c121e; overflow: hidden; }
+    .card-thumb-wrap img, .card-thumb-wrap video {
+      width: 100%; height: 100%; object-fit: cover; display: block;
+    }
+    .card-thumb-wrap video { position: absolute; inset: 0; pointer-events: none; }
+    .card-cap {
+      font-size: 11px; padding: 5px 8px; white-space: nowrap; overflow: hidden;
+      text-overflow: ellipsis; color: var(--muted); background: var(--surface);
+    }
+
+    .badges-tl { position: absolute; top: 6px; left: 6px; z-index: 3; display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+    .badges-tr { position: absolute; top: 6px; right: 6px; z-index: 3; display: flex; gap: 4px; align-items: center; }
+    .tag {
+      font-size: 10px; padding: 2px 6px; border-radius: 999px; font-weight: 600;
+      background: rgba(9, 13, 20, 0.86); border: 1px solid rgba(255, 255, 255, 0.18); color: #f1f5f9;
+    }
+    .tag.live { background: rgba(255, 255, 255, 0.90); color: #0f172a; border-color: #fff; letter-spacing: 0.3px; }
+    .tag.raw { color: var(--warn); border-color: rgba(251, 191, 36, 0.45); }
+    .tag.art { color: var(--ok); border-color: rgba(52, 211, 153, 0.45); }
+    .tag.ro { color: #fde68a; border-color: rgba(251, 191, 36, 0.4); }
+
+    .sel-box {
+      width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid rgba(255,255,255,0.85);
+      background: rgba(9, 13, 20, 0.68); display: flex; align-items: center; justify-content: center;
+      font-size: 12px; font-weight: 700; opacity: 0.72; transition: opacity 0.12s;
+    }
+    .card:hover .sel-box, .card.selected .sel-box, .select-active .sel-box { opacity: 1; }
+    .card.selected .sel-box { background: var(--accent); color: #090d14; border-color: var(--accent); }
+
+    .hover-actions {
+      display: none; gap: 4px;
+    }
+    .card:hover .hover-actions { display: flex; }
+    .icon-btn {
+      width: 24px; height: 24px; padding: 0; border-radius: 6px; font-size: 12px;
+      display: flex; align-items: center; justify-content: center;
+      background: rgba(9, 13, 20, 0.82); border: 1px solid rgba(255, 255, 255, 0.22);
+    }
+    .icon-btn.del:hover { background: rgba(239, 68, 68, 0.85); border-color: #f87171; color: #fff; }
+
+    /* Marquee box-select rectangle */
+    #marqueeBox {
+      position: fixed; z-index: 45; pointer-events: none; display: none;
+      border: 1.5px solid #38bdf8; background: rgba(56, 189, 248, 0.18); border-radius: 4px;
+      box-shadow: inset 0 0 12px rgba(56, 189, 248, 0.25);
+    }
+
+    /* Floating Drop-to-Trash zone while dragging cards */
+    #dropTrashZone {
+      position: fixed; bottom: 22px; right: 24px; z-index: 48;
+      padding: 16px 26px; border-radius: 16px;
+      background: rgba(30, 12, 16, 0.94); border: 2px dashed rgba(248, 113, 113, 0.65);
+      color: #fecaca; font-weight: 600; font-size: 14px;
+      display: none; align-items: center; gap: 10px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65); backdrop-filter: blur(14px);
+      transition: transform 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+    }
+    #dropTrashZone.visible { display: flex; }
+    #dropTrashZone.over {
+      background: rgba(220, 38, 38, 0.92); border-color: #fff; color: #fff; transform: scale(1.06);
+    }
+
+    /* Batch floating bar */
+    .batch-bar {
+      position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 35;
+      background: rgba(16, 23, 36, 0.96); backdrop-filter: blur(16px);
+      border: 1px solid var(--accent); border-radius: 14px; padding: 9px 15px;
+      display: none; align-items: center; gap: 8px; flex-wrap: wrap;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65); max-width: calc(100vw - 24px);
+    }
+    .batch-bar.open { display: flex; }
+    .sentinel { grid-column: 1 / -1; text-align: center; padding: 16px; color: var(--muted); font-size: 12px; }
+
+    /* Honeyview-style Fullscreen Lightbox */
+    .hv-viewer {
+      position: fixed; inset: 0; z-index: 60;
+      background: rgba(6, 9, 14, 0.97); backdrop-filter: blur(10px);
+      display: none; flex-direction: column;
+    }
+    .hv-viewer.open { display: flex; }
+    .hv-topbar {
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+      padding: 8px 14px; background: rgba(13, 18, 28, 0.92);
+      border-bottom: 1px solid var(--border); font-size: 13px;
+    }
+    .hv-title-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .hv-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 340px; }
+    .hv-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+    .hv-stage {
+      position: relative; flex: 1; overflow: hidden; display: flex; align-items: center; justify-content: center;
+      background: radial-gradient(circle at center, #111722 0%, #06090e 100%);
+    }
+    .hv-canvas-wrap {
+      position: relative; display: flex; align-items: center; justify-content: center;
+      transform-origin: center center; transition: transform 0.08s ease-out;
+      max-width: 100%; max-height: 100%; cursor: zoom-in;
+    }
+    .hv-canvas-wrap.zoomed { cursor: grab; transition: none; }
+    .hv-canvas-wrap.dragging { cursor: grabbing; transition: none; }
+    .hv-canvas-wrap img {
+      max-width: 96vw; max-height: calc(100vh - 150px); object-fit: contain; display: block;
+      box-shadow: 0 12px 48px rgba(0, 0, 0, 0.7); pointer-events: none;
+    }
+    .hv-canvas-wrap.fit-1to1 img { max-width: none; max-height: none; }
+    .hv-canvas-wrap video {
+      position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;
+      display: none; pointer-events: none; background: #000;
+    }
+    .hv-canvas-wrap video.playing { display: block; }
+
+    .hv-edge-nav {
+      position: absolute; top: 50%; transform: translateY(-50%); z-index: 4;
+      width: 52px; height: 96px; border-radius: 12px; font-size: 28px;
+      background: rgba(15, 23, 42, 0.35); border: 1px solid rgba(255,255,255,0.10);
+      color: rgba(255,255,255,0.75); display: flex; align-items: center; justify-content: center;
+      opacity: 0.45; transition: opacity 0.15s, background 0.15s;
+    }
+    .hv-edge-nav:hover { opacity: 1; background: rgba(15, 23, 42, 0.85); border-color: var(--accent); color: #fff; }
+    .hv-edge-prev { left: 14px; }
+    .hv-edge-next { right: 14px; }
+
+    .hv-live-pill {
+      position: absolute; top: 14px; left: 16px; z-index: 5;
+      display: none; align-items: center; gap: 6px;
+      padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 700;
+      background: rgba(255, 255, 255, 0.90); color: #0f172a; border: none;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.4);
+    }
+    .hv-live-pill.show { display: inline-flex; }
+    .hv-live-pill.active { background: #38bdf8; color: #082f49; }
+
+    /* Honeyview EXIF HUD overlay */
+    .hv-exif-hud {
+      position: absolute; bottom: 16px; left: 16px; z-index: 5;
+      background: rgba(11, 15, 23, 0.88); backdrop-filter: blur(10px);
+      border: 1px solid rgba(255,255,255,0.16); border-radius: 10px;
+      padding: 10px 14px; font-size: 12px; line-height: 1.6; max-width: 520px;
+      display: none; user-select: text; cursor: text;
+    }
+    .hv-exif-hud.open { display: block; }
+    .hv-exif-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; user-select: none; }
+    .hv-exif-actions a, .hv-city-filter {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 3px 9px; border-radius: 6px; font-size: 11px;
+      background: #172133; color: var(--text); border: 1px solid var(--border);
+      text-decoration: none; cursor: pointer;
+    }
+    .hv-exif-actions a:hover, .hv-city-filter:hover { border-color: var(--accent); background: #1e293b; }
+    .meta, .modal-box, .card-cap { user-select: text; }
+    .hv-img-err {
+      display: none; flex-direction: column; align-items: center; gap: 10px;
+      padding: 24px; border-radius: 12px; background: rgba(19, 26, 38, 0.9);
+      border: 1px solid rgba(248, 113, 113, 0.4); text-align: center; max-width: 440px;
+    }
+    .hv-img-err.show { display: flex; }
+    .hv-links-hud {
+      position: absolute; bottom: 16px; right: 16px; z-index: 5;
+      display: flex; gap: 6px; flex-wrap: wrap; max-width: 420px; justify-content: flex-end;
+    }
+
+    /* Bottom Thumbnail Filmstrip */
+    .hv-filmstrip {
+      height: 76px; background: rgba(10, 14, 22, 0.96); border-top: 1px solid var(--border);
+      display: flex; align-items: center; gap: 6px; padding: 6px 14px; overflow-x: auto;
+    }
+    .hv-strip-item {
+      position: relative; flex: 0 0 58px; height: 58px; border-radius: 6px; overflow: hidden;
+      border: 2px solid transparent; opacity: 0.58; cursor: pointer; background: #0c121e;
+    }
+    .hv-strip-item:hover { opacity: 0.92; }
+    .hv-strip-item.active { border-color: var(--accent); opacity: 1; transform: scale(1.06); }
+    .hv-strip-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .hv-strip-dot {
+      position: absolute; bottom: 2px; right: 2px; font-size: 9px; padding: 0 3px;
+      border-radius: 3px; background: rgba(0,0,0,0.75); color: #fff;
+    }
+
+    /* Artifact detail modal */
+    .modal {
+      position: fixed; inset: 0; z-index: 65; background: rgba(5, 8, 14, 0.90); backdrop-filter: blur(8px);
+      display: none; align-items: center; justify-content: center; padding: 20px;
+    }
+    .modal.open { display: flex; }
+    .modal-box {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+      max-width: 1120px; width: 100%; max-height: 94vh; overflow-y: auto; padding: 16px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .modal-media {
+      display: flex; align-items: center; justify-content: center;
+      background: #070a10; border-radius: 10px; height: 64vh; min-height: 360px; overflow: hidden;
+    }
+    .modal-media img, .modal-media video { max-width: 100%; max-height: 100%; object-fit: contain; }
+    .modal-media iframe { width: 100%; height: 100%; border: none; display: block; background: #070a10; }
+
+    .list-box { display: flex; flex-direction: column; gap: 8px; }
+    .row-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+      padding: 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+    }
+    .meta { color: var(--muted); font-size: 12px; }
+    .links { display: flex; flex-wrap: wrap; gap: 6px; }
+    .links a, .links button.art-pill {
+      font-size: 12px; color: var(--accent); text-decoration: none;
+      background: rgba(56, 189, 248, 0.14); padding: 4px 10px; border-radius: 6px;
+      border: 1px solid rgba(56, 189, 248, 0.35); cursor: pointer;
+    }
+    .links button.art-pill:hover { background: rgba(56, 189, 248, 0.25); }
+
+    /* Toast with Undo */
+    #toastHost {
+      position: fixed; top: 68px; right: 18px; z-index: 80;
+      display: flex; flex-direction: column; gap: 8px; max-width: 440px;
+    }
+    .toast {
+      background: rgba(16, 23, 36, 0.96); border: 1px solid var(--accent); border-radius: 12px;
+      padding: 10px 14px; font-size: 13px; box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .toast.warn { border-color: var(--warn); color: #fde68a; }
+    .toast.err { border-color: var(--err); color: #fecaca; }
+
+    /* Keyboard shortcut help popover */
+    .kbd {
+      display: inline-block; padding: 1px 6px; font-size: 11px; border-radius: 4px;
+      background: var(--surface2); border: 1px solid var(--border); font-family: monospace; color: #f8fafc;
+    }
+    .help-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; font-size: 12px; }
+
+    /* Duplicates Inspector & Cleaner Styles */
+    .dup-summary-banner {
+      display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 6px;
+    }
+    .dup-summary-item {
+      flex: 1; min-width: 140px; background: var(--surface); border: 1.5px solid var(--border);
+      border-radius: 10px; padding: 10px 14px; display: flex; flex-direction: column; gap: 4px;
+    }
+    .dup-summary-item.highlight {
+      border-color: rgba(52, 211, 153, 0.45); background: rgba(52, 211, 153, 0.06);
+    }
+    .dup-summary-num { font-size: 20px; font-weight: 700; color: #f1f5f9; }
+    .dup-summary-item.highlight .dup-summary-num { color: #34d399; }
+    .dup-summary-lbl { font-size: 11px; color: var(--muted); }
+
+    .dup-group-card {
+      background: var(--surface); border: 1.5px solid var(--border); border-radius: 12px;
+      padding: 12px 16px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .dup-group-header {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      padding-bottom: 8px; border-bottom: 1px solid var(--border);
+    }
+    .dup-group-title {
+      display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; color: #f1f5f9;
+    }
+    .dup-group-meta {
+      font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 12px;
+    }
+    .dup-photos-row {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px;
+    }
+    .dup-item-card {
+      position: relative; background: #0c121e; border: 1.5px solid var(--border); border-radius: 10px;
+      overflow: hidden; display: flex; flex-direction: column; cursor: pointer; transition: all 0.15s ease;
+    }
+    .dup-item-card:hover { border-color: var(--accent); }
+    .dup-item-card.is-keep {
+      border-color: rgba(52, 211, 153, 0.55);
+    }
+    .dup-item-card.is-redundant {
+      border-color: rgba(248, 113, 113, 0.35);
+    }
+    .dup-item-card.selected {
+      border-color: #f87171; box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.5); background: rgba(248, 113, 113, 0.08);
+    }
+    .dup-badge {
+      font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px; letter-spacing: 0.2px;
+    }
+    .dup-badge.keep {
+      background: rgba(16, 185, 129, 0.90); color: #fff;
+    }
+    .dup-badge.copy {
+      background: rgba(239, 68, 68, 0.90); color: #fff;
+    }
+    .dup-item-info {
+      padding: 8px 10px; font-size: 11px; display: flex; flex-direction: column; gap: 3px;
+      background: var(--surface); color: var(--muted);
+    }
+    .dup-item-name {
+      font-weight: 600; color: #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .dup-item-path {
+      font-size: 10px; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>📸 飞牛空间相册</span>
+      <span class="pill" id="statsPill">加载中...</span>
+    </div>
+    <nav>
+      <button class="active" data-tab="photos">📷 相册浏览</button>
+      <button data-tab="duplicates" id="navDupsBtn">📑 查重清理</button>
+      <button data-tab="artifacts">🧊 3D 与视频成品</button>
+      <button data-tab="trash" id="navTrashBtn">🗑️ 回收站</button>
+      <button data-tab="libs">⚙️ 目录与磁盘</button>
+    </nav>
+  </header>
+
+  <main>
+    <section class="pane active" id="pane-photos">
+      <div class="ro-notice" id="roNoticeBanner">
+        <span id="roNoticeText"></span>
+        <button class="btn-sm" id="roNoticeHideBtn">知道了</button>
+      </div>
+
+      <div class="toolbar">
+        <select id="albumSelect"><option value="all">全部照片</option></select>
+        <button id="newAlbumBtn">+ 新建相册</button>
+        <select id="monthSelect"><option value="">全部时间</option></select>
+        <select id="locationSelect"><option value="">📍 全部地点</option></select>
+        <input id="searchInput" type="text" placeholder="搜索文件名 / 地点 / 相机 / 路径..." />
+        <button id="searchBtn">搜索</button>
+        <label class="chk-lbl" title="同一目录下已有 JPG/HEIC/PNG 时，自动隐藏同名 .ORF/.DNG 等 RAW 文件">
+          <input id="hideRawChk" type="checkbox" checked />
+          <span>隐藏同名 RAW</span>
+        </label>
+        <button id="onlyLiveBtn" title="筛选苹果 iPhone Live 实况照片">◉ 只看 Live 图</button>
+        <button id="only3dBtn" title="仅显示已关联 3D 模型或视频的作品">🧊 只看 3D</button>
+        <button id="boxSelectBtn" title="开启后在相册网格内直接左键拖拽框选多张照片">⛶ 鼠标框选</button>
+        <button id="selectModeBtn">☑️ 多选</button>
+        <label class="chk-lbl" id="directPermanentDeleteWrap" title="开启后按 Delete / 拖入回收站将跳过回收站直接永久物理删除（不可撤销）" style="border:1px solid rgba(248,113,113,0.35);padding:4px 8px;border-radius:8px;color:#fca5a5;">
+          <input id="directPermanentDeleteChk" type="checkbox" />
+          <span>🔥 直接彻底删除</span>
+        </label>
+        <button id="helpBtn" title="查看快捷按键与操作技巧">⌨️ 快捷键</button>
+        <div class="size-wrap" title="调整缩略图大小">
+          <span>🔍</span>
+          <input id="gridSizeRange" type="range" min="130" max="260" step="10" value="178" />
+        </div>
+      </div>
+
+      <div class="chips" id="yearChips"></div>
+      <div class="chips" id="locationChips" style="display:none;"></div>
+      <div class="grid" id="photoGrid"></div>
+    </section>
+
+    <section class="pane" id="pane-duplicates">
+      <div class="dup-summary-banner" id="dupSummaryBanner">
+        <div class="dup-summary-item">
+          <span class="dup-summary-num" id="dupStatGroups">0</span>
+          <span class="dup-summary-lbl">发现重复组</span>
+        </div>
+        <div class="dup-summary-item">
+          <span class="dup-summary-num" id="dupStatFiles">0</span>
+          <span class="dup-summary-lbl">冗余副本照片</span>
+        </div>
+        <div class="dup-summary-item highlight">
+          <span class="dup-summary-num" id="dupStatBytes">0 MB</span>
+          <span class="dup-summary-lbl">可释放存储空间</span>
+        </div>
+        <div class="dup-summary-item" id="dupUnhashedItem" style="display:none;">
+          <span class="dup-summary-num" id="dupStatUnhashed">0</span>
+          <span class="dup-summary-lbl">未哈希碰撞项</span>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <select id="dupKindSelect">
+          <option value="all">全部重复 (MD5完全一致 + 衍生副本命名)</option>
+          <option value="exact">仅内容完全相同 (MD5 / 大小)</option>
+          <option value="name_copy">仅衍生副本命名 (_2 / 副本 / (1))</option>
+        </select>
+        <button class="primary" id="dupAutoSelectBtn">✨ 智能勾选全部冗余副本</button>
+        <button id="dupScanBtn" title="扫描计算相同大小文件的快速内容哈希">⚡ 立即扫描哈希</button>
+        <button id="dupRefreshBtn">🔄 刷新</button>
+        <span class="meta" id="dupScanStatusText" style="margin-left:auto;"></span>
+      </div>
+
+      <div id="dupGroupsContainer" style="display:flex;flex-direction:column;gap:14px;"></div>
+      <div id="dupSentinel" class="sentinel" style="display:none;">正在加载更多重复项...</div>
+    </section>
+
+    <section class="pane" id="pane-artifacts">
+      <div class="toolbar">
+        <select id="artKindSelect">
+          <option value="">全部生成产物</option>
+          <option value="model_3d">3D 高斯模型 (.ply)</option>
+          <option value="video_export">剪辑视频 / GIF 导出</option>
+        </select>
+        <input id="artSearchInput" type="text" placeholder="搜索标题 / 原图 / 方法..." />
+        <button id="artRefreshBtn">🔄 刷新</button>
+      </div>
+      <div class="grid" id="artGrid"></div>
+    </section>
+
+    <section class="pane" id="pane-trash">
+      <div class="toolbar">
+        <span class="meta">移入回收站的照片可随时点击单张或批量还原。注：若所在磁盘为只读挂载，清空时会保留待删路径清单，磁盘恢复可写后可一键补删源文件。</span>
+        <button id="trashRestoreAllBtn">↩️ 全部还原</button>
+        <button class="danger" id="trashPurgeAllBtn">🔥 清空回收站</button>
+      </div>
+      <div class="ro-notice" id="pendingRoBar">
+        <span id="pendingRoText"></span>
+        <div class="toolbar">
+          <button class="danger btn-sm" id="pendingRoExecBtn">🧹 补删磁盘源文件</button>
+          <button class="btn-sm" id="pendingRoClearBtn">忽略清空清单</button>
+        </div>
+      </div>
+      <div class="grid" id="trashGrid"></div>
+    </section>
+
+    <section class="pane" id="pane-libs">
+      <div class="toolbar">
+        <input id="libLabelInput" type="text" placeholder="目录名称 (如: 相机备份)" />
+        <input id="libPathInput" type="text" placeholder="NAS 本地目录路径 (如 /vol00/...)" style="min-width:300px;" />
+        <button class="primary" id="libAddBtn">添加目录</button>
+        <button id="rescanBtn">🔄 立即全量扫描</button>
+      </div>
+      <div class="meta" id="scanMsg"></div>
+      <div class="list-box" id="libList"></div>
+    </section>
+  </main>
+
+  <div id="marqueeBox"></div>
+  <div id="dropTrashZone">🗑️ 松开鼠标移入回收站（含同名 RAW / Live）</div>
+  <div id="toastHost"></div>
+
+  <div class="batch-bar" id="batchBar">
+    <span id="batchCountLabel" style="font-weight:600;font-size:13px;">已选 0 张</span>
+    <button class="btn-sm" id="batchSelectVisibleBtn">全选已加载 (Ctrl+A)</button>
+    <button class="btn-sm" id="batchClearSelBtn">取消 (Esc)</button>
+    <button class="btn-sm" id="batchStarBtn">⭐ 收藏</button>
+    <button class="btn-sm" id="batchAddAlbumBtn">📂 加入相册</button>
+    <label class="chk-lbl">
+      <input id="deleteRawCompanionChk" type="checkbox" checked />
+      <span>连带同名 RAW / Live</span>
+    </label>
+    <button class="danger btn-sm" id="batchDeleteBtn">🗑️ 删除 (Del)</button>
+    <button class="danger btn-sm" id="batchPermDeleteBtn" title="跳过回收站直接从磁盘物理销毁">🔥 彻底删除 (Shift+Del)</button>
+  </div>
+
+  <div class="batch-bar" id="dupBatchBar" style="display:none;">
+    <span id="dupBatchCountLabel" style="font-weight:600;font-size:13px;">已选 0 张副本</span>
+    <button class="btn-sm" id="dupSelectAllRedundantBtn">✨ 勾选全部冗余副本</button>
+    <button class="btn-sm" id="dupClearSelBtn">取消选择</button>
+    <button class="primary btn-sm" id="dupTrashBtn">🗑️ 移入回收站</button>
+    <button class="danger btn-sm" id="dupPermanentBtn">🔥 永久彻底删除</button>
+  </div>
+
+  <!-- Honeyview-inspired Fullscreen Photo & Live Photo Viewer -->
+  <div class="hv-viewer" id="hvViewer">
+    <div class="hv-topbar">
+      <div class="hv-title-wrap">
+        <span class="hv-title" id="hvTitle">照片</span>
+        <span class="pill" id="hvZoomBadge">适应窗口</span>
+      </div>
+      <div class="hv-controls">
+        <label class="chk-lbl" title="打开 Live 实况图时自动播放短片"><input id="hvAutoLiveChk" type="checkbox" checked /> 实况自动播</label>
+        <button class="btn-sm" id="hvWheelModeBtn" title="Honeyview 鼠标滚轮习惯切换">🖱 滚轮: 切换上下张</button>
+        <button class="btn-sm" id="hvFitBtn" title="1 / 双击画面切换">适应 / 1:1</button>
+        <button class="btn-sm" id="hvRotLBtn" title="逆时针旋转 (Q)">↺</button>
+        <button class="btn-sm" id="hvRotRBtn" title="顺时针旋转 (E)">↻</button>
+        <button class="btn-sm" id="hvInfoBtn" title="EXIF 信息 HUD (I)">ℹ️ 信息</button>
+        <button class="btn-sm" id="hvStarBtn" title="星标收藏 (S)">⭐ 收藏</button>
+        <button class="danger btn-sm" id="hvDelBtn" title="删除并看下一张 (Del / Backspace)">🗑️ 删除 (Del)</button>
+        <button class="danger btn-sm" id="hvPermDelBtn" title="跳过回收站直接彻底删除原文件 (Shift+Del)">🔥 彻底删 (Shift+Del)</button>
+        <button class="btn-sm" id="hvCloseBtn" title="关闭 (Esc)">✕ 关闭</button>
+      </div>
+    </div>
+    <div class="hv-stage" id="hvStage">
+      <button class="hv-live-pill" id="hvLivePill" title="按 L 或 Space 播放/暂停 Live 实况">◉ LIVE</button>
+      <button class="hv-edge-nav hv-edge-prev" id="hvPrevBtn" title="上一张 (←)">‹</button>
+      <div class="hv-canvas-wrap" id="hvCanvasWrap">
+        <img id="hvImg" alt="预览大图" />
+        <video id="hvLiveVideo" playsinline preload="auto"></video>
+      </div>
+      <div class="hv-img-err" id="hvImgErr">
+        <div style="font-size:15px;font-weight:600;color:#fca5a5;">⚠️ 原图数据损坏或格式无法解码预览</div>
+        <div class="meta" id="hvImgErrDetail">文件可能来自受损扇区或 0 字节文件，可复制路径排查或按 Del 清理。</div>
+        <div class="toolbar">
+          <button class="btn-sm" id="hvErrCopyBtn">📋 复制文件路径</button>
+          <button class="danger btn-sm" id="hvErrDelBtn">🗑️ 直接删除 (Del)</button>
+        </div>
+      </div>
+      <button class="hv-edge-nav hv-edge-next" id="hvNextBtn" title="下一张 (→)">›</button>
+      <div class="hv-exif-hud" id="hvExifHud"></div>
+      <div class="hv-links-hud links" id="hvLinksHud"></div>
+    </div>
+    <div class="hv-filmstrip" id="hvFilmstrip"></div>
+  </div>
+
+  <!-- Artifact preview modal -->
+  <div class="modal" id="artModal">
+    <div class="modal-box">
+      <div class="toolbar" style="justify-content:space-between;">
+        <strong id="artModalTitle">产物详情</strong>
+        <div class="toolbar" id="artModalModes"></div>
+        <button id="artModalCloseBtn">✕ 关闭</button>
+      </div>
+      <div class="modal-media" id="artModalMedia"></div>
+      <div class="meta" id="artModalMeta"></div>
+      <div class="links" id="artModalLinks"></div>
+    </div>
+  </div>
+
+  <!-- Keyboard shortcuts help modal -->
+  <div class="modal" id="helpModal">
+    <div class="modal-box" style="max-width:740px;">
+      <div class="toolbar" style="justify-content:space-between;">
+        <strong>⌨️ 快捷操作与 Honeyview 交互指南</strong>
+        <button id="helpCloseBtn">✕ 关闭</button>
+      </div>
+      <div class="help-grid">
+        <div><span class="kbd">Delete</span> / <span class="kbd">Backspace</span><br/><span class="meta">移入回收站（可用 Ctrl+Z 撤销）；若勾选「🔥 直接彻底删除」则直接销毁原文件</span></div>
+        <div><span class="kbd">Shift + Delete</span> / <span class="kbd">Shift + Backspace</span><br/><span class="meta">跳过回收站，二次确认后直接从 NAS 磁盘永久物理删除（含关联 RAW / Live）</span></div>
+        <div><span class="kbd">Ctrl + Z</span><br/><span class="meta">立即撤销刚才的回收站删除（从回收站恢复）</span></div>
+        <div><span class="kbd">鼠标拖拽框选</span> / <span class="kbd">Shift+点击</span><br/><span class="meta">从空白隙拉框或点「⛶ 鼠标框选」连选多张照片</span></div>
+        <div><span class="kbd">鼠标拖卡至右下角🗑️</span><br/><span class="meta">拖动任意单张或多选照片直接丢进右下角回收站</span></div>
+        <div><span class="kbd">←</span> / <span class="kbd">→</span> / <span class="kbd">鼠标滚轮</span><br/><span class="meta">看图极速切图（顶栏可把滚轮切换为放大/缩小）</span></div>
+        <div><span class="kbd">L</span> / <span class="kbd">Space</span> / <span class="kbd">鼠标悬停</span><br/><span class="meta">播放苹果 iPhone Live 实况动图（带音频，自动回落静音）</span></div>
+        <div><span class="kbd">1</span> / <span class="kbd">双击画面</span><br/><span class="meta">在「适应窗口」与「100% 原图像素」间切换，放大后可拖拽平移</span></div>
+        <div><span class="kbd">I</span> · <span class="kbd">S</span> · <span class="kbd">Q</span>/<span class="kbd">E</span><br/><span class="meta">开关 EXIF 悬浮面板 · 星标收藏 · 预览顺/逆时针旋转 90°</span></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  (() => {
+    const $ = id => document.getElementById(id);
+    const statsPill = $('statsPill');
+    const navTrashBtn = $('navTrashBtn');
+    const roNoticeBanner = $('roNoticeBanner');
+    const roNoticeText = $('roNoticeText');
+    const albumSelect = $('albumSelect');
+    const monthSelect = $('monthSelect');
+    const locationSelect = $('locationSelect');
+    const locationChips = $('locationChips');
+    const searchInput = $('searchInput');
+    const hideRawChk = $('hideRawChk');
+    const onlyLiveBtn = $('onlyLiveBtn');
+    const only3dBtn = $('only3dBtn');
+    const boxSelectBtn = $('boxSelectBtn');
+    const selectModeBtn = $('selectModeBtn');
+    const gridSizeRange = $('gridSizeRange');
+    const yearChips = $('yearChips');
+    const photoGrid = $('photoGrid');
+    const marqueeBox = $('marqueeBox');
+    const dropTrashZone = $('dropTrashZone');
+    const toastHost = $('toastHost');
+    const batchBar = $('batchBar');
+    const batchCountLabel = $('batchCountLabel');
+    const deleteRawCompanionChk = $('deleteRawCompanionChk');
+    const directPermanentDeleteChk = $('directPermanentDeleteChk');
+    const directPermanentDeleteWrap = $('directPermanentDeleteWrap');
+    const artGrid = $('artGrid');
+    const trashGrid = $('trashGrid');
+    const libList = $('libList');
+    const scanMsg = $('scanMsg');
+
+    // Honeyview Viewer elements
+    const hvViewer = $('hvViewer');
+    const hvTitle = $('hvTitle');
+    const hvZoomBadge = $('hvZoomBadge');
+    const hvAutoLiveChk = $('hvAutoLiveChk');
+    const hvWheelModeBtn = $('hvWheelModeBtn');
+    const hvStage = $('hvStage');
+    const hvCanvasWrap = $('hvCanvasWrap');
+    const hvImg = $('hvImg');
+    const hvImgErr = $('hvImgErr');
+    const hvImgErrDetail = $('hvImgErrDetail');
+    const hvLiveVideo = $('hvLiveVideo');
+    const hvLivePill = $('hvLivePill');
+    const hvExifHud = $('hvExifHud');
+    const hvLinksHud = $('hvLinksHud');
+    const hvFilmstrip = $('hvFilmstrip');
+    const hvInfoBtn = $('hvInfoBtn');
+    const hvStarBtn = $('hvStarBtn');
+
+    const artModal = $('artModal');
+    const helpModal = $('helpModal');
+
+    const navDupsBtn = $('navDupsBtn');
+    const dupKindSelect = $('dupKindSelect');
+    const dupAutoSelectBtn = $('dupAutoSelectBtn');
+    const dupScanBtn = $('dupScanBtn');
+    const dupRefreshBtn = $('dupRefreshBtn');
+    const dupGroupsContainer = $('dupGroupsContainer');
+    const dupSentinel = $('dupSentinel');
+    const dupBatchBar = $('dupBatchBar');
+    const dupBatchCountLabel = $('dupBatchCountLabel');
+    const dupSelectAllRedundantBtn = $('dupSelectAllRedundantBtn');
+    const dupClearSelBtn = $('dupClearSelBtn');
+    const dupTrashBtn = $('dupTrashBtn');
+    const dupPermanentBtn = $('dupPermanentBtn');
+
+    const st = {
+      tab: 'photos',
+      albumId: 'all',
+      yearMonth: '',
+      location: '',
+      query: '',
+      hideRaw: true,
+      onlyLive: false,
+      only3d: false,
+      boxMode: false,
+      selectMode: false,
+      offset: 0,
+      limit: 60,
+      hasMore: false,
+      loading: false,
+      total: 0,
+      photos: [],
+      cardsById: new Map(),
+      renderedSelected: new Set(),
+      loadedViewCache: new Set(),
+      preloadTimer: null,
+      liveAutoTimer: null,
+      artAbort: null,
+      statsTimer: null,
+      filmstripLen: -1,
+      filmstripActiveIdx: -1,
+      lastDayKey: null,
+      sentinel: null,
+      selectedIds: new Set(),
+      dupsKind: 'all',
+      dupsOffset: 0,
+      dupsLimit: 20,
+      dupsGroups: [],
+      dupsSelectedIds: new Set(),
+      dupsLoading: false,
+      dupsHasMore: false,
+      lastClickedIdx: -1,
+      hoveredPid: null,
+      lastDeletedUndo: null,
+      wheelMode: 'nav', // 'nav' | 'zoom' (Honeyview toggle!)
+      lbIdx: -1,
+      scale: 1,
+      tx: 0,
+      ty: 0,
+      rot: 0,
+      fit1to1: false,
+      exifHudOpen: true,
+      draggingIds: [],
+      roNoticeDismissed: false,
+    };
+
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+    async function copyText(text, label = '内容') {
+      const val = String(text ?? '');
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(val);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = val;
+          ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+        }
+        showToast(`已复制${label}：${val}`, 'info', 2800);
+      } catch (err) {
+        showToast(`复制失败，请手动选中文本复制 (${err.message})`, 'warn', 4000);
+      }
+    }
+
+    async function apiJson(url, opts = {}) {
+      const res = await fetch(url, opts);
+      let data = {};
+      try { data = await res.json(); } catch {}
+      if (!res.ok) {
+        const msg = data.detail || `请求失败 (${res.status} ${res.statusText})`;
+        showToast(msg, 'err', 6500);
+        throw new Error(msg);
+      }
+      return data;
+    }
+
+    function showToast(message, kind = 'info', durationMs = 6000, undoAction = null) {
+      const el = document.createElement('div');
+      el.className = `toast ${kind === 'warn' ? 'warn' : (kind === 'err' ? 'err' : '')}`;
+      const txt = document.createElement('span');
+      txt.textContent = message;
+      el.appendChild(txt);
+      if (undoAction) {
+        const btn = document.createElement('button');
+        btn.className = 'btn-sm primary';
+        btn.textContent = '↩️ 撤销 (Ctrl+Z)';
+        btn.onclick = async () => {
+          btn.disabled = true;
+          await undoAction();
+          el.remove();
+        };
+        el.appendChild(btn);
+      }
+      toastHost.appendChild(el);
+      setTimeout(() => el.remove(), durationMs);
+    }
+
+    document.querySelectorAll('nav button[data-tab]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        st.tab = btn.dataset.tab;
+        document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b === btn));
+        document.querySelectorAll('main .pane').forEach(p => p.classList.toggle('active', p.id === `pane-${st.tab}`));
+        if (st.tab === 'photos' && !st.photos.length) initPhotosView();
+        if (st.tab === 'duplicates') loadDuplicates(true);
+        if (st.tab === 'artifacts') loadArtifacts();
+        if (st.tab === 'trash') loadTrash();
+        if (st.tab === 'libs') loadLibraries();
+        updateDupBatchBar();
+        updateBatchBar();
+      });
+    });
+
+    async function checkReadonlyBanner() {
+      if (st.roNoticeDismissed) return;
+      try {
+        const data = await apiJson('/api/v1/libraries');
+        const ros = (data.libraries || []).filter(l => l.exists && l.writable === false);
+        if (ros.length) {
+          roNoticeText.textContent = `⚠️ 提示：目录「${ros.map(x => x.label).join('、')}」当前为系统只读挂载 (ro)。删除照片将安全移入相册回收站（从列表隐藏并支持撤销），但受只读保护不会改动磁盘原文件。`;
+          roNoticeBanner.classList.add('show');
+        } else {
+          roNoticeBanner.classList.remove('show');
+        }
+      } catch {}
+    }
+    $('roNoticeHideBtn').addEventListener('click', () => {
+      st.roNoticeDismissed = true;
+      roNoticeBanner.classList.remove('show');
+    });
+
+    function scheduleStatsRefresh() {
+      if (st.statsTimer) clearTimeout(st.statsTimer);
+      st.statsTimer = setTimeout(() => {
+        st.statsTimer = null;
+        refreshAlbumsAndStats().catch(() => {});
+      }, 380);
+    }
+
+    async function refreshAlbumsAndStats() {
+      const data = await apiJson(`/api/v1/albums?hide_paired_raw=${st.hideRaw}`);
+      const s = data.stats || {};
+      statsPill.textContent = `照片 ${s.active_photos ?? 0} · Live ${s.live_photo_count ?? 0} · 折叠RAW ${s.paired_raw_hidden ?? 0} · 3D ${(s.model_3d_count ?? 0) + (s.video_export_count ?? 0)}`;
+      navTrashBtn.textContent = `🗑️ 回收站${s.trashed_photos ? ` (${s.trashed_photos})` : ''}`;
+      const cur = st.albumId;
+      albumSelect.innerHTML = (data.albums || []).map(a =>
+        `<option value="${esc(a.album_id)}">${esc(a.name)} (${a.photo_count})</option>`
+      ).join('');
+      albumSelect.value = Array.from(albumSelect.options).some(o => o.value === cur) ? cur : 'all';
+      st.albumId = albumSelect.value;
+      apiJson('/api/v1/duplicates/summary').then(dsum => {
+        if (dsum && dsum.total_group_count > 0) {
+          navDupsBtn.textContent = `📑 查重清理 (${dsum.total_group_count})`;
+        } else {
+          navDupsBtn.textContent = '📑 查重清理';
+        }
+      }).catch(() => {});
+    }
+
+    async function refreshLocations() {
+      try {
+        const p = new URLSearchParams({
+          album_id: st.albumId,
+          hide_paired_raw: String(st.hideRaw),
+          only_with_3d: String(st.only3d),
+          only_live: String(st.onlyLive),
+        });
+        const data = await apiJson(`/api/v1/locations?${p}`);
+        const locs = data.locations || [];
+        const opts = [`<option value="">📍 全部地点 (${data.total_with_location + data.unknown_count})</option>`];
+        for (const l of locs) {
+          opts.push(`<option value="${esc(l.city)}">📍 ${esc(l.city)} (${l.count})</option>`);
+        }
+        if (data.unknown_count > 0) {
+          opts.push(`<option value="__none__">❔ 无定位照片 (${data.unknown_count})</option>`);
+        }
+        locationSelect.innerHTML = opts.join('');
+        locationSelect.value = st.location;
+
+        if (locs.length > 0) {
+          locationChips.style.display = 'flex';
+          const chipHtml = [`<button class="chip ${st.location === '' ? 'active' : ''}" data-loc="">📍 全部地点</button>`];
+          for (const l of locs.slice(0, 18)) {
+            chipHtml.push(`<button class="chip ${st.location === l.city ? 'active' : ''}" data-loc="${esc(l.city)}">${esc(l.city)} (${l.count})</button>`);
+          }
+          if (data.unknown_count > 0) {
+            chipHtml.push(`<button class="chip ${st.location === '__none__' ? 'active' : ''}" data-loc="__none__">无定位 (${data.unknown_count})</button>`);
+          }
+          locationChips.innerHTML = chipHtml.join('');
+          locationChips.querySelectorAll('[data-loc]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              st.location = btn.dataset.loc;
+              locationSelect.value = st.location;
+              locationChips.querySelectorAll('[data-loc]').forEach(c => c.classList.toggle('active', c === btn));
+              refreshTimeline().then(() => loadPhotoBatch(true));
+            });
+          });
+        } else {
+          locationChips.style.display = 'none';
+        }
+      } catch {}
+    }
+
+    async function refreshTimeline() {
+      const p = new URLSearchParams({
+        album_id: st.albumId, query: st.query,
+        hide_paired_raw: String(st.hideRaw),
+        only_with_3d: String(st.only3d),
+        only_live: String(st.onlyLive),
+      });
+      if (st.location) p.set('location', st.location);
+      const data = await apiJson(`/api/v1/timeline?${p}`);
+      const activeYr = st.yearMonth.length >= 4 ? st.yearMonth.split('-')[0] : st.yearMonth;
+      const chips = [`<button class="chip ${st.yearMonth === '' ? 'active' : ''}" data-ym="">全部 (${data.total_photos})</button>`];
+      for (const y of data.years || []) {
+        chips.push(`<button class="chip ${activeYr === y.year ? 'active' : ''}" data-ym="${esc(y.year)}">${esc(y.label)} (${y.count})</button>`);
+      }
+      yearChips.innerHTML = chips.join('');
+      yearChips.querySelectorAll('[data-ym]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          st.yearMonth = btn.dataset.ym;
+          monthSelect.value = st.yearMonth.length > 4 ? st.yearMonth : '';
+          yearChips.querySelectorAll('[data-ym]').forEach(c => c.classList.toggle('active', c === btn));
+          loadPhotoBatch(true);
+        });
+      });
+      monthSelect.innerHTML = [`<option value="">全部时间 (${data.total_photos})</option>`].concat(
+        (data.months || []).map(m => `<option value="${esc(m.year_month)}">${esc(m.label)} (${m.count})</option>`)
+      ).join('');
+      monthSelect.value = st.yearMonth.length > 4 ? st.yearMonth : '';
+    }
+
+    const obs = new IntersectionObserver(entries => {
+      if (entries.some(e => e.isIntersecting) && st.hasMore && !st.loading && st.tab === 'photos') {
+        loadPhotoBatch(false);
+      }
+    }, { rootMargin: '360px' });
+
+    function ensureSentinel() {
+      if (st.sentinel && st.sentinel.parentElement === photoGrid) {
+        photoGrid.appendChild(st.sentinel);
+        return st.sentinel;
+      }
+      const s = document.createElement('div');
+      s.className = 'sentinel';
+      st.sentinel = s;
+      photoGrid.appendChild(s);
+      obs.observe(s);
+      return s;
+    }
+
+    async function loadPhotoBatch(reset = false) {
+      if (reset) {
+        st.offset = 0; st.hasMore = false; st.photos = []; st.lastDayKey = null;
+        st.cardsById.clear(); st.renderedSelected.clear(); st.filmstripLen = -1;
+        if (st.sentinel) obs.unobserve(st.sentinel);
+        st.sentinel = null;
+        photoGrid.innerHTML = '<div class="sentinel">加载中...</div>';
+      } else if (st.loading || !st.hasMore) return;
+
+      st.loading = true;
+      const params = new URLSearchParams({
+        offset: String(st.offset), limit: String(st.limit),
+        hide_paired_raw: String(st.hideRaw),
+        only_live: String(st.onlyLive),
+        only_with_3d: String(st.only3d),
+        query: st.query,
+      });
+      if (st.yearMonth) params.set('year_month', st.yearMonth);
+      if (st.location) params.set('location', st.location);
+
+      try {
+        const data = await apiJson(`/api/v1/albums/${encodeURIComponent(st.albumId)}/photos?${params}`);
+        if (reset) photoGrid.innerHTML = '';
+        st.total = data.total_photos || 0;
+        st.hasMore = Boolean(data.has_more);
+        st.offset = data.next_offset || 0;
+
+        if (reset && !data.photos?.length) {
+          photoGrid.innerHTML = '<div class="sentinel">当前筛选暂无照片</div>';
+          return;
+        }
+
+        const sent = ensureSentinel();
+        const frag = document.createDocumentFragment();
+        for (const p of data.photos || []) {
+          const idx = st.photos.length;
+          st.photos.push(p);
+          if (p.photo_day !== st.lastDayKey) {
+            st.lastDayKey = p.photo_day;
+            const h = document.createElement('div');
+            h.className = 'day-header';
+            h.textContent = `📅 ${p.date_label}`;
+            frag.appendChild(h);
+          }
+          frag.appendChild(buildPhotoCard(p, idx));
+        }
+        photoGrid.insertBefore(frag, sent);
+        sent.textContent = st.hasMore ? `下滑继续加载（已显示 ${st.photos.length} / ${st.total} 张）` : `已加载全部 ${st.photos.length} 张照片`;
+        if (hvViewer.classList.contains('open')) renderFilmstrip();
+      } finally {
+        st.loading = false;
+      }
+    }
+
+    function buildPhotoCard(p, _idx) {
+      const card = document.createElement('div');
+      card.className = 'card' + (st.selectedIds.has(p.photo_id) ? ' selected' : '');
+      card.dataset.pid = String(p.photo_id);
+      card._photo = p;
+      card.draggable = !st.boxMode;
+      st.cardsById.set(p.photo_id, card);
+      if (st.selectedIds.has(p.photo_id)) st.renderedSelected.add(p.photo_id);
+
+      const liveBadge = p.has_live_photo ? `<span class="tag live" title="苹果实况照片 (悬停预览 / Lightbox 播动图)">◉ LIVE</span>` : '';
+      const rawBadge = p.paired_raw_count > 0 ? `<span class="tag raw">+RAW</span>` : (p.media_kind === 'raw' ? '<span class="tag raw">RAW</span>' : '');
+      const artBadge = p.artifact_count > 0 ? `<span class="tag art">🧊${p.artifact_count}</span>` : '';
+
+      card.innerHTML = `
+        <div class="badges-tl">
+          <div class="sel-box">${st.selectedIds.has(p.photo_id) ? '✓' : ''}</div>
+          ${liveBadge}${rawBadge}${artBadge}
+        </div>
+        <div class="badges-tr">
+          ${p.starred ? '<span class="tag">⭐</span>' : ''}
+          <div class="hover-actions">
+            <button class="icon-btn" data-quick-star title="收藏 (S)">${p.starred ? '★' : '☆'}</button>
+            <button class="icon-btn del" data-quick-del title="直接移入回收站 (Del)">🗑️</button>
+          </div>
+        </div>
+        <div class="card-thumb-wrap">
+          <img loading="lazy" decoding="async" draggable="false" src="${esc(p.thumb_url)}" alt="${esc(p.file_name)}" />
+        </div>
+        <div class="card-cap" title="${esc(p.file_path)}">${p.city ? `📍${esc(p.city)} · ` : ''}${esc(p.file_name)}</div>
+      `;
+
+      const wrap = card.querySelector('.card-thumb-wrap');
+      const cardImg = wrap.querySelector('img');
+      cardImg.addEventListener('error', () => {
+        cardImg.style.display = 'none';
+        if (wrap.querySelector('.card-err-ph')) return;
+        const ph = document.createElement('div');
+        ph.className = 'card-err-ph meta';
+        ph.style.cssText = 'width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:10px;text-align:center;background:#111827;color:#fca5a5;font-size:11px;';
+        ph.innerHTML = `<span>⚠️ 无法预览</span><span style="font-size:10px;color:#94a3b8;">文件可能已损坏</span>`;
+        wrap.appendChild(ph);
+      }, { once: true });
+      let hoverTimer = null;
+      card.addEventListener('mouseenter', () => {
+        st.hoveredPid = p.photo_id;
+        if (p.has_live_photo && p.live_video_url) {
+          hoverTimer = setTimeout(() => {
+            if (st.hoveredPid !== p.photo_id || wrap.querySelector('video')) return;
+            const v = document.createElement('video');
+            v.src = p.live_video_url;
+            v.muted = true; v.loop = true; v.playsInline = true; v.autoplay = true;
+            wrap.appendChild(v);
+            v.play().catch(() => {});
+          }, 420);
+        }
+      });
+      card.addEventListener('mouseleave', () => {
+        if (st.hoveredPid === p.photo_id) st.hoveredPid = null;
+        if (hoverTimer) { clearTimeout(hoverTimer); hoverTimer = null; }
+        const v = wrap.querySelector('video');
+        if (v) { v.pause(); v.removeAttribute('src'); v.remove(); }
+      });
+
+      card.querySelector('.sel-box').addEventListener('click', e => {
+        e.stopPropagation();
+        const curIdx = st.photos.indexOf(card._photo);
+        if (curIdx >= 0) toggleSelectPhoto(curIdx, e.shiftKey);
+      });
+      card.querySelector('[data-quick-star]').addEventListener('click', async e => {
+        e.stopPropagation();
+        await toggleStarPhoto(p);
+      });
+      card.querySelector('[data-quick-del]').addEventListener('click', e => {
+        e.stopPropagation();
+        deletePhotoIds([p.photo_id]);
+      });
+
+      card.addEventListener('click', e => {
+        if (st._justFinishedBox) return;
+        const curIdx = st.photos.indexOf(card._photo);
+        if (curIdx < 0) return;
+        if (st.selectMode || e.shiftKey || e.ctrlKey || e.metaKey) toggleSelectPhoto(curIdx, e.shiftKey);
+        else openLightbox(curIdx);
+      });
+
+      // Drag card(s) -> Floating Trash Drop Zone
+      card.addEventListener('dragstart', e => {
+        if (st.boxMode) { e.preventDefault(); return; }
+        const ids = st.selectedIds.has(p.photo_id) && st.selectedIds.size > 0
+          ? [...st.selectedIds]
+          : [p.photo_id];
+        st.draggingIds = ids;
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', JSON.stringify(ids));
+        dropTrashZone.textContent = `🗑️ 松手移入回收站（${ids.length} 张${deleteRawCompanionChk.checked ? ' · 含同名 RAW/Live' : ''}）`;
+        dropTrashZone.classList.add('visible');
+      });
+      card.addEventListener('dragend', () => {
+        dropTrashZone.classList.remove('visible', 'over');
+        st.draggingIds = [];
+      });
+
+      return card;
+    }
+
+    dropTrashZone.addEventListener('dragover', e => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      dropTrashZone.classList.add('over');
+    });
+    dropTrashZone.addEventListener('dragleave', () => dropTrashZone.classList.remove('over'));
+    dropTrashZone.addEventListener('drop', async e => {
+      e.preventDefault();
+      dropTrashZone.classList.remove('visible', 'over');
+      let ids = st.draggingIds;
+      if (!ids?.length) {
+        try { ids = JSON.parse(e.dataTransfer.getData('text/plain') || '[]'); } catch { ids = []; }
+      }
+      st.draggingIds = [];
+      if (ids.length) await deletePhotoIds(ids);
+    });
+
+    // Marquee Box-Select (drag from empty space / headers, OR anywhere when boxMode is active)
+    let boxDrag = null;
+    photoGrid.addEventListener('mousedown', e => {
+      if (e.button !== 0 || st.tab !== 'photos') return;
+      const onInteractive = e.target.closest('button, input, select');
+      if (onInteractive) return;
+      const onCard = Boolean(e.target.closest('.card'));
+      if (onCard && !st.boxMode) return;
+      e.preventDefault();
+      boxDrag = {
+        sx: e.clientX, sy: e.clientY, cx: e.clientX, cy: e.clientY,
+        active: false, additive: e.shiftKey || e.ctrlKey || e.metaKey,
+        baseSel: new Set(st.selectedIds),
+      };
+    });
+    window.addEventListener('mousemove', e => {
+      if (!boxDrag) return;
+      boxDrag.cx = e.clientX; boxDrag.cy = e.clientY;
+      if (!boxDrag.active && Math.hypot(boxDrag.cx - boxDrag.sx, boxDrag.cy - boxDrag.sy) < 8) return;
+      boxDrag.active = true;
+      const left = Math.min(boxDrag.sx, boxDrag.cx);
+      const top = Math.min(boxDrag.sy, boxDrag.cy);
+      const width = Math.abs(boxDrag.cx - boxDrag.sx);
+      const height = Math.abs(boxDrag.cy - boxDrag.sy);
+      marqueeBox.style.cssText = `display:block;left:${left}px;top:${top}px;width:${width}px;height:${height}px;`;
+
+      const right = left + width, bottom = top + height;
+      const next = boxDrag.additive ? new Set(boxDrag.baseSel) : new Set();
+      for (const [pid, c] of st.cardsById.entries()) {
+        const r = c.getBoundingClientRect();
+        const hit = !(r.right < left || r.left > right || r.bottom < top || r.top > bottom);
+        if (hit) next.add(pid);
+      }
+      st.selectedIds = next;
+      updateBatchBar();
+    });
+    window.addEventListener('mouseup', () => {
+      if (!boxDrag) return;
+      if (boxDrag.active) {
+        st._justFinishedBox = true;
+        setTimeout(() => { st._justFinishedBox = false; }, 60);
+      }
+      boxDrag = null;
+      marqueeBox.style.display = 'none';
+    });
+
+    function updateBatchBar() {
+      const cnt = st.selectedIds.size;
+      batchCountLabel.textContent = `已选 ${cnt} 张`;
+      batchBar.classList.toggle('open', st.selectMode || cnt > 0);
+      photoGrid.classList.toggle('select-active', st.selectMode || cnt > 0);
+
+      for (const pid of st.renderedSelected) {
+        if (!st.selectedIds.has(pid)) {
+          const c = st.cardsById.get(pid);
+          if (c) {
+            c.classList.remove('selected');
+            const box = c.querySelector('.sel-box');
+            if (box) box.textContent = '';
+          }
+          st.renderedSelected.delete(pid);
+        }
+      }
+      for (const pid of st.selectedIds) {
+        if (!st.renderedSelected.has(pid)) {
+          const c = st.cardsById.get(pid);
+          if (c) {
+            c.classList.add('selected');
+            const box = c.querySelector('.sel-box');
+            if (box) box.textContent = '✓';
+          }
+          st.renderedSelected.add(pid);
+        }
+      }
+    }
+
+    function toggleSelectPhoto(idx, shift) {
+      const p = st.photos[idx];
+      if (!p) return;
+      if (shift && st.lastClickedIdx >= 0) {
+        const lo = Math.min(idx, st.lastClickedIdx), hi = Math.max(idx, st.lastClickedIdx);
+        for (let i = lo; i <= hi; i++) st.selectedIds.add(st.photos[i].photo_id);
+      } else {
+        if (st.selectedIds.has(p.photo_id)) st.selectedIds.delete(p.photo_id);
+        else st.selectedIds.add(p.photo_id);
+      }
+      st.lastClickedIdx = idx;
+      updateBatchBar();
+    }
+
+    async function toggleStarPhoto(p) {
+      const nextVal = !p.starred;
+      await apiJson('/api/v1/photos/star', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ photo_ids: [p.photo_id], starred: nextVal }),
+      });
+      p.starred = nextVal;
+      const card = st.cardsById.get(p.photo_id);
+      if (card) {
+        const starBtn = card.querySelector('[data-quick-star]');
+        if (starBtn) starBtn.textContent = nextVal ? '★' : '☆';
+        const tr = card.querySelector('.badges-tr');
+        const oldTag = tr?.querySelector('.tag');
+        if (nextVal && !oldTag && tr) {
+          const sp = document.createElement('span'); sp.className = 'tag'; sp.textContent = '⭐';
+          tr.prepend(sp);
+        } else if (!nextVal && oldTag) {
+          oldTag.remove();
+        }
+      }
+      if (hvViewer.classList.contains('open') && st.photos[st.lbIdx]?.photo_id === p.photo_id) {
+        hvStarBtn.textContent = nextVal ? '★ 已收藏' : '⭐ 收藏';
+        const stripItem = hvFilmstrip.children[st.lbIdx];
+        if (stripItem && !p.has_live_photo) {
+          let dot = stripItem.querySelector('.hv-strip-dot');
+          if (nextVal && !dot) {
+            dot = document.createElement('span'); dot.className = 'hv-strip-dot'; dot.textContent = '★';
+            stripItem.appendChild(dot);
+          } else if (!nextVal && dot) {
+            dot.remove();
+          }
+        }
+      }
+      scheduleStatsRefresh();
+    }
+
+    async function deletePhotoIds(ids, { fromViewer = false, permanent = false } = {}) {
+      if (!ids?.length) return;
+      const idSet = new Set(ids.map(Number));
+      const companions = deleteRawCompanionChk.checked;
+      const isPermanent = Boolean(permanent || directPermanentDeleteChk.checked);
+      if (isPermanent && !directPermanentDeleteChk.checked) {
+        if (!confirm(`⚠️ 确定跳过回收站，从 NAS 磁盘永久物理删除这 ${idSet.size} 张照片（含同目录关联 RAW/Live）吗？\n\n此操作不可恢复，无法用 Ctrl+Z 撤销！`)) {
+          return;
+        }
+      }
+
+      // 1. Optimistic UI removal immediately (< 1ms) so deleting feels zero-lag!
+      for (const id of idSet) {
+        st.selectedIds.delete(id);
+        st.renderedSelected.delete(id);
+        const c = st.cardsById.get(id);
+        if (c) { c.remove(); st.cardsById.delete(id); }
+      }
+      st.photos = st.photos.filter(p => !idSet.has(p.photo_id));
+      st.total = Math.max(0, st.total - idSet.size);
+      st.filmstripLen = -1; // Force clean filmstrip sync
+      updateBatchBar();
+
+      if (fromViewer) {
+        if (!st.photos.length) {
+          closeLightbox();
+        } else {
+          const nextIdx = Math.min(st.lbIdx, st.photos.length - 1);
+          openLightbox(nextIdx);
+        }
+      }
+
+      // 2. Execute fast indexed backend deletion asynchronously
+      try {
+        const res = await apiJson('/api/v1/photos/batch-delete', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({
+            photo_ids: [...idSet],
+            delete_paired_raw: companions,
+            permanent: isPermanent,
+          }),
+        });
+        const info = res.result || {};
+        st.lastDeletedUndo = isPermanent ? null : [...idSet];
+        scheduleStatsRefresh();
+
+        const msgParts = [isPermanent ? `🔥 已从磁盘永久物理删除 ${idSet.size} 张` : `已移入回收站 ${idSet.size} 张`];
+        if (info.deleted_raw_companions) msgParts.push(`含 ${info.deleted_raw_companions} 个 RAW`);
+        if (info.deleted_live_companions) msgParts.push(`含 ${info.deleted_live_companions} 个 Live`);
+        if (isPermanent) msgParts.push(info.logical_only_ro ? '部分磁盘受只读保护' : '不可撤销');
+        const warnText = (info.warnings || [])[0];
+        showToast(
+          warnText ? `${msgParts.join(' · ')}（只读保护：未删原文件）` : msgParts.join(' · '),
+          warnText ? 'warn' : (isPermanent ? 'err' : 'info'),
+          isPermanent ? 4500 : 7000,
+          isPermanent ? null : () => undoLastDelete()
+        );
+      } catch {
+        // Recover grid consistency cleanly if server failed
+        await initPhotosView();
+      }
+    }
+
+    async function undoLastDelete() {
+      const ids = st.lastDeletedUndo;
+      if (!ids?.length) return;
+      st.lastDeletedUndo = null;
+      await apiJson('/api/v1/trash/restore', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ photo_ids: ids }),
+      });
+      showToast(`已从回收站还原 ${ids.length} 张照片`, 'info', 3500);
+      const wasOpen = hvViewer.classList.contains('open');
+      await initPhotosView();
+      if (wasOpen && st.photos.length) {
+        const found = st.photos.findIndex(p => p.photo_id === ids[0]);
+        await openLightbox(found >= 0 ? found : Math.min(st.lbIdx, st.photos.length - 1));
+      }
+    }
+
+    // --- Honeyview-Inspired Lightbox Logic ---
+    function applyViewerTransform() {
+      hvCanvasWrap.classList.toggle('fit-1to1', st.fit1to1);
+      hvCanvasWrap.classList.toggle('zoomed', st.scale > 1.01 || st.fit1to1);
+      hvCanvasWrap.style.transform = `translate(${st.tx}px, ${st.ty}px) scale(${st.scale}) rotate(${st.rot}deg)`;
+      hvZoomBadge.textContent = st.fit1to1 ? `1:1 (${Math.round(st.scale * 100)}%)` : (st.scale === 1 ? '适应窗口' : `${Math.round(st.scale * 100)}%`);
+    }
+
+    function resetViewerTransform() {
+      st.scale = 1; st.tx = 0; st.ty = 0; st.rot = 0; st.fit1to1 = false;
+      applyViewerTransform();
+    }
+
+    function stopLivePlayback() {
+      hvLiveVideo.pause();
+      hvLiveVideo.classList.remove('playing');
+      hvLivePill.classList.remove('active');
+    }
+
+    async function playLivePhoto(tryAudio = true) {
+      const p = st.photos[st.lbIdx];
+      if (!p || !p.has_live_photo || !p.live_video_url) return;
+      if (!hvLiveVideo.src || !hvLiveVideo.src.endsWith(p.live_video_url)) {
+        hvLiveVideo.src = p.live_video_url;
+      }
+      hvLiveVideo.currentTime = 0;
+      hvLiveVideo.muted = !tryAudio;
+      hvLiveVideo.classList.add('playing');
+      hvLivePill.classList.add('active');
+      try {
+        await hvLiveVideo.play();
+      } catch {
+        // Browsers block unmuted autoplay before gesture: retry muted seamlessly!
+        hvLiveVideo.muted = true;
+        await hvLiveVideo.play().catch(() => stopLivePlayback());
+      }
+    }
+
+    hvLiveVideo.addEventListener('ended', () => {
+      hvLiveVideo.classList.remove('playing');
+      hvLivePill.classList.remove('active');
+    });
+    hvLivePill.addEventListener('click', () => {
+      if (hvLiveVideo.classList.contains('playing')) stopLivePlayback();
+      else playLivePhoto(true);
+    });
+
+    function getScreenViewUrl(p) {
+      return p.view_url || `${p.original_url}?convert_for_3d=true`;
+    }
+
+    function renderFilmstrip() {
+      if (st.filmstripLen !== st.photos.length) {
+        st.filmstripLen = st.photos.length;
+        hvFilmstrip.innerHTML = st.photos.map((item, i) => `
+          <div class="hv-strip-item ${i === st.lbIdx ? 'active' : ''}" data-sidx="${i}" title="${esc(item.file_name)}">
+            <img loading="lazy" decoding="async" src="${esc(item.thumb_url)}" alt="" />
+            ${item.has_live_photo ? '<span class="hv-strip-dot">◉</span>' : (item.starred ? '<span class="hv-strip-dot">★</span>' : '')}
+          </div>
+        `).join('');
+        st.filmstripActiveIdx = st.lbIdx;
+      } else {
+        const prevEl = hvFilmstrip.children[st.filmstripActiveIdx];
+        if (prevEl) prevEl.classList.remove('active');
+        const nextEl = hvFilmstrip.children[st.lbIdx];
+        if (nextEl) nextEl.classList.add('active');
+        st.filmstripActiveIdx = st.lbIdx;
+      }
+      const activeEl = hvFilmstrip.children[st.lbIdx];
+      if (activeEl) activeEl.scrollIntoView({ inline: 'center', behavior: 'auto', block: 'nearest' });
+    }
+
+    hvFilmstrip.addEventListener('click', e => {
+      const item = e.target.closest('[data-sidx]');
+      if (item) openLightbox(Number(item.dataset.sidx));
+    });
+
+    function scheduleAdjacentPreload(idx) {
+      if (st.preloadTimer) clearTimeout(st.preloadTimer);
+      st.preloadTimer = setTimeout(() => {
+        for (const off of [1, 2, -1]) {
+          const item = st.photos[idx + off];
+          if (!item || st.loadedViewCache.has(item.photo_id)) continue;
+          const img = new Image();
+          img.onload = () => st.loadedViewCache.add(item.photo_id);
+          img.src = getScreenViewUrl(item);
+        }
+      }, 110);
+    }
+
+    function showHvImgError(p) {
+      hvImg.style.display = 'none';
+      hvImgErr.classList.add('show');
+      const kb = p.file_size ? `${Math.max(1, Math.round(p.file_size / 1024))} KB` : '0 字节';
+      hvImgErrDetail.textContent = p.file_size === 0
+        ? `文件 ${p.file_name} 大小为 0 字节，无法解码预览 (${p.file_path})`
+        : `文件 ${p.file_name} (${kb}) 数据可能受损或非有效图像，可复制路径排查或按 Del 移入回收站。`;
+    }
+
+    function renderExifHud(p) {
+      const sizeMb = p.file_size ? `${(p.file_size / (1024 * 1024)).toFixed(2)} MB` : '';
+      const camName = (p.camera_make && p.camera_model && !p.camera_model.toLowerCase().includes(p.camera_make.toLowerCase()))
+        ? `${p.camera_make} ${p.camera_model}`
+        : (p.camera_model || p.camera_make || '未知相机');
+      const dims = (p.width && p.height) ? `${p.width} × ${p.height}` : '';
+      const expParts = [];
+      if (p.lens_model) expParts.push(p.lens_model);
+      if (p.focal_length) expParts.push(`${Number(p.focal_length).toFixed(1).replace(/\.0$/, '')}mm`);
+      if (p.f_number) expParts.push(`f/${Number(p.f_number).toFixed(1).replace(/\.0$/, '')}`);
+      if (p.exposure_time) expParts.push(`${p.exposure_time}s`);
+      if (p.iso) expParts.push(`ISO ${p.iso}`);
+
+      const locLabel = p.geo_text || p.city || '';
+      const hasCoords = p.latitude != null && p.longitude != null && (Number(p.latitude) !== 0 || Number(p.longitude) !== 0);
+      const coordText = hasCoords ? `${Number(p.latitude).toFixed(5)}, ${Number(p.longitude).toFixed(5)}` : '';
+      const locHtml = (locLabel || coordText)
+        ? `<div>📍 拍摄地点：${esc(locLabel || 'GPS 坐标')} ${coordText ? `<span style="color:var(--muted);">(${esc(coordText)})</span>` : ''} ${p.city ? `<button class="hv-city-filter" type="button" data-filter-city="${esc(p.city)}" title="按该地点筛选网格">🔍 只看${esc(p.city)}</button>` : ''}</div>`
+        : `<div class="meta">📍 拍摄地点：无 GPS 定位信息</div>`;
+
+      hvExifHud.innerHTML = `
+        <div><strong>${esc(p.file_name)}</strong> ${p.has_live_photo ? '<span class="tag live">◉ LIVE</span>' : ''} ${p.paired_raw_count ? `<span class="tag raw">+RAW(${p.paired_raw_count})</span>` : ''}</div>
+        <div class="meta">拍摄时间：${esc(p.date_time || p.date_label || '未知')}</div>
+        <div class="meta">设备规格：${esc([camName, dims, sizeMb].filter(Boolean).join(' · '))}</div>
+        ${expParts.length ? `<div class="meta">曝光光学：${esc(expParts.join(' · '))}</div>` : ''}
+        ${locHtml}
+        <div class="meta" style="word-break:break-all;">路径：<code style="user-select:all;background:rgba(255,255,255,0.06);padding:1px 5px;border-radius:4px;">${esc(p.file_path)}</code></div>
+        <div class="hv-exif-actions">
+          <button class="btn-sm" type="button" data-copy-kind="path">📋 复制路径</button>
+          <button class="btn-sm" type="button" data-copy-kind="name">📋 复制文件名</button>
+          <button class="btn-sm" type="button" data-copy-kind="ref" title="可用于 Spatial 3D Lab 快速定位">🔗 复制引用 (album:${p.photo_id})</button>
+          <a href="http://127.0.0.1:8765/?tab=nas&pick=${encodeURIComponent('album:' + p.photo_id)}" target="_blank" rel="noopener">🧊 在 3D Lab 中打开</a>
+        </div>
+      `;
+    }
+
+    hvExifHud.addEventListener('click', e => {
+      const p = st.photos[st.lbIdx];
+      if (!p) return;
+      const copyBtn = e.target.closest('[data-copy-kind]');
+      if (copyBtn) {
+        const k = copyBtn.dataset.copyKind;
+        if (k === 'path') copyText(p.file_path, '文件路径');
+        else if (k === 'name') copyText(p.file_name, '文件名');
+        else if (k === 'ref') copyText(`album:${p.photo_id}`, '3D Lab 引用');
+        return;
+      }
+      const cityBtn = e.target.closest('[data-filter-city]');
+      if (cityBtn) {
+        st.location = cityBtn.dataset.filterCity || '';
+        locationSelect.value = st.location;
+        closeLightbox();
+        refreshLocations();
+        refreshTimeline().then(() => loadPhotoBatch(true));
+      }
+    });
+    $('hvErrCopyBtn').addEventListener('click', () => {
+      const p = st.photos[st.lbIdx];
+      if (p) copyText(p.file_path, '文件路径');
+    });
+    $('hvErrDelBtn').addEventListener('click', () => {
+      const p = st.photos[st.lbIdx];
+      if (p) deletePhotoIds([p.photo_id], { fromViewer: true });
+    });
+
+    async function openLightbox(idx) {
+      if (idx < 0 || idx >= st.photos.length) return;
+      st.lbIdx = idx;
+      const p = st.photos[idx];
+      hvViewer.classList.add('open');
+      stopLivePlayback();
+      hvLiveVideo.removeAttribute('src');
+      if (st.liveAutoTimer) { clearTimeout(st.liveAutoTimer); st.liveAutoTimer = null; }
+      if (st.artAbort) { st.artAbort.abort(); st.artAbort = null; }
+      resetViewerTransform();
+
+      hvImgErr.classList.remove('show');
+      hvImg.style.display = 'block';
+      hvTitle.textContent = `${p.file_name}  (${idx + 1} / ${st.total || st.photos.length})`;
+      hvStarBtn.textContent = p.starred ? '★ 已收藏' : '⭐ 收藏';
+      hvLivePill.classList.toggle('show', Boolean(p.has_live_photo));
+
+      // Progressive instant load: show cached thumb immediately unless 2048px view is already preloaded!
+      const viewSrc = getScreenViewUrl(p);
+      let thumbFailed = false;
+      let viewFailed = false;
+      hvImg.onerror = () => {
+        if (st.photos[st.lbIdx]?.photo_id !== p.photo_id) return;
+        thumbFailed = true;
+        if (st.loadedViewCache.has(p.photo_id) || st.fit1to1 || viewFailed) showHvImgError(p);
+      };
+      if (st.loadedViewCache.has(p.photo_id)) {
+        hvImg.src = viewSrc;
+      } else {
+        hvImg.src = p.thumb_url;
+        const hi = new Image();
+        hi.onload = () => {
+          st.loadedViewCache.add(p.photo_id);
+          if (hvViewer.classList.contains('open') && st.photos[st.lbIdx]?.photo_id === p.photo_id && !st.fit1to1) {
+            hvImgErr.classList.remove('show');
+            hvImg.style.display = 'block';
+            hvImg.src = viewSrc;
+          }
+        };
+        hi.onerror = () => {
+          viewFailed = true;
+          if (hvViewer.classList.contains('open') && st.photos[st.lbIdx]?.photo_id === p.photo_id && thumbFailed) {
+            showHvImgError(p);
+          }
+        };
+        hi.src = viewSrc;
+      }
+
+      hvExifHud.classList.toggle('open', st.exifHudOpen);
+      renderExifHud(p);
+
+      renderFilmstrip();
+      scheduleAdjacentPreload(idx);
+
+      if (st.hasMore && !st.loading && idx >= st.photos.length - 8) {
+        loadPhotoBatch(false).catch(() => {});
+      }
+
+      if (p.has_live_photo && hvAutoLiveChk.checked) {
+        st.liveAutoTimer = setTimeout(() => {
+          if (hvViewer.classList.contains('open') && st.photos[st.lbIdx]?.photo_id === p.photo_id) {
+            playLivePhoto(true);
+          }
+        }, 260);
+      }
+
+      const ctrl = new AbortController();
+      st.artAbort = ctrl;
+      setTimeout(async () => {
+        if (ctrl.signal.aborted) return;
+        try {
+          const needDetail = !p.f_number && !p.latitude && !p.camera_model;
+          const [artRes, detRes] = await Promise.all([
+            fetch(`/api/v1/artifacts?source_photo_id=${p.photo_id}`, { signal: ctrl.signal }).then(r => r.json()).catch(() => null),
+            needDetail ? fetch(`/api/v1/photos/${p.photo_id}/detail`, { signal: ctrl.signal }).then(r => r.json()).catch(() => null) : Promise.resolve(null),
+          ]);
+          if (ctrl.signal.aborted || st.photos[st.lbIdx]?.photo_id !== p.photo_id) return;
+          if (artRes) {
+            const items = artRes.items || [];
+            hvLinksHud.innerHTML = '';
+            for (const a of items) {
+              const hasPly = (a.files || []).some(f => f.format === 'ply');
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'art-pill';
+              btn.textContent = hasPly
+                ? `🧊 实时 3D 查看 · ${a.method || a.title}`
+                : `🎬 查看视频/产物 · ${a.method || a.title}`;
+              btn.addEventListener('click', () => openArtifactModal(a));
+              hvLinksHud.appendChild(btn);
+            }
+          }
+          if (detRes?.photo) {
+            Object.assign(p, detRes.photo);
+            renderExifHud(p);
+          }
+        } catch {}
+      }, 90);
+    }
+
+    function closeLightbox() {
+      stopLivePlayback();
+      if (st.liveAutoTimer) { clearTimeout(st.liveAutoTimer); st.liveAutoTimer = null; }
+      if (st.preloadTimer) { clearTimeout(st.preloadTimer); st.preloadTimer = null; }
+      if (st.artAbort) { st.artAbort.abort(); st.artAbort = null; }
+      hvViewer.classList.remove('open');
+    }
+
+    $('hvCloseBtn').addEventListener('click', closeLightbox);
+    $('hvPrevBtn').addEventListener('click', () => { if (st.lbIdx > 0) openLightbox(st.lbIdx - 1); });
+    $('hvNextBtn').addEventListener('click', () => { if (st.lbIdx < st.photos.length - 1) openLightbox(st.lbIdx + 1); });
+    hvStarBtn.addEventListener('click', () => { if (st.photos[st.lbIdx]) toggleStarPhoto(st.photos[st.lbIdx]); });
+    $('hvDelBtn').addEventListener('click', () => {
+      const p = st.photos[st.lbIdx];
+      if (p) deletePhotoIds([p.photo_id], { fromViewer: true });
+    });
+    $('hvPermDelBtn').addEventListener('click', () => {
+      const p = st.photos[st.lbIdx];
+      if (p) deletePhotoIds([p.photo_id], { fromViewer: true, permanent: true });
+    });
+    hvInfoBtn.addEventListener('click', () => {
+      st.exifHudOpen = !st.exifHudOpen;
+      hvExifHud.classList.toggle('open', st.exifHudOpen);
+    });
+    $('hvRotLBtn').addEventListener('click', () => { st.rot = (st.rot - 90) % 360; applyViewerTransform(); });
+    $('hvRotRBtn').addEventListener('click', () => { st.rot = (st.rot + 90) % 360; applyViewerTransform(); });
+    $('hvFitBtn').addEventListener('click', () => {
+      st.fit1to1 = !st.fit1to1; st.scale = 1; st.tx = 0; st.ty = 0; applyViewerTransform();
+      const curP = st.photos[st.lbIdx];
+      if (st.fit1to1 && curP) {
+        hvImg.src = `${curP.original_url}?convert_for_3d=true`;
+      }
+    });
+    hvWheelModeBtn.addEventListener('click', () => {
+      st.wheelMode = st.wheelMode === 'nav' ? 'zoom' : 'nav';
+      hvWheelModeBtn.textContent = st.wheelMode === 'nav' ? '🖱 滚轮: 切换上下张' : '🖱 滚轮: 放大缩小';
+    });
+
+    // Honeyview wheel + double-click + drag-pan in viewer
+    hvStage.addEventListener('wheel', e => {
+      if (!hvViewer.classList.contains('open')) return;
+      e.preventDefault();
+      if (e.ctrlKey || st.wheelMode === 'zoom') {
+        const factor = e.deltaY < 0 ? 1.15 : 0.87;
+        st.scale = Math.max(0.4, Math.min(6.0, st.scale * factor));
+        if (Math.abs(st.scale - 1.0) < 0.05 && !st.fit1to1) { st.scale = 1; st.tx = 0; st.ty = 0; }
+        applyViewerTransform();
+      } else {
+        if (e.deltaY > 0 && st.lbIdx < st.photos.length - 1) openLightbox(st.lbIdx + 1);
+        else if (e.deltaY < 0 && st.lbIdx > 0) openLightbox(st.lbIdx - 1);
+      }
+    }, { passive: false });
+
+    hvStage.addEventListener('dblclick', e => {
+      if (e.target.closest('button, a, .hv-exif-hud, .hv-links-hud')) return;
+      st.fit1to1 = !st.fit1to1; st.scale = 1; st.tx = 0; st.ty = 0; applyViewerTransform();
+      const curP = st.photos[st.lbIdx];
+      if (st.fit1to1 && curP) {
+        hvImg.src = `${curP.original_url}?convert_for_3d=true`;
+      }
+    });
+
+    let panDrag = null;
+    hvCanvasWrap.addEventListener('mousedown', e => {
+      if (e.button !== 0 || (!st.fit1to1 && st.scale <= 1.01)) return;
+      e.preventDefault();
+      panDrag = { sx: e.clientX - st.tx, sy: e.clientY - st.ty };
+      hvCanvasWrap.classList.add('dragging');
+    });
+    window.addEventListener('mousemove', e => {
+      if (!panDrag) return;
+      st.tx = e.clientX - panDrag.sx;
+      st.ty = e.clientY - panDrag.sy;
+      applyViewerTransform();
+    });
+    window.addEventListener('mouseup', () => {
+      if (panDrag) { panDrag = null; hvCanvasWrap.classList.remove('dragging'); }
+    });
+
+    // Global Keyboard Shortcuts (Honeyview + Desktop Album)
+    window.addEventListener('keydown', e => {
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) {
+        if (e.key === 'Escape') document.activeElement.blur();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        if (st.lastDeletedUndo?.length) { e.preventDefault(); undoLastDelete(); }
+        return;
+      }
+
+      if (artModal.classList.contains('open') || helpModal.classList.contains('open')) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          closeArtifactModal();
+          helpModal.classList.remove('open');
+        }
+        return;
+      }
+
+      if (hvViewer.classList.contains('open')) {
+        if (e.key === 'Escape') { e.preventDefault(); closeLightbox(); }
+        else if (e.key === 'ArrowLeft') { e.preventDefault(); $('hvPrevBtn').click(); }
+        else if (e.key === 'ArrowRight') { e.preventDefault(); $('hvNextBtn').click(); }
+        else if (e.key === 'Delete' || e.key === 'Backspace' || e.key.toLowerCase() === 'x') {
+          e.preventDefault();
+          const p = st.photos[st.lbIdx];
+          if (p) deletePhotoIds([p.photo_id], { fromViewer: true, permanent: e.shiftKey });
+        }
+        else if (e.key.toLowerCase() === 's' || e.key.toLowerCase() === 'f') { e.preventDefault(); hvStarBtn.click(); }
+        else if (e.key.toLowerCase() === 'i') { e.preventDefault(); hvInfoBtn.click(); }
+        else if (e.key.toLowerCase() === 'q') { e.preventDefault(); $('hvRotLBtn').click(); }
+        else if (e.key.toLowerCase() === 'e') { e.preventDefault(); $('hvRotRBtn').click(); }
+        else if (e.key === '1' || e.key === 'Enter') { e.preventDefault(); $('hvFitBtn').click(); }
+        else if (e.key === '=' || e.key === '+') { e.preventDefault(); st.scale = Math.min(6, st.scale * 1.2); applyViewerTransform(); }
+        else if (e.key === '-' || e.key === '_') { e.preventDefault(); st.scale = Math.max(0.4, st.scale / 1.2); applyViewerTransform(); }
+        else if (e.key.toLowerCase() === 'l') {
+          e.preventDefault();
+          if (hvLiveVideo.classList.contains('playing')) stopLivePlayback();
+          else playLivePhoto(true);
+        } else if (e.key === ' ') {
+          e.preventDefault();
+          const p = st.photos[st.lbIdx];
+          if (p?.has_live_photo) {
+            if (hvLiveVideo.classList.contains('playing')) stopLivePlayback();
+            else playLivePhoto(true);
+          } else {
+            $('hvNextBtn').click();
+          }
+        }
+        return;
+      }
+
+      if (st.tab === 'photos') {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+          e.preventDefault();
+          st.photos.forEach(p => st.selectedIds.add(p.photo_id));
+          updateBatchBar();
+        } else if (e.key === 'Escape') {
+          st.selectedIds.clear();
+          st.boxMode = false; boxSelectBtn.classList.remove('active');
+          photoGrid.classList.remove('box-mode');
+          photoGrid.querySelectorAll('.card').forEach(c => { c.draggable = true; });
+          updateBatchBar();
+        } else if (e.key === 'Delete' || e.key === 'Backspace' || e.key.toLowerCase() === 'x') {
+          const ids = st.selectedIds.size > 0 ? [...st.selectedIds] : (st.hoveredPid ? [st.hoveredPid] : []);
+          if (ids.length) { e.preventDefault(); deletePhotoIds(ids, { permanent: e.shiftKey }); }
+        }
+      }
+    });
+
+    async function initPhotosView() {
+      await checkReadonlyBanner();
+      await refreshAlbumsAndStats();
+      await Promise.all([refreshLocations(), refreshTimeline()]);
+      await loadPhotoBatch(true);
+    }
+
+    // Toolbar controls
+    gridSizeRange.addEventListener('input', () => {
+      document.documentElement.style.setProperty('--card-size', `${gridSizeRange.value}px`);
+    });
+    onlyLiveBtn.addEventListener('click', () => {
+      st.onlyLive = !st.onlyLive;
+      onlyLiveBtn.classList.toggle('active', st.onlyLive);
+      refreshLocations();
+      refreshTimeline().then(() => loadPhotoBatch(true));
+    });
+    only3dBtn.addEventListener('click', () => {
+      st.only3d = !st.only3d;
+      only3dBtn.classList.toggle('active', st.only3d);
+      refreshLocations();
+      refreshTimeline().then(() => loadPhotoBatch(true));
+    });
+    boxSelectBtn.addEventListener('click', () => {
+      st.boxMode = !st.boxMode;
+      boxSelectBtn.classList.toggle('active', st.boxMode);
+      photoGrid.classList.toggle('box-mode', st.boxMode);
+      photoGrid.querySelectorAll('.card').forEach(c => { c.draggable = !st.boxMode; });
+      if (st.boxMode) showToast('已开启鼠标框选模式：直接左键拉框多选，按 Delete 即可删除', 'info', 3000);
+    });
+    selectModeBtn.addEventListener('click', () => {
+      st.selectMode = !st.selectMode;
+      selectModeBtn.classList.toggle('active', st.selectMode);
+      updateBatchBar();
+    });
+    $('helpBtn').addEventListener('click', () => helpModal.classList.add('open'));
+    $('helpCloseBtn').addEventListener('click', () => helpModal.classList.remove('open'));
+    $('batchSelectVisibleBtn').addEventListener('click', () => { st.photos.forEach(p => st.selectedIds.add(p.photo_id)); updateBatchBar(); });
+    $('batchClearSelBtn').addEventListener('click', () => { st.selectedIds.clear(); updateBatchBar(); });
+    $('batchStarBtn').addEventListener('click', async () => {
+      const ids = [...st.selectedIds];
+      if (!ids.length) return;
+      await apiJson('/api/v1/photos/star', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ photo_ids: ids, starred: true }),
+      });
+      showToast(`已收藏 ${ids.length} 张照片`, 'info', 2500);
+      st.selectedIds.clear(); updateBatchBar(); initPhotosView();
+    });
+    function syncPermanentDeleteModeUI() {
+      const on = directPermanentDeleteChk.checked;
+      dropTrashZone.textContent = on
+        ? '🔥 松开鼠标直接永久删除源文件（不可撤销）'
+        : '🗑️ 松开鼠标移入回收站（含同名 RAW / Live）';
+      $('batchDeleteBtn').textContent = on ? '🔥 永久删除 (Del)' : '🗑️ 删除 (Del)';
+      $('hvDelBtn').textContent = on ? '🔥 永久删除 (Del)' : '🗑️ 删除 (Del)';
+      $('hvErrDelBtn').textContent = on ? '🔥 永久删除 (Del)' : '🗑️ 直接删除 (Del)';
+      directPermanentDeleteWrap.style.background = on ? 'rgba(248, 113, 113, 0.22)' : '';
+      directPermanentDeleteWrap.style.borderColor = on ? '#f87171' : 'rgba(248, 113, 113, 0.35)';
+    }
+    directPermanentDeleteChk.addEventListener('change', () => {
+      if (directPermanentDeleteChk.checked) {
+        const ok = confirm('⚠️ 确定开启「跳过回收站直接彻底删除」模式吗？\n\n开启后，按 Delete / 点击删除 / 拖入右下角回收站，都会直接从 NAS 磁盘永久物理销毁原文件（含同名 RAW/Live），无法用 Ctrl+Z 撤销！');
+        if (!ok) {
+          directPermanentDeleteChk.checked = false;
+        } else {
+          showToast('🔥 已开启直接永久删除模式（所有删除操作将直接销毁源文件）', 'err', 4000);
+        }
+      }
+      syncPermanentDeleteModeUI();
+    });
+
+    $('batchDeleteBtn').addEventListener('click', () => deletePhotoIds([...st.selectedIds]));
+    $('batchPermDeleteBtn').addEventListener('click', () => deletePhotoIds([...st.selectedIds], { permanent: true }));
+
+    $('batchAddAlbumBtn').addEventListener('click', async () => {
+      const target = prompt('输入目标虚拟相册名称或 ID（留空取消）：');
+      if (!target) return;
+      let aid = parseInt(target, 10);
+      if (Number.isNaN(aid)) {
+        const cd = await apiJson('/api/v1/albums', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ name: target }) });
+        aid = cd.album.album_id;
+      }
+      await apiJson(`/api/v1/albums/${aid}/items`, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ photo_ids: [...st.selectedIds], action: 'add' }) });
+      showToast('已加入相册', 'info', 2500);
+      st.selectedIds.clear(); updateBatchBar(); refreshAlbumsAndStats();
+    });
+    $('newAlbumBtn').addEventListener('click', async () => {
+      const name = prompt('请输入新建相册名称：');
+      if (!name) return;
+      await apiJson('/api/v1/albums', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ name }) });
+      refreshAlbumsAndStats();
+    });
+
+    albumSelect.addEventListener('change', async () => { st.albumId = albumSelect.value; st.yearMonth = ''; await Promise.all([refreshLocations(), refreshTimeline()]); await loadPhotoBatch(true); });
+    monthSelect.addEventListener('change', () => { st.yearMonth = monthSelect.value; loadPhotoBatch(true); });
+    locationSelect.addEventListener('change', () => {
+      st.location = locationSelect.value;
+      locationChips.querySelectorAll('[data-loc]').forEach(c => c.classList.toggle('active', c.dataset.loc === st.location));
+      refreshTimeline().then(() => loadPhotoBatch(true));
+    });
+    hideRawChk.addEventListener('change', () => { st.hideRaw = hideRawChk.checked; initPhotosView(); });
+    $('searchBtn').addEventListener('click', () => { st.query = searchInput.value; refreshTimeline().then(() => loadPhotoBatch(true)); });
+    searchInput.addEventListener('keydown', e => { if (e.key === 'Enter') $('searchBtn').click(); });
+
+    function closeArtifactModal() {
+      $('artModalMedia').innerHTML = '';
+      $('artModalModes').innerHTML = '';
+      artModal.classList.remove('open');
+    }
+
+    function openArtifactModal(a) {
+      artModal.classList.add('open');
+      $('artModalTitle').textContent = `${a.title} (${a.method || a.artifact_kind})`;
+      const files = a.files || [];
+      const ply = files.find(f => f.format === 'ply');
+      const mp4 = files.find(f => f.format === 'mp4');
+      const gif = files.find(f => f.format === 'gif');
+      const strip = files.find(f => f.kind === 'preview_strip') || files.find(f => f.format === 'png');
+      const med = $('artModalMedia');
+      const modesEl = $('artModalModes');
+
+      const modes = [];
+      if (ply) {
+        const viewerUrl = `/splat-viewer?ply=${encodeURIComponent(ply.url)}&title=${encodeURIComponent(a.title || ply.filename)}&embed=1`;
+        const fullUrl = `/splat-viewer?ply=${encodeURIComponent(ply.url)}&title=${encodeURIComponent(a.title || ply.filename)}`;
+        modes.push({
+          id: '3d',
+          label: '🧊 实时 3D 渲染',
+          render: () => { med.innerHTML = `<iframe src="${esc(viewerUrl)}" allowfullscreen></iframe>`; },
+          fullUrl,
+        });
+      }
+      if (mp4) {
+        modes.push({
+          id: 'mp4',
+          label: '🎬 视频播放',
+          render: () => { med.innerHTML = `<video src="${esc(mp4.url)}" controls autoplay loop playsinline></video>`; },
+        });
+      }
+      if (gif) {
+        modes.push({
+          id: 'gif',
+          label: '💫 视差 GIF',
+          render: () => { med.innerHTML = `<img src="${esc(gif.url)}" alt="视差 GIF" />`; },
+        });
+      }
+      if (strip) {
+        modes.push({
+          id: 'strip',
+          label: '🖼️ 对比条/预览图',
+          render: () => { med.innerHTML = `<img src="${esc(strip.url)}" alt="对比预览图" />`; },
+        });
+      }
+
+      modesEl.innerHTML = '';
+      const defaultMode = (a.artifact_kind === 'video_export' && mp4) ? 'mp4' : (modes[0]?.id || '');
+      const activateMode = id => {
+        const chosen = modes.find(m => m.id === id) || modes[0];
+        if (!chosen) {
+          med.innerHTML = '<div class="meta">无可内嵌预览内容，请点击下方下载文件</div>';
+          return;
+        }
+        modesEl.querySelectorAll('button[data-art-mode]').forEach(b => b.classList.toggle('active', b.dataset.artMode === chosen.id));
+        chosen.render();
+      };
+      for (const m of modes) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn-sm';
+        b.dataset.artMode = m.id;
+        b.textContent = m.label;
+        b.addEventListener('click', () => activateMode(m.id));
+        modesEl.appendChild(b);
+      }
+      const mode3d = modes.find(m => m.fullUrl);
+      if (mode3d) {
+        const fullA = document.createElement('a');
+        fullA.href = mode3d.fullUrl;
+        fullA.target = '_blank';
+        fullA.rel = 'noopener';
+        fullA.className = 'btn-sm';
+        fullA.style.cssText = 'text-decoration:none;color:var(--text);background:#172133;border:1px solid var(--border);border-radius:6px;padding:4px 9px;font-size:12px;';
+        fullA.textContent = '⛶ 全屏 3D 查看';
+        modesEl.appendChild(fullA);
+      }
+      activateMode(defaultMode);
+
+      $('artModalMeta').textContent = [a.source_file_name ? `原图: ${a.source_file_name}` : '', a.notes, a.created_at].filter(Boolean).join(' · ');
+      $('artModalLinks').innerHTML = files.map(f => `<a href="${esc(f.url)}?download=1" download="${esc(f.filename)}">${esc(f.filename)} (${(f.size_bytes/1024/1024).toFixed(2)} MB)</a>`).join('')
+        + ` <button class="danger btn-sm" id="artDelOneBtn">🗑️ 删除此产物</button>`;
+      $('artDelOneBtn').onclick = async () => {
+        if (!confirm('确认删除这组 3D / 视频产物文件？')) return;
+        await apiJson(`/api/v1/artifacts/${encodeURIComponent(a.artifact_id)}`, { method: 'DELETE' });
+        closeArtifactModal();
+        loadArtifacts();
+        refreshAlbumsAndStats();
+      };
+    }
+
+    // --- Artifacts Tab ---
+    async function loadArtifacts() {
+      const params = new URLSearchParams({ query: $('artSearchInput').value.trim() });
+      if ($('artKindSelect').value) params.set('artifact_kind', $('artKindSelect').value);
+      const data = await apiJson(`/api/v1/artifacts?${params}`);
+      artGrid.innerHTML = '';
+      if (!data.items?.length) {
+        artGrid.innerHTML = '<div class="sentinel">暂无回传保存的 3D 模型或剪辑视频，请在工作站端生成或剪辑后自动归档到此。</div>';
+        return;
+      }
+      for (const a of data.items) {
+        const card = document.createElement('div');
+        card.className = 'card';
+        const kindTag = a.artifact_kind === 'video_export' ? '🎬 视频/GIF' : '🧊 3D 模型';
+        card.innerHTML = `
+          <div class="badges-tl"><span class="tag art">${kindTag}</span></div>
+          <div class="card-thumb-wrap">
+            ${a.thumb_url ? `<img loading="lazy" src="${esc(a.thumb_url)}" alt="${esc(a.title)}" />` : '<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;">3D</div>'}
+          </div>
+          <div class="card-cap" title="${esc(a.title)}">${esc(a.title)} · ${esc(a.method)}</div>
+        `;
+        card.addEventListener('click', () => openArtifactModal(a));
+        artGrid.appendChild(card);
+      }
+    }
+    $('artModalCloseBtn').addEventListener('click', closeArtifactModal);
+    $('artRefreshBtn').addEventListener('click', loadArtifacts);
+    $('artKindSelect').addEventListener('change', loadArtifacts);
+
+    // --- Trash Tab ---
+    async function loadPendingRoBanner() {
+      try {
+        const d = await apiJson('/api/v1/trash/pending-ro');
+        const bar = $('pendingRoBar');
+        if (d.total > 0) {
+          $('pendingRoText').textContent = `📋 曾因磁盘只读保留的待删源文件共 ${d.total} 个（磁盘恢复可写后可点右侧按钮直接物理删除）`;
+          bar.classList.add('show');
+        } else {
+          bar.classList.remove('show');
+        }
+      } catch {}
+    }
+    $('pendingRoExecBtn').addEventListener('click', async () => {
+      if (!confirm('确认尝试从磁盘永久删除待删清单中的物理源文件？')) return;
+      const d = await apiJson('/api/v1/trash/pending-ro/execute', { method: 'POST' });
+      const r = d.result || {};
+      showToast(`已物理删除 ${r.deleted} 个（缺失 ${r.missing}，仍只读 ${r.still_readonly}）`, r.still_readonly ? 'warn' : 'info', 5000);
+      loadPendingRoBanner();
+    });
+    $('pendingRoClearBtn').addEventListener('click', async () => {
+      await apiJson('/api/v1/trash/pending-ro', { method: 'DELETE' });
+      loadPendingRoBanner();
+    });
+
+    async function loadTrash() {
+      loadPendingRoBanner();
+      const data = await apiJson('/api/v1/trash?limit=200');
+      trashGrid.innerHTML = '';
+      if (!data.photos?.length) {
+        trashGrid.innerHTML = '<div class="sentinel">回收站为空</div>';
+        return;
+      }
+      for (const p of data.photos) {
+        const card = document.createElement('div');
+        card.className = 'card';
+        card.innerHTML = `
+          <div class="badges-tl">
+            ${p.has_live_photo ? '<span class="tag live">◉ LIVE</span>' : ''}
+            ${p.trash_reason === 'readonly_logical' ? '<span class="tag ro">只读逻辑删</span>' : ''}
+          </div>
+          <div class="card-thumb-wrap"><img loading="lazy" src="${esc(p.thumb_url)}" /></div>
+          <div class="card-cap">${esc(p.file_name)} (点此还原)</div>
+        `;
+        card.addEventListener('click', async () => {
+          await apiJson('/api/v1/trash/restore', {
+            method: 'POST', headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ photo_ids: [p.photo_id] }),
+          });
+          showToast(`已还原 ${p.file_name}`, 'info', 2500);
+          loadTrash();
+          refreshAlbumsAndStats();
+        });
+        trashGrid.appendChild(card);
+      }
+    }
+    $('trashRestoreAllBtn').addEventListener('click', async () => {
+      const data = await apiJson('/api/v1/trash?limit=200');
+      const ids = (data.photos || []).map(p => p.photo_id);
+      if (!ids.length) return;
+      await apiJson('/api/v1/trash/restore', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ photo_ids: ids }) });
+      showToast(`已还原 ${ids.length} 张照片`, 'info', 3000);
+      loadTrash();
+      initPhotosView();
+    });
+    $('trashPurgeAllBtn').addEventListener('click', async () => {
+      if (!confirm('彻底清空回收站？可写盘将永久从硬盘删除，只读盘仅清理相册记录。')) return;
+      const d = await apiJson('/api/v1/trash/purge', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ photo_ids: [] }) });
+      const w = (d.result?.warnings || [])[0];
+      showToast(w ? `已清理 ${d.result.purged} 条（${w}）` : `已清空 ${d.result.purged} 项`, w ? 'warn' : 'info', 5000);
+      loadTrash();
+      refreshAlbumsAndStats();
+    });
+
+    // --- Duplicates Tab ---
+    function formatBytes(bytes) {
+      if (!bytes || bytes <= 0) return '0 B';
+      if (bytes < 1024) return bytes + ' B';
+      if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+      if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+      return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+    }
+
+    function updateDupBatchBar() {
+      if (st.tab !== 'duplicates') {
+        dupBatchBar.style.display = 'none';
+        return;
+      }
+      const cnt = st.dupsSelectedIds.size;
+      if (cnt > 0) {
+        dupBatchBar.style.display = 'flex';
+        let selBytes = 0;
+        st.dupsGroups.forEach(g => {
+          g.photos.forEach(p => {
+            if (st.dupsSelectedIds.has(p.photo_id)) {
+              selBytes += (p.file_size || 0);
+            }
+          });
+        });
+        dupBatchCountLabel.textContent = `已选 ${cnt} 张副本 (共 ${formatBytes(selBytes)})`;
+      } else {
+        dupBatchBar.style.display = 'none';
+      }
+    }
+
+    function syncDupCheckboxes() {
+      dupGroupsContainer.querySelectorAll('.dup-item-card').forEach(card => {
+        const pid = Number(card.dataset.photoId);
+        const sel = st.dupsSelectedIds.has(pid);
+        card.classList.toggle('selected', sel);
+        const chk = card.querySelector('.sel-box');
+        if (chk) chk.textContent = sel ? '✓' : '';
+      });
+      dupGroupsContainer.querySelectorAll('.dup-group-card').forEach(gCard => {
+        const pids = JSON.parse(gCard.dataset.redundantPids || '[]');
+        const allSel = pids.length > 0 && pids.every(id => st.dupsSelectedIds.has(id));
+        const btn = gCard.querySelector('.dup-grp-sel-btn');
+        if (btn) btn.textContent = allSel ? '取消勾选该组' : '勾选该组副本';
+      });
+    }
+
+    async function loadDuplicates(reset = false) {
+      if (reset) {
+        st.dupsOffset = 0;
+        st.dupsHasMore = false;
+        st.dupsGroups = [];
+        st.dupsSelectedIds.clear();
+        dupGroupsContainer.innerHTML = '<div class="sentinel">正在智能分析重复与衍生副本...</div>';
+      } else if (st.dupsLoading || !st.dupsHasMore) {
+        return;
+      }
+
+      st.dupsLoading = true;
+      try {
+        const p = new URLSearchParams({
+          kind: st.dupsKind,
+          offset: String(st.dupsOffset),
+          limit: String(st.dupsLimit),
+        });
+        const data = await apiJson(`/api/v1/duplicates?${p}`);
+        if (reset) dupGroupsContainer.innerHTML = '';
+
+        const sum = data.summary || {};
+        $('dupStatGroups').textContent = (sum.total_group_count ?? 0).toLocaleString();
+        $('dupStatFiles').textContent = (sum.total_reclaimable_photos ?? 0).toLocaleString();
+        $('dupStatBytes').textContent = formatBytes(sum.total_reclaimable_bytes ?? 0);
+
+        if (sum.unhashed_collision_count > 0) {
+          $('dupUnhashedItem').style.display = 'flex';
+          $('dupStatUnhashed').textContent = sum.unhashed_collision_count.toLocaleString();
+        } else {
+          $('dupUnhashedItem').style.display = 'none';
+        }
+
+        if (sum.total_group_count > 0) {
+          navDupsBtn.textContent = `📑 查重清理 (${sum.total_group_count})`;
+        } else {
+          navDupsBtn.textContent = '📑 查重清理';
+        }
+
+        st.dupsHasMore = Boolean(data.has_more);
+        st.dupsOffset = data.next_offset || 0;
+        const newGroups = data.groups || [];
+        st.dupsGroups.push(...newGroups);
+
+        if (reset && !newGroups.length) {
+          dupGroupsContainer.innerHTML = '<div class="sentinel">🎉 未发现任何重复或衍生副本文件！相册非常整洁。</div>';
+          dupSentinel.style.display = 'none';
+          updateDupBatchBar();
+          return;
+        }
+
+        renderDuplicateGroups(newGroups, reset);
+        dupSentinel.style.display = st.dupsHasMore ? 'block' : 'none';
+        updateDupBatchBar();
+      } catch (err) {
+        showToast('加载查重数据失败: ' + err.message, 'error');
+      } finally {
+        st.dupsLoading = false;
+      }
+    }
+
+    function renderDuplicateGroups(groups, reset = false) {
+      if (reset) dupGroupsContainer.innerHTML = '';
+      for (const grp of groups) {
+        const gCard = document.createElement('div');
+        gCard.className = 'dup-group-card';
+        const redundantPids = grp.photos.filter(p => !p.is_suggested_keep).map(p => p.photo_id);
+        gCard.dataset.redundantPids = JSON.stringify(redundantPids);
+
+        const kindBadge = grp.kind === 'exact'
+          ? '<span class="tag art" style="background:rgba(56,189,248,0.18);border-color:#38bdf8;color:#7dd3fc;">MD5 完全一致</span>'
+          : (grp.kind === 'name_copy'
+              ? '<span class="tag raw" style="background:rgba(251,191,36,0.15);border-color:#fbbf24;color:#fde68a;">衍生副本命名</span>'
+              : '<span class="tag" style="background:rgba(168,85,247,0.18);border-color:#a855f7;color:#d8b4fe;">内容相同+副本</span>');
+
+        gCard.innerHTML = `
+          <div class="dup-group-header">
+            <div class="dup-group-title">
+              ${kindBadge}
+              <span>${esc(grp.base_stem || '未命名前缀')}</span>
+              <span class="meta">${esc(grp.match_reason || '')}</span>
+            </div>
+            <div class="dup-group-meta">
+              <span>共 ${grp.count} 项 · 冗余可释放 <strong>${formatBytes(grp.reclaimable_size)}</strong></span>
+              ${redundantPids.length > 0 ? `<button class="btn-sm dup-grp-sel-btn">勾选该组副本</button>` : ''}
+            </div>
+          </div>
+          <div class="dup-photos-row"></div>
+        `;
+
+        const row = gCard.querySelector('.dup-photos-row');
+        for (const p of grp.photos) {
+          const itemCard = document.createElement('div');
+          itemCard.className = `dup-item-card ${p.is_suggested_keep ? 'is-keep' : 'is-redundant'}`;
+          itemCard.dataset.photoId = String(p.photo_id);
+
+          const badgeHtml = p.is_suggested_keep
+            ? `<span class="dup-badge keep">⭐ 推荐保留 (原件)</span>`
+            : `<span class="dup-badge copy">⚠️ 冗余副本 ${p.copy_tag ? `(${esc(p.copy_tag)})` : ''}</span>`;
+
+          itemCard.innerHTML = `
+            <div class="card-thumb-wrap">
+              <div class="badges-tl">${badgeHtml}</div>
+              <div class="badges-tr">
+                <div class="sel-box">${st.dupsSelectedIds.has(p.photo_id) ? '✓' : ''}</div>
+              </div>
+              <img loading="lazy" src="${esc(p.thumb_url)}" alt="${esc(p.file_name)}" />
+            </div>
+            <div class="dup-item-info">
+              <div class="dup-item-name" title="${esc(p.file_name)}">${esc(p.file_name)}</div>
+              <div>${p.width && p.height ? `${p.width}×${p.height} · ` : ''}${formatBytes(p.file_size)}</div>
+              <div class="dup-item-path" title="${esc(p.file_path)}">${esc(p.file_path)}</div>
+            </div>
+          `;
+
+          itemCard.addEventListener('click', () => {
+            const pid = p.photo_id;
+            if (st.dupsSelectedIds.has(pid)) {
+              st.dupsSelectedIds.delete(pid);
+            } else {
+              st.dupsSelectedIds.add(pid);
+            }
+            syncDupCheckboxes();
+            updateDupBatchBar();
+          });
+
+          row.appendChild(itemCard);
+        }
+
+        const grpSelBtn = gCard.querySelector('.dup-grp-sel-btn');
+        if (grpSelBtn) {
+          grpSelBtn.addEventListener('click', () => {
+            const allSel = redundantPids.every(id => st.dupsSelectedIds.has(id));
+            if (allSel) {
+              redundantPids.forEach(id => st.dupsSelectedIds.delete(id));
+            } else {
+              redundantPids.forEach(id => st.dupsSelectedIds.add(id));
+            }
+            syncDupCheckboxes();
+            updateDupBatchBar();
+          });
+        }
+
+        dupGroupsContainer.appendChild(gCard);
+      }
+      syncDupCheckboxes();
+    }
+
+    const dupObs = new IntersectionObserver(entries => {
+      if (entries.some(e => e.isIntersecting) && st.dupsHasMore && !st.dupsLoading && st.tab === 'duplicates') {
+        loadDuplicates(false);
+      }
+    }, { rootMargin: '300px' });
+    dupObs.observe(dupSentinel);
+
+    dupKindSelect.addEventListener('change', () => {
+      st.dupsKind = dupKindSelect.value;
+      loadDuplicates(true);
+    });
+
+    dupRefreshBtn.addEventListener('click', () => loadDuplicates(true));
+
+    function selectAllRedundantDups() {
+      let added = 0;
+      st.dupsGroups.forEach(grp => {
+        grp.photos.forEach(p => {
+          if (!p.is_suggested_keep) {
+            st.dupsSelectedIds.add(p.photo_id);
+            added++;
+          }
+        });
+      });
+      syncDupCheckboxes();
+      updateDupBatchBar();
+      showToast(`已智能勾选全部 ${st.dupsSelectedIds.size} 项冗余副本（原图已安全保护）`, 'info', 2500);
+    }
+
+    dupAutoSelectBtn.addEventListener('click', selectAllRedundantDups);
+    dupSelectAllRedundantBtn.addEventListener('click', selectAllRedundantDups);
+    dupClearSelBtn.addEventListener('click', () => {
+      st.dupsSelectedIds.clear();
+      syncDupCheckboxes();
+      updateDupBatchBar();
+    });
+
+    dupScanBtn.addEventListener('click', async () => {
+      $('dupScanStatusText').textContent = '正在计算内容哈希...';
+      dupScanBtn.disabled = true;
+      try {
+        let scannedTotal = 0;
+        while (true) {
+          const res = await apiJson('/api/v1/duplicates/scan?batch_size=2000', { method: 'POST' });
+          scannedTotal += res.scanned || 0;
+          $('dupScanStatusText').textContent = `已计算 ${scannedTotal} 个文件哈希 (剩余 ${res.remaining || 0})...`;
+          if (res.done || res.scanned === 0) break;
+        }
+        showToast(`哈希扫描完成，已更新 ${scannedTotal} 个文件`, 'ok');
+        $('dupScanStatusText').textContent = '';
+        loadDuplicates(true);
+      } catch (err) {
+        showToast('扫描哈希失败: ' + err.message, 'error');
+      } finally {
+        dupScanBtn.disabled = false;
+      }
+    });
+
+    async function resolveSelectedDups(permanent = false) {
+      const ids = [...st.dupsSelectedIds];
+      if (!ids.length) return;
+      if (permanent && !confirm(`⚠️ 危险操作：确认永久彻底删除选中的 ${ids.length} 张副本文件？该操作将从磁盘物理销毁，不可撤销！`)) {
+        return;
+      }
+      try {
+        const d = await apiJson('/api/v1/duplicates/batch-resolve', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            photo_ids: ids,
+            delete_paired_raw: true,
+            permanent: permanent,
+          }),
+        });
+        const res = d.result || {};
+        showToast(
+          permanent
+            ? `已永久彻底删除 ${res.physical_moved || ids.length} 个副本文件！`
+            : `已移入回收站 ${res.physical_moved || ids.length} 个副本文件（支持撤销）`,
+          'info',
+          4000
+        );
+        st.dupsSelectedIds.clear();
+        await Promise.all([loadDuplicates(true), refreshAlbumsAndStats()]);
+      } catch (err) {
+        showToast('清理失败: ' + err.message, 'error');
+      }
+    }
+
+    dupTrashBtn.addEventListener('click', () => resolveSelectedDups(false));
+    dupPermanentBtn.addEventListener('click', () => resolveSelectedDups(true));
+
+    // --- Libraries Tab ---
+    async function loadLibraries() {
+      const data = await apiJson('/api/v1/libraries');
+      libList.innerHTML = (data.libraries || []).map(l => `
+        <div class="row-card">
+          <div>
+            <strong>${esc(l.label)}</strong>
+            <span class="meta">${!l.exists ? '🔴 路径不可用' : (l.writable === false ? '🟡 只读挂载 (ro · 仅逻辑回收站)' : '🟢 可读写 (rw · 支持物理删除)')}</span><br/>
+            <span class="meta">${esc(l.root_path)}${l.mount_note && l.writable === false ? ' — ' + esc(l.mount_note) : ''}</span>
+          </div>
+          <button class="danger btn-sm" data-del-lib="${esc(l.library_id)}">移除索引</button>
+        </div>
+      `).join('');
+      libList.querySelectorAll('[data-del-lib]').forEach(b => {
+        b.addEventListener('click', async () => {
+          await apiJson(`/api/v1/libraries/${encodeURIComponent(b.dataset.delLib)}`, { method: 'DELETE' });
+          loadLibraries();
+        });
+      });
+    }
+    $('libAddBtn').addEventListener('click', async () => {
+      await apiJson('/api/v1/libraries', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ label: $('libLabelInput').value, root_path: $('libPathInput').value }) });
+      showToast('已添加图库目录', 'info', 2500);
+      loadLibraries();
+    });
+    $('rescanBtn').addEventListener('click', async () => {
+      scanMsg.textContent = '正在扫描磁盘目录与识别 RAW / Live Photo，请稍候...';
+      const d = await apiJson('/api/v1/index/rescan', { method: 'POST' });
+      scanMsg.textContent = `扫描完成：新增 ${d.result.added}，更新 ${d.result.updated}，清理 ${d.result.pruned}，有效图片 ${d.result.total_active}（折叠 RAW ${d.result.paired_raw_hidden} 个，Live 实况图 ${d.result.live_photo_count ?? 0} 张）`;
+      initPhotosView();
+    });
+
+    initPhotosView().catch(console.error);
+  })();
+  </script>
+</body>
+</html>

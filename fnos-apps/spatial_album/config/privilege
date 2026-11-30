@@ -1,0 +1,7 @@
+{
+    "defaults": {
+        "run-as": "root"
+    },
+    "username": "spatial_album",
+    "groupname": "spatial_album"
+}

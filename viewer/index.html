@@ -1,0 +1,3893 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spatial 3D Lab — 在线生成与 3D 高斯查看器</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0d12;
+      --panel: rgba(20, 24, 34, 0.90);
+      --border: rgba(255, 255, 255, 0.12);
+      --accent: #38bdf8;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --err: #f87171;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    canvas { width: 100%; height: 100%; display: block; cursor: grab; }
+    canvas:active { cursor: grabbing; }
+    .hud {
+      position: fixed; top: 16px; left: 16px; width: 410px; max-width: calc(100vw - 32px);
+      max-height: calc(100vh - 32px); overflow-y: auto;
+      background: var(--panel); backdrop-filter: blur(16px); border: 1px solid var(--border);
+      border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); transition: width 0.18s ease;
+    }
+    .hud.wide { width: 535px; }
+    h1 { font-size: 15px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .badge { font-size: 11px; color: var(--accent); background: rgba(56, 189, 248, 0.14); padding: 2px 8px; border-radius: 999px; }
+    .tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+    .tab-btn { font-weight: 600; padding: 6px 3px; font-size: 11px; }
+    .pane { display: none; flex-direction: column; gap: 9px; }
+    .pane.active { display: flex; }
+    .row { display: flex; gap: 6px; align-items: center; }
+    select, button, input[type="range"], input[type="text"], input[type="password"], input[type="number"], textarea { width: 100%; font-size: 12px; }
+    select, button, input[type="text"], input[type="password"], input[type="number"], textarea {
+      background: rgba(255, 255, 255, 0.08); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 6px 9px;
+    }
+    textarea { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; resize: vertical; }
+    select, button { cursor: pointer; }
+    input[type="text"], input[type="password"], input[type="number"], textarea { cursor: text; }
+    button:hover, select:hover { border-color: var(--accent); }
+    button.active { background: rgba(56, 189, 248, 0.24); border-color: var(--accent); color: #fff; }
+    button.primary { background: #0284c7; border-color: #38bdf8; color: #fff; font-weight: 600; }
+    button.primary:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.danger { background: rgba(248, 113, 113, 0.14); border-color: rgba(248, 113, 113, 0.4); color: #fca5a5; }
+    button.btn-xs { width: auto; padding: 3px 8px; font-size: 11px; border-radius: 6px; white-space: nowrap; }
+    .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+    .meta { font-size: 12px; color: var(--muted); line-height: 1.5; }
+    .method-card {
+      background: rgba(255, 255, 255, 0.04); border: 1px solid var(--border);
+      border-radius: 10px; padding: 9px 10px; font-size: 12px; line-height: 1.45;
+    }
+    .method-card .tag-ok { color: var(--ok); font-weight: 600; }
+    .method-card .tag-no { color: var(--warn); font-weight: 600; }
+    .drop {
+      border: 1px dashed rgba(255, 255, 255, 0.25); border-radius: 10px; padding: 10px;
+      text-align: center; font-size: 12px; color: var(--muted); cursor: pointer;
+    }
+    .drop.over { border-color: var(--accent); color: var(--accent); background: rgba(56, 189, 248, 0.08); }
+    label { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .chk { width: auto !important; accent-color: var(--accent); }
+    .links { display: flex; flex-wrap: wrap; gap: 5px; }
+    .links a, .pill-btn {
+      font-size: 11px; color: var(--accent); text-decoration: none;
+      background: rgba(56, 189, 248, 0.12); padding: 3px 8px; border-radius: 6px;
+      border: 1px solid rgba(56, 189, 248, 0.25); cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+    }
+    .links a:hover, .pill-btn:hover { background: rgba(56, 189, 248, 0.26); }
+    .thumb { width: 100%; border-radius: 8px; border: 1px solid var(--border); margin-top: 4px; display: none; }
+    .folder-chips { display: flex; flex-wrap: wrap; gap: 5px; max-height: 82px; overflow-y: auto; }
+    .nas-year-bar { display: flex; gap: 5px; overflow-x: auto; padding-bottom: 2px; }
+    .chip {
+      font-size: 11px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.05); color: var(--text); cursor: pointer; width: auto; white-space: nowrap; flex-shrink: 0;
+    }
+    .chip:hover { border-color: var(--accent); color: #fff; }
+    .chip.active { background: rgba(56, 189, 248, 0.24); border-color: var(--accent); color: #fff; }
+    .nas-grid {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; align-content: start;
+      max-height: 295px; overflow-y: auto; padding-right: 2px; position: relative;
+    }
+    .nas-date-header {
+      grid-column: 1 / -1; position: sticky; top: 0; z-index: 2;
+      background: rgba(15, 20, 30, 0.94); backdrop-filter: blur(8px);
+      padding: 4px 6px; font-size: 11px; font-weight: 600; color: #cbd5e1;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08); border-radius: 4px;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .nas-sentinel {
+      grid-column: 1 / -1; text-align: center; padding: 8px 4px;
+      font-size: 11px; color: var(--muted);
+    }
+    .nas-item {
+      border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
+      background: rgba(255, 255, 255, 0.03); cursor: pointer; display: flex; flex-direction: column;
+    }
+    .nas-item:hover { border-color: var(--accent); }
+    .nas-item.selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35); }
+    .nas-item img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; background: #111827; }
+    .nas-cap { font-size: 10px; padding: 4px 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+    .catalog-list { display: flex; flex-direction: column; gap: 8px; max-height: 360px; overflow-y: auto; padding-right: 2px; }
+    .source-card {
+      background: rgba(255, 255, 255, 0.04); border: 1px solid var(--border);
+      border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 11px;
+    }
+    .source-head { display: flex; gap: 8px; align-items: center; }
+    .source-thumb { width: 46px; height: 46px; border-radius: 6px; object-fit: cover; border: 1px solid var(--border); background: #0f172a; flex-shrink: 0; }
+    .run-box {
+      border-left: 2px solid rgba(56, 189, 248, 0.45); padding-left: 8px; margin-top: 2px;
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .badge-origin { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: rgba(52, 211, 153, 0.16); color: var(--ok); }
+    .badge-status-completed { color: var(--ok); font-weight: 600; }
+    .badge-status-failed { color: var(--err); font-weight: 600; }
+    .badge-status-running, .badge-status-queued { color: var(--warn); font-weight: 600; }
+    .kf-list { display: flex; flex-direction: column; gap: 6px; max-height: 210px; overflow-y: auto; }
+    .kf-item {
+      display: flex; flex-direction: column; align-items: stretch; gap: 5px;
+      background: rgba(255, 255, 255, 0.04); border: 1px solid var(--border);
+      border-radius: 8px; padding: 6px 8px; font-size: 11px;
+    }
+    .kf-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .kf-fields { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+    .kf-f { display: flex; flex-direction: column; gap: 1px; font-size: 10px; color: var(--muted); }
+    .kf-f input { padding: 3px 5px; font-size: 11px; border-radius: 5px; width: 100%; }
+    .curve-box {
+      background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border);
+      border-radius: 9px; padding: 8px; display: flex; flex-direction: column; gap: 6px;
+    }
+    #edCurveCanvas {
+      width: 100%; height: 155px; display: block; border-radius: 6px;
+      background: #080b10; border: 1px solid rgba(255, 255, 255, 0.08);
+      cursor: crosshair; touch-action: none;
+    }
+    .crop-modal {
+      position: fixed; inset: 0; z-index: 60;
+      background: rgba(6, 9, 15, 0.88); backdrop-filter: blur(8px);
+      display: none; align-items: center; justify-content: center; padding: 16px;
+    }
+    .crop-modal.open { display: flex; }
+    .crop-dialog {
+      width: min(760px, 96vw); max-height: 94vh; overflow-y: auto;
+      background: #0f1522; border: 1px solid var(--border); border-radius: 14px;
+      padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+    }
+    #cropCanvas {
+      width: 100%; max-height: 58vh; aspect-ratio: 16 / 10; display: block;
+      background: #070a10; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.12);
+      touch-action: none;
+    }
+    .gallery-meta-badge {
+      position: absolute; bottom: 24px; right: 4px; font-size: 10px;
+      background: rgba(11, 13, 18, 0.82); color: var(--accent); padding: 1px 5px; border-radius: 4px;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+    video.thumb { width: 100%; border-radius: 8px; border: 1px solid var(--border); margin-top: 6px; display: none; background: #000; }
+    .footer-links { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); padding-top: 4px; border-top: 1px solid var(--border); flex-wrap: wrap; gap: 6px; }
+    .footer-links a { color: var(--accent); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <canvas id="glcanvas"></canvas>
+
+  <div class="hud" id="hudPanel">
+    <h1>Spatial 3D Lab <span class="badge" id="fpsBadge">-- FPS</span></h1>
+
+    <div class="tabs">
+      <button class="tab-btn active" id="tabGenBtn">上传生成</button>
+      <button class="tab-btn" id="tabNasBtn">飞牛相册</button>
+      <button class="tab-btn" id="tabGalleryBtn">作品相册</button>
+      <button class="tab-btn" id="tabEditBtn">运镜剪辑</button>
+      <button class="tab-btn" id="tabHistBtn">历史映射</button>
+    </div>
+
+    <div class="pane active" id="paneGen">
+      <div class="row">
+        <select id="methodSelect"><option value="">正在检测可用生成形式...</option></select>
+      </div>
+      <div class="method-card" id="methodInfo">加载接口能力中...</div>
+
+      <div class="drop" id="uploadZone">
+        点击或拖入图片（或 .ply）到此处上传<br/>
+        <span id="uploadFileLabel" style="color:#cbd5e1;">未选择文件</span>
+        <input id="uploadInput" type="file" accept=".jpg,.jpeg,.png,.webp,.bmp,.tif,.tiff,.heic,.ply" multiple hidden />
+      </div>
+
+      <div class="method-card" id="uploadCropCard" style="display:none;">
+        <div class="row" style="align-items:center;gap:8px;">
+          <canvas id="uploadCropPreview" width="56" height="56" style="width:52px;height:52px;border-radius:6px;object-fit:cover;border:1px solid var(--border);background:#090d14;flex-shrink:0;"></canvas>
+          <div style="flex:1;min-width:0;">
+            <div style="font-weight:600;font-size:12px;">预裁剪构图（可选）</div>
+            <div class="meta" id="uploadCropInfo" style="font-size:11px;">整图原比例 · 不改动本地原文件</div>
+          </div>
+          <div class="row" style="width:auto;gap:4px;">
+            <button class="btn-xs" id="uploadCropOpenBtn" type="button">✂️ 预裁剪</button>
+            <button class="btn-xs" id="uploadCropResetBtn" type="button" style="display:none;">重置</button>
+          </div>
+        </div>
+      </div>
+
+      <input id="uploadNotesInput" type="text" placeholder="可选备注（如：客厅测试 / 主角特写）" />
+
+      <label>
+        <span>同时生成视差对比条 / 深度图 / GIF</span>
+        <input class="chk" id="renderPreviewChk" type="checkbox" checked />
+      </label>
+
+      <label>
+        <span>生成后自动归档到飞牛空间相册</span>
+        <input class="chk" id="uploadPublishAlbumChk" type="checkbox" checked />
+      </label>
+
+      <button class="primary" id="submitJobBtn" disabled>上传并开始生成</button>
+
+      <div class="method-card" id="jobStatusCard" style="display:none;">
+        <div id="jobStatusText"></div>
+        <div class="links" id="jobLinks" style="margin-top:6px;"></div>
+        <img class="thumb" id="jobPreviewImg" alt="视差预览" />
+      </div>
+    </div>
+
+    <div class="pane" id="paneNas">
+      <div class="row" style="justify-content:space-between;">
+        <span class="meta" id="nasStatusBadge">正在检测飞牛 NAS 相册...</span>
+        <div class="row" style="width:auto;">
+          <a id="openNasAlbumAppLink" class="btn-xs" target="_blank" style="display:none;text-decoration:none;">↗ 空间相册</a>
+          <button class="btn-xs" id="nasToggleCfgBtn">⚙️ 配置</button>
+          <button class="btn-xs" id="nasRefreshBtn">刷新</button>
+        </div>
+      </div>
+
+      <div class="method-card" id="nasConfigBox" style="display:none;">
+        <div id="nasAlbumApiBox" style="margin-bottom:8px;">
+          <div style="font-weight:600; margin-bottom:4px;">飞牛独立「空间相册 App」HTTP 接口</div>
+          <div class="row" style="margin-bottom:5px;">
+            <input id="nasAlbumApiUrl" type="text" placeholder="http://192.168.68.146:8810" style="flex:1;" />
+            <button class="btn-xs primary" id="nasSaveAlbumApiBtn">连接</button>
+            <button class="btn-xs" id="nasClearAlbumApiBtn" title="清空可切换至传统本地 SMB 模式">断开</button>
+          </div>
+          <label style="font-size:11px;">
+            <span>生成的 3D 模型 / 运镜视频自动回传至飞牛空间相册</span>
+            <input class="chk" id="nasAutoPublishChk" type="checkbox" checked />
+          </label>
+        </div>
+
+        <div id="nasLegacySmbBox">
+          <div style="font-weight:600; margin-bottom:4px;">已挂载目录（SMB 共享或本机路径）</div>
+          <div id="nasRootsList" class="meta" style="margin-bottom:6px;">暂无</div>
+          <div class="row" style="margin-bottom:5px;">
+            <input id="nasCfgLabel" type="text" placeholder="名称 (如: 飞牛相册外接盘)" style="flex:1;" />
+            <input id="nasCfgPrefix" type="text" placeholder="NAS前缀 (可选 /vol00/...)" style="flex:1;" />
+          </div>
+          <div class="row" style="margin-bottom:8px;">
+            <input id="nasCfgLocalPath" type="text" placeholder="UNC/本地路径 (如 \\192.168.68.146\Photos)" style="flex:2;" />
+            <button class="btn-xs primary" id="nasAddRootBtn">添加目录</button>
+          </div>
+          <div style="font-weight:600; margin-bottom:4px;">同步飞牛相册数据库索引 (可选 SSH 只读快照)</div>
+          <div class="row" style="margin-bottom:5px;">
+            <input id="nasSshHost" type="text" placeholder="NAS IP (192.168.68.146)" style="flex:1.2;" />
+            <input id="nasSshUser" type="text" placeholder="SSH 用户" style="flex:0.9;" />
+            <input id="nasSshPass" type="password" placeholder="密码 (仅同步本次)" style="flex:1;" />
+            <button class="btn-xs" id="nasSyncAlbumsBtn">同步相册</button>
+          </div>
+        </div>
+        <div class="meta" id="nasCfgMsg"></div>
+      </div>
+
+      <div class="seg" id="nasModeSeg">
+        <button class="active" id="nasModeTimelineBtn">🕒 按时间线 / 相册</button>
+        <button id="nasModeFolderBtn">📁 按 SMB 文件夹浏览</button>
+      </div>
+
+      <div class="row">
+        <select id="nasSourceSelect" style="flex:1;"></select>
+        <select id="nasMonthSelect" style="flex:1;"><option value="">全部时间</option></select>
+        <select id="nasLocationSelect" style="flex:1;display:none;"><option value="">📍 全部地点</option></select>
+      </div>
+
+      <div class="row">
+        <input id="nasSearchInput" type="text" placeholder="搜索文件名 / 相机 / 地点 / 粘贴路径或 album:ID..." style="flex:1;" />
+        <button class="btn-xs" id="nasSearchBtn">搜索</button>
+      </div>
+
+      <div class="nas-year-bar" id="nasYearChips"></div>
+
+      <label id="nasHideRawRow" style="display:none;font-size:11px;">
+        <span>默认隐藏同名 RAW（仅显示主图并角标提示 +RAW）</span>
+        <input class="chk" id="nasHideRawChk" type="checkbox" checked />
+      </label>
+
+      <label id="nasOnlyAccessibleRow" style="display:flex;font-size:11px;">
+        <span>仅显示挂载点可读取原图（自动跳过失效索引）</span>
+        <input class="chk" id="nasOnlyAccessibleChk" type="checkbox" checked />
+      </label>
+
+      <div class="folder-chips" id="nasBreadcrumbs"></div>
+      <div class="folder-chips" id="nasFolders"></div>
+      <div class="nas-grid" id="nasGrid"></div>
+
+      <div class="row" style="justify-content:space-between;">
+        <span class="meta" id="nasPageInfo">0 张</span>
+        <div class="row" style="width:auto;">
+          <button class="btn-xs" id="nasLoadMoreBtn" style="display:none;">加载更多</button>
+          <button class="btn-xs" id="nasTopBtn">回顶部</button>
+        </div>
+      </div>
+
+      <div class="method-card" id="nasSelectedCard" style="display:none;">
+        <div class="row" style="align-items:flex-start;">
+          <img id="nasSelectedThumb" style="width:58px;height:58px;border-radius:6px;object-fit:cover;border:1px solid var(--border);" alt="已选 NAS 照片" />
+          <div style="flex:1;min-width:0;">
+            <div class="row" style="justify-content:space-between;gap:6px;">
+              <div id="nasSelectedName" style="font-weight:600;word-break:break-all;"></div>
+              <div class="row" style="width:auto;gap:4px;flex-shrink:0;">
+                <button class="btn-xs" id="nasCopyPathBtn" type="button" title="复制原图路径">📋 复制路径</button>
+                <button class="btn-xs" id="nasCopyRefBtn" type="button" title="复制 album:ID 引用">🔗 引用</button>
+              </div>
+            </div>
+            <div class="meta" id="nasSelectedMeta" style="font-size:11px;user-select:text;word-break:break-all;"></div>
+          </div>
+        </div>
+        <div class="row" style="margin-top:6px;">
+          <select id="nasMethodSelect" style="flex:1.4;"></select>
+          <button class="btn-xs" id="nasCropBtn" type="button" title="生成前框选裁剪构图，不改 NAS 原图">✂️ 预裁剪</button>
+          <button class="btn-xs" id="nasCropResetBtn" type="button" style="display:none;" title="恢复整图生成">重置</button>
+          <button class="btn-xs primary" id="nasGenerateBtn">用此照片生成 3D</button>
+        </div>
+        <div class="meta" id="nasCropBadge" style="font-size:11px;margin-top:3px;display:none;"></div>
+        <div class="meta" id="nasJobStatus" style="margin-top:4px;"></div>
+      </div>
+    </div>
+
+    <div class="pane" id="paneGallery">
+      <div class="row">
+        <select id="galleryOriginFilter" style="flex:0.85;">
+          <option value="">全部来源</option>
+          <option value="nas_photos">飞牛相册</option>
+          <option value="upload">本地上传</option>
+          <option value="sample">示例作品</option>
+        </select>
+        <input id="galleryQueryInput" type="text" placeholder="搜索作品名称 / 方案 / 备注..." style="flex:1.25;" />
+        <button class="btn-xs" id="galleryRefreshBtn">刷新</button>
+      </div>
+
+      <div class="row">
+        <button class="btn-xs" id="galleryPrevBtn">⬅ 上一个</button>
+        <div id="galleryCursorLabel" class="meta" style="flex:1;text-align:center;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">0 / 0</div>
+        <button class="btn-xs" id="galleryNextBtn">下一个 ➡</button>
+        <button class="btn-xs primary" id="galleryToEditBtn">🎬 剪辑当前</button>
+      </div>
+
+      <div class="nas-grid" id="galleryGrid"></div>
+
+      <div class="method-card" id="galleryActiveInfo" style="display:none;">
+        <div id="galleryActiveTitle" style="font-weight:600;"></div>
+        <div class="meta" id="galleryActiveMeta" style="font-size:11px;"></div>
+        <div class="links" id="galleryDerivedLinks" style="margin-top:5px;"></div>
+      </div>
+
+      <details>
+        <summary class="meta" style="cursor:pointer;font-size:11px;">其他本地 .ply / 拖入外部 .ply 预览</summary>
+        <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px;">
+          <select id="modelSelect"><option value="">正在扫描 outputs/ ...</option></select>
+          <div class="drop" id="dropZone">拖拽本地 .ply 文件到此处直接预览<input id="fileInput" type="file" accept=".ply" hidden /></div>
+        </div>
+      </details>
+    </div>
+
+    <div class="pane" id="paneEdit">
+      <div class="method-card" id="editTargetCard">
+        <div id="editTargetLabel" style="font-weight:600;">尚未选定 3D 模型底片</div>
+        <div class="meta" style="font-size:11px;">非破坏性编辑：仅读取原 `.ply` 渲染自定义视角与放大倍率脚本，不改动原产物。</div>
+      </div>
+
+      <div class="method-card" style="display:flex;flex-direction:column;gap:6px;">
+        <div style="font-weight:600;">当前机位实时调试（同步右侧画布）</div>
+        <label><span>🔍 光学放大倍率 (Zoom)</span><span id="edZoomVal">1.00x</span></label>
+        <input id="edZoomRange" type="range" min="0.5" max="3.5" step="0.05" value="1.0" />
+
+        <label><span>📏 前推 / 拉远 (Dolly)</span><span id="edDollyVal">0.00</span></label>
+        <input id="edDollyRange" type="range" min="-0.6" max="0.8" step="0.02" value="0.0" />
+
+        <div class="row">
+          <div style="flex:1;">
+            <label><span>↔ 水平 Yaw</span><span id="edYawVal">0°</span></label>
+            <input id="edYawRange" type="range" min="-45" max="45" step="1" value="0" />
+          </div>
+          <div style="flex:1;">
+            <label><span>↕ 俯仰 Pitch</span><span id="edPitchVal">0°</span></label>
+            <input id="edPitchRange" type="range" min="-35" max="35" step="1" value="0" />
+          </div>
+        </div>
+
+        <div class="row">
+          <button class="btn-xs" id="edSyncFromCanvasBtn">从画布取当前视角</button>
+          <button class="btn-xs" id="edResetPoseBtn">归零 1.0x</button>
+          <button class="btn-xs primary" id="edAddKfBtn" style="margin-left:auto;">+ 添加关键帧</button>
+        </div>
+      </div>
+
+      <div class="method-card" style="display:flex;flex-direction:column;gap:6px;">
+        <div class="row" style="justify-content:space-between;">
+          <span style="font-weight:600;">🎬 预选运镜脚本</span>
+          <span class="meta" id="edPresetBadge" style="font-size:10px;">作品演示 / 基础循环</span>
+        </div>
+        <div class="meta" style="font-size:10px;color:#cbd5e1;">作品成品演示</div>
+        <div class="row" style="flex-wrap:wrap;gap:4px;" id="edPresetShowcaseHost"></div>
+        <div class="meta" style="font-size:10px;color:#cbd5e1;">基础动作与无缝循环</div>
+        <div class="row" style="flex-wrap:wrap;gap:4px;" id="edPresetMotionHost"></div>
+        <div class="meta" id="edPresetDesc" style="font-size:11px;">点击任意预选脚本即可载入关键帧并立即在画布预演，导出对原模型完全非破坏。</div>
+      </div>
+
+      <div class="kf-list" id="edKfList"></div>
+
+      <div class="row">
+        <select id="edFormatSelect" style="flex:1;">
+          <option value="mp4">导出 MP4 视频 (.mp4)</option>
+          <option value="gif">导出 GIF 动图 (.gif)</option>
+          <option value="both">同时导出 MP4 + GIF</option>
+        </select>
+        <select id="edEasingSelect" style="flex:1;">
+          <option value="ease_in_out">柔和进出 (ease_in_out)</option>
+          <option value="linear">线性匀速 (linear)</option>
+          <option value="ease_in">慢蓄渐进 (ease_in)</option>
+          <option value="ease_out">快入缓停 (ease_out)</option>
+          <option value="cubic_bezier">自定义贝塞尔 (cubic_bezier)</option>
+        </select>
+      </div>
+
+      <div class="curve-box">
+        <div class="row" style="justify-content:space-between;gap:5px;">
+          <span style="font-weight:600;font-size:12px;">📈 参数变化曲线调节</span>
+          <div class="row" style="width:auto;gap:4px;">
+            <button type="button" class="btn-xs active" id="edCurveModeTrajBtn" title="查看并拖拽各关键帧时间与参数值">帧数值轨迹</button>
+            <button type="button" class="btn-xs" id="edCurveModeBezBtn" title="拖动 Bezier 控制柄调节过渡加减速斜率">过渡缓动曲线</button>
+          </div>
+        </div>
+        <div class="row" style="gap:6px;">
+          <select id="edCurveTargetSelect" style="flex:1;">
+            <option value="zoom">🔍 放大倍率 (Zoom)</option>
+            <option value="dolly">📏 前推/拉远 (Dolly)</option>
+            <option value="yaw_deg">↔ 水平偏航 (Yaw°)</option>
+            <option value="pitch_deg">↕ 俯仰角 (Pitch°)</option>
+            <option value="pan_x">✥ 左右平移 (PanX)</option>
+            <option value="pan_y">✥ 上下平移 (PanY)</option>
+            <option value="global">🌐 全局默认缓动曲线</option>
+          </select>
+          <button type="button" class="btn-xs" id="edCurveResetParamBtn" title="清除当前参数的独立覆盖，恢复跟随全局曲线">↺ 跟随全局</button>
+        </div>
+        <div class="row" style="flex-wrap:wrap;gap:4px;" id="edCurvePresetHost"></div>
+        <canvas id="edCurveCanvas" width="480" height="160"></canvas>
+        <div class="meta" id="edCurveReadout" style="font-size:10px;">拖动帧圆点可直接改时间与数值；切换到「过渡缓动曲线」可拖拽 P1/P2 手柄。</div>
+      </div>
+
+      <div class="row">
+        <label style="flex:1;">时长(s) <input id="edDurationInput" type="number" min="0.5" max="20" step="0.5" value="2.6" style="width:58px;" /></label>
+        <label style="flex:1;">FPS <input id="edFpsInput" type="number" min="8" max="60" step="1" value="24" style="width:52px;" /></label>
+        <label style="flex:1;">分辨率 <input id="edMaxEdgeInput" type="number" min="256" max="1280" step="64" value="720" style="width:62px;" /></label>
+      </div>
+
+      <div class="row" style="gap:10px;">
+        <div style="flex:1;">
+          <label><span>🌊 呼吸幅度</span><span id="edWobbleVal">1.0x</span></label>
+          <input id="edWobbleRange" type="range" min="0" max="2.5" step="0.1" value="1.0" />
+        </div>
+        <div style="flex:1;">
+          <label><span>⏱ 呼吸速度</span><span id="edWobbleSpeedVal">1.0x</span></label>
+          <input id="edWobbleSpeedRange" type="range" min="0.3" max="3.0" step="0.1" value="1.0" />
+        </div>
+      </div>
+
+      <details>
+        <summary class="meta" style="cursor:pointer;font-size:11px;">查看 / 手动编辑运镜脚本 JSON</summary>
+        <textarea id="edScriptJson" rows="6" style="margin-top:6px;"></textarea>
+        <div class="row" style="margin-top:4px;">
+          <button class="btn-xs" id="edApplyJsonBtn">应用脚本 JSON</button>
+          <span class="meta" id="edJsonMsg" style="font-size:11px;"></span>
+        </div>
+      </details>
+
+      <label style="font-size:11px;">
+        <span>导出 MP4/GIF 后自动归档到飞牛空间相册</span>
+        <input class="chk" id="edPublishAlbumChk" type="checkbox" checked />
+      </label>
+
+      <div class="row">
+        <button id="edPreviewCanvasBtn">▶️ 画布预演脚本</button>
+        <button class="primary" id="edExportBtn">🎬 非破坏性导出</button>
+      </div>
+
+      <div class="method-card" id="edStatusCard" style="display:none;">
+        <div id="edStatusText"></div>
+        <div class="links" id="edResultLinks" style="margin-top:5px;"></div>
+        <video class="thumb" id="edResultVideo" controls autoplay loop muted playsinline></video>
+        <img class="thumb" id="edResultGif" alt="导出 GIF 预览" />
+      </div>
+    </div>
+
+    <div class="pane" id="paneHist">
+      <div class="seg">
+        <button class="active" id="histModeMapBtn">照片 → 方案 → 产物映射</button>
+        <button id="histModeListBtn">生成历史清单</button>
+      </div>
+
+      <div class="row">
+        <select id="histOriginFilter" style="flex:0.9;">
+          <option value="">全部来源</option>
+          <option value="nas_photos">飞牛相册</option>
+          <option value="upload">本地上传</option>
+          <option value="sample">示例图片</option>
+        </select>
+        <input id="histQueryInput" type="text" placeholder="搜索图片名 / 方案 / 备注..." style="flex:1.3;" />
+        <button class="btn-xs" id="histRefreshBtn">同步/刷新</button>
+      </div>
+
+      <div class="catalog-list" id="histContainer"></div>
+    </div>
+
+    <div class="row">
+      <button id="parallaxBtn" class="active">Vision Pro 视差呼吸</button>
+      <button id="resetBtn">重置视角</button>
+    </div>
+
+    <div class="row" style="gap:10px;">
+      <div style="flex:1;">
+        <label><span>视差强度 / 幅度</span><span id="ampLabel">1.0x</span></label>
+        <input id="ampRange" type="range" min="0" max="2.5" step="0.1" value="1.0" />
+      </div>
+      <div style="flex:1;">
+        <label><span>晃动 / 呼吸速度</span><span id="speedLabel">1.0x</span></label>
+        <input id="speedRange" type="range" min="0.3" max="3.0" step="0.1" value="1.0" />
+      </div>
+    </div>
+
+    <div class="meta" id="statusText">等待加载 3D 高斯模型 (.ply)...<br/>操作：左键旋转 · 右键平移 · 滚轮缩放</div>
+
+    <div class="footer-links">
+      <a href="/docs" target="_blank">Swagger (/docs)</a>
+      <a href="/api/catalog/sources" target="_blank">映射表 JSON</a>
+      <a href="/api/history" target="_blank">历史记录 JSON</a>
+      <a href="/api/nas/status" target="_blank">NAS 状态</a>
+    </div>
+  </div>
+
+  <!-- Interactive Pre-Crop Modal (non-destructive, shared by Upload & NAS Album) -->
+  <div class="crop-modal" id="cropModal">
+    <div class="crop-dialog">
+      <div class="row" style="justify-content:space-between;">
+        <strong style="font-size:14px;">✂️ 生成前预裁剪图片（仅裁剪本次推理输入，不修改原文件）</strong>
+        <button class="btn-xs" id="cropCloseBtn" type="button">✕ 关闭</button>
+      </div>
+      <div class="row" style="flex-wrap:wrap;gap:5px;" id="cropRatioHost"></div>
+      <canvas id="cropCanvas" width="720" height="450"></canvas>
+      <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <span class="meta" id="cropMetaText" style="font-size:11px;">拖动选框或四角控制点调整裁剪范围</span>
+        <div class="row" style="width:auto;gap:6px;">
+          <button class="btn-xs" id="cropResetRectBtn" type="button">↺ 重置整图</button>
+          <button class="btn-xs" id="cropApplyBtn" type="button">✓ 应用裁剪</button>
+          <button class="btn-xs primary" id="cropApplyRunBtn" type="button">🚀 应用裁剪并立即生成 3D</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  (() => {
+    const canvas = document.getElementById('glcanvas');
+    const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+    const hudPanel = document.getElementById('hudPanel');
+    const statusText = document.getElementById('statusText');
+    const fpsBadge = document.getElementById('fpsBadge');
+    const modelSelect = document.getElementById('modelSelect');
+    const methodSelect = document.getElementById('methodSelect');
+    const methodInfo = document.getElementById('methodInfo');
+    const uploadZone = document.getElementById('uploadZone');
+    const uploadInput = document.getElementById('uploadInput');
+    const uploadFileLabel = document.getElementById('uploadFileLabel');
+    const uploadCropCard = document.getElementById('uploadCropCard');
+    const uploadCropPreview = document.getElementById('uploadCropPreview');
+    const uploadCropInfo = document.getElementById('uploadCropInfo');
+    const uploadCropOpenBtn = document.getElementById('uploadCropOpenBtn');
+    const uploadCropResetBtn = document.getElementById('uploadCropResetBtn');
+    const uploadNotesInput = document.getElementById('uploadNotesInput');
+    const renderPreviewChk = document.getElementById('renderPreviewChk');
+    const submitJobBtn = document.getElementById('submitJobBtn');
+    const jobStatusCard = document.getElementById('jobStatusCard');
+    const jobStatusText = document.getElementById('jobStatusText');
+    const jobLinks = document.getElementById('jobLinks');
+    const jobPreviewImg = document.getElementById('jobPreviewImg');
+
+    const tabGenBtn = document.getElementById('tabGenBtn');
+    const tabNasBtn = document.getElementById('tabNasBtn');
+    const tabGalleryBtn = document.getElementById('tabGalleryBtn');
+    const tabEditBtn = document.getElementById('tabEditBtn');
+    const tabHistBtn = document.getElementById('tabHistBtn');
+    const paneGen = document.getElementById('paneGen');
+    const paneNas = document.getElementById('paneNas');
+    const paneGallery = document.getElementById('paneGallery');
+    const paneEdit = document.getElementById('paneEdit');
+    const paneHist = document.getElementById('paneHist');
+
+    const galleryOriginFilter = document.getElementById('galleryOriginFilter');
+    const galleryQueryInput = document.getElementById('galleryQueryInput');
+    const galleryRefreshBtn = document.getElementById('galleryRefreshBtn');
+    const galleryPrevBtn = document.getElementById('galleryPrevBtn');
+    const galleryNextBtn = document.getElementById('galleryNextBtn');
+    const galleryCursorLabel = document.getElementById('galleryCursorLabel');
+    const galleryToEditBtn = document.getElementById('galleryToEditBtn');
+    const galleryGrid = document.getElementById('galleryGrid');
+    const galleryActiveInfo = document.getElementById('galleryActiveInfo');
+    const galleryActiveTitle = document.getElementById('galleryActiveTitle');
+    const galleryActiveMeta = document.getElementById('galleryActiveMeta');
+    const galleryDerivedLinks = document.getElementById('galleryDerivedLinks');
+
+    const editTargetLabel = document.getElementById('editTargetLabel');
+    const edZoomRange = document.getElementById('edZoomRange');
+    const edZoomVal = document.getElementById('edZoomVal');
+    const edDollyRange = document.getElementById('edDollyRange');
+    const edDollyVal = document.getElementById('edDollyVal');
+    const edYawRange = document.getElementById('edYawRange');
+    const edYawVal = document.getElementById('edYawVal');
+    const edPitchRange = document.getElementById('edPitchRange');
+    const edPitchVal = document.getElementById('edPitchVal');
+    const edSyncFromCanvasBtn = document.getElementById('edSyncFromCanvasBtn');
+    const edResetPoseBtn = document.getElementById('edResetPoseBtn');
+    const edAddKfBtn = document.getElementById('edAddKfBtn');
+    const edPresetShowcaseHost = document.getElementById('edPresetShowcaseHost');
+    const edPresetMotionHost = document.getElementById('edPresetMotionHost');
+    const edPresetBadge = document.getElementById('edPresetBadge');
+    const edPresetDesc = document.getElementById('edPresetDesc');
+    const edKfList = document.getElementById('edKfList');
+    const edFormatSelect = document.getElementById('edFormatSelect');
+    const edEasingSelect = document.getElementById('edEasingSelect');
+    const edDurationInput = document.getElementById('edDurationInput');
+    const edFpsInput = document.getElementById('edFpsInput');
+    const edMaxEdgeInput = document.getElementById('edMaxEdgeInput');
+    const edWobbleRange = document.getElementById('edWobbleRange');
+    const edWobbleVal = document.getElementById('edWobbleVal');
+    const edWobbleSpeedRange = document.getElementById('edWobbleSpeedRange');
+    const edWobbleSpeedVal = document.getElementById('edWobbleSpeedVal');
+    const edCurveModeTrajBtn = document.getElementById('edCurveModeTrajBtn');
+    const edCurveModeBezBtn = document.getElementById('edCurveModeBezBtn');
+    const edCurveTargetSelect = document.getElementById('edCurveTargetSelect');
+    const edCurveResetParamBtn = document.getElementById('edCurveResetParamBtn');
+    const edCurvePresetHost = document.getElementById('edCurvePresetHost');
+    const edCurveCanvas = document.getElementById('edCurveCanvas');
+    const edCurveReadout = document.getElementById('edCurveReadout');
+    const edScriptJson = document.getElementById('edScriptJson');
+    const edApplyJsonBtn = document.getElementById('edApplyJsonBtn');
+    const edJsonMsg = document.getElementById('edJsonMsg');
+    const edPreviewCanvasBtn = document.getElementById('edPreviewCanvasBtn');
+    const edPublishAlbumChk = document.getElementById('edPublishAlbumChk');
+    const edExportBtn = document.getElementById('edExportBtn');
+    const uploadPublishAlbumChk = document.getElementById('uploadPublishAlbumChk');
+    const edStatusCard = document.getElementById('edStatusCard');
+    const edStatusText = document.getElementById('edStatusText');
+    const edResultLinks = document.getElementById('edResultLinks');
+    const edResultVideo = document.getElementById('edResultVideo');
+    const edResultGif = document.getElementById('edResultGif');
+
+    const nasStatusBadge = document.getElementById('nasStatusBadge');
+    const openNasAlbumAppLink = document.getElementById('openNasAlbumAppLink');
+    const nasToggleCfgBtn = document.getElementById('nasToggleCfgBtn');
+    const nasRefreshBtn = document.getElementById('nasRefreshBtn');
+    const nasConfigBox = document.getElementById('nasConfigBox');
+    const nasAlbumApiBox = document.getElementById('nasAlbumApiBox');
+    const nasAlbumApiUrl = document.getElementById('nasAlbumApiUrl');
+    const nasSaveAlbumApiBtn = document.getElementById('nasSaveAlbumApiBtn');
+    const nasClearAlbumApiBtn = document.getElementById('nasClearAlbumApiBtn');
+    const nasAutoPublishChk = document.getElementById('nasAutoPublishChk');
+    const nasLegacySmbBox = document.getElementById('nasLegacySmbBox');
+    const nasRootsList = document.getElementById('nasRootsList');
+    const nasCfgLabel = document.getElementById('nasCfgLabel');
+    const nasCfgPrefix = document.getElementById('nasCfgPrefix');
+    const nasCfgLocalPath = document.getElementById('nasCfgLocalPath');
+    const nasAddRootBtn = document.getElementById('nasAddRootBtn');
+    const nasSshHost = document.getElementById('nasSshHost');
+    const nasSshUser = document.getElementById('nasSshUser');
+    const nasSshPass = document.getElementById('nasSshPass');
+    const nasSyncAlbumsBtn = document.getElementById('nasSyncAlbumsBtn');
+    const nasCfgMsg = document.getElementById('nasCfgMsg');
+    const nasModeSeg = document.getElementById('nasModeSeg');
+    const nasModeTimelineBtn = document.getElementById('nasModeTimelineBtn');
+    const nasModeFolderBtn = document.getElementById('nasModeFolderBtn');
+    const nasSourceSelect = document.getElementById('nasSourceSelect');
+    const nasMonthSelect = document.getElementById('nasMonthSelect');
+    const nasLocationSelect = document.getElementById('nasLocationSelect');
+    const nasYearChips = document.getElementById('nasYearChips');
+    const nasSearchInput = document.getElementById('nasSearchInput');
+    const nasSearchBtn = document.getElementById('nasSearchBtn');
+    const nasHideRawRow = document.getElementById('nasHideRawRow');
+    const nasHideRawChk = document.getElementById('nasHideRawChk');
+    const nasOnlyAccessibleRow = document.getElementById('nasOnlyAccessibleRow');
+    const nasOnlyAccessibleChk = document.getElementById('nasOnlyAccessibleChk');
+    const nasBreadcrumbs = document.getElementById('nasBreadcrumbs');
+    const nasFolders = document.getElementById('nasFolders');
+    const nasGrid = document.getElementById('nasGrid');
+    const nasLoadMoreBtn = document.getElementById('nasLoadMoreBtn');
+    const nasTopBtn = document.getElementById('nasTopBtn');
+    const nasPageInfo = document.getElementById('nasPageInfo');
+    const nasSelectedCard = document.getElementById('nasSelectedCard');
+    const nasSelectedThumb = document.getElementById('nasSelectedThumb');
+    const nasSelectedName = document.getElementById('nasSelectedName');
+    const nasSelectedMeta = document.getElementById('nasSelectedMeta');
+    const nasCopyPathBtn = document.getElementById('nasCopyPathBtn');
+    const nasCopyRefBtn = document.getElementById('nasCopyRefBtn');
+    const nasMethodSelect = document.getElementById('nasMethodSelect');
+    const nasCropBtn = document.getElementById('nasCropBtn');
+    const nasCropResetBtn = document.getElementById('nasCropResetBtn');
+    const nasCropBadge = document.getElementById('nasCropBadge');
+    const nasGenerateBtn = document.getElementById('nasGenerateBtn');
+    const nasJobStatus = document.getElementById('nasJobStatus');
+
+    const cropModal = document.getElementById('cropModal');
+    const cropCloseBtn = document.getElementById('cropCloseBtn');
+    const cropRatioHost = document.getElementById('cropRatioHost');
+    const cropCanvas = document.getElementById('cropCanvas');
+    const cropMetaText = document.getElementById('cropMetaText');
+    const cropResetRectBtn = document.getElementById('cropResetRectBtn');
+    const cropApplyBtn = document.getElementById('cropApplyBtn');
+    const cropApplyRunBtn = document.getElementById('cropApplyRunBtn');
+
+    const histModeMapBtn = document.getElementById('histModeMapBtn');
+    const histModeListBtn = document.getElementById('histModeListBtn');
+    const histOriginFilter = document.getElementById('histOriginFilter');
+    const histQueryInput = document.getElementById('histQueryInput');
+    const histRefreshBtn = document.getElementById('histRefreshBtn');
+    const histContainer = document.getElementById('histContainer');
+
+    const parallaxBtn = document.getElementById('parallaxBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const ampRange = document.getElementById('ampRange');
+    const ampLabel = document.getElementById('ampLabel');
+    const speedRange = document.getElementById('speedRange');
+    const speedLabel = document.getElementById('speedLabel');
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+
+    function escapeHtml(text) {
+      return String(text ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function switchTab(which) {
+      const map = {
+        gen: [tabGenBtn, paneGen, false],
+        nas: [tabNasBtn, paneNas, true],
+        gallery: [tabGalleryBtn, paneGallery, true],
+        edit: [tabEditBtn, paneEdit, true],
+        hist: [tabHistBtn, paneHist, true],
+      };
+      for (const [key, [btn, pane]] of Object.entries(map)) {
+        btn.classList.toggle('active', key === which);
+        pane.classList.toggle('active', key === which);
+      }
+      hudPanel.classList.toggle('wide', map[which][2]);
+      if (which === 'nas') loadNasPanel().catch(console.error);
+      if (which === 'gallery') loadGallery().catch(console.error);
+      if (which === 'edit') refreshEditTargetBanner();
+      if (which === 'hist') loadCatalogView().catch(console.error);
+    }
+    tabGenBtn.addEventListener('click', () => switchTab('gen'));
+    tabNasBtn.addEventListener('click', () => switchTab('nas'));
+    tabGalleryBtn.addEventListener('click', () => switchTab('gallery'));
+    tabEditBtn.addEventListener('click', () => switchTab('edit'));
+    tabHistBtn.addEventListener('click', () => switchTab('hist'));
+
+    if (!gl) {
+      statusText.textContent = '当前浏览器不支持 WebGL2。';
+      return;
+    }
+
+    const VS = `#version 300 es
+    precision highp float;
+    precision highp int;
+
+    uniform sampler2D uPosTex;
+    uniform sampler2D uCovATex;
+    uniform sampler2D uCovBTex;
+    uniform sampler2D uColTex;
+    uniform mat4 uView;
+    uniform mat4 uProj;
+    uniform vec2 uViewport;
+    uniform vec2 uFocal;
+
+    layout(location = 0) in vec2 aQuad;
+    layout(location = 1) in uint aIndex;
+
+    out vec4 vColor;
+    out vec2 vPos2d;
+
+    void main() {
+      ivec2 uv = ivec2(int(aIndex & 2047u), int(aIndex >> 11u));
+      vec4 posW = texelFetch(uPosTex, uv, 0);
+      vec4 viewPos4 = uView * vec4(posW.xyz, 1.0);
+      vec3 vp = viewPos4.xyz;
+      if (vp.z > -0.05) {
+        gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+        return;
+      }
+
+      vec4 cA = texelFetch(uCovATex, uv, 0);
+      vec4 cB = texelFetch(uCovBTex, uv, 0);
+      mat3 Vrk = mat3(
+        cA.x, cA.y, cA.z,
+        cA.y, cB.x, cB.y,
+        cA.z, cB.y, cB.z
+      );
+
+      float d = -vp.z;
+      float invZ = 1.0 / d;
+      float invZ2 = invZ * invZ;
+      mat3 J = mat3(
+        uFocal.x * invZ, 0.0, 0.0,
+        0.0, uFocal.y * invZ, 0.0,
+        uFocal.x * vp.x * invZ2, uFocal.y * vp.y * invZ2, 0.0
+      );
+      mat3 T = J * mat3(uView);
+      mat3 cov = T * Vrk * transpose(T);
+
+      float a = cov[0][0] + 0.3;
+      float b = cov[0][1];
+      float c = cov[1][1] + 0.3;
+
+      float det = a * c - b * b;
+      if (det <= 0.0) {
+        gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+        return;
+      }
+
+      float mid = 0.5 * (a + c);
+      float term = sqrt(max(0.01, mid * mid - det));
+      float lambda1 = mid + term;
+      float lambda2 = max(0.05, mid - term);
+
+      vec2 diagVec = normalize(vec2(b, lambda1 - a));
+      if (length(diagVec) < 0.001) diagVec = vec2(1.0, 0.0);
+      vec2 majorAxis = min(2.0 * sqrt(lambda1), 1024.0) * diagVec;
+      vec2 minorAxis = min(2.0 * sqrt(lambda2), 1024.0) * vec2(diagVec.y, -diagVec.x);
+
+      vec4 clip = uProj * viewPos4;
+      vec2 ndcCenter = clip.xy / clip.w;
+      vec2 offsetPx = aQuad.x * majorAxis + aQuad.y * minorAxis;
+      vec2 ndcOffset = (offsetPx * 2.0) / uViewport;
+
+      gl_Position = vec4(ndcCenter + ndcOffset, clip.z / clip.w, 1.0);
+      vColor = texelFetch(uColTex, uv, 0);
+      vPos2d = aQuad * 2.0;
+    }`;
+
+    const FS = `#version 300 es
+    precision highp float;
+    in vec4 vColor;
+    in vec2 vPos2d;
+    out vec4 fragColor;
+
+    void main() {
+      float r2 = dot(vPos2d, vPos2d);
+      if (r2 > 4.0) discard;
+      float alpha = exp(-0.5 * r2) * vColor.a;
+      if (alpha < 1.0 / 255.0) discard;
+      fragColor = vec4(vColor.rgb * alpha, alpha);
+    }`;
+
+    function compile(type, src) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      return s;
+    }
+
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+
+    const quadBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+    const indexBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, indexBuf);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_INT, 0, 0);
+    gl.vertexAttribDivisor(1, 1);
+
+    const state = {
+      count: 0,
+      positions: null,
+      order: null,
+      depths: null,
+      depthIdx: null,
+      counts: new Uint32Array(65536),
+      starts: new Uint32Array(65536),
+      posTex: null, covATex: null, covBTex: null, colTex: null,
+      focalRatio: 1.0,
+      focusDist: 2.5,
+      nearDist: 1.8,
+      yaw: 0, pitch: 0, zoom: 0, magnification: 1.0, panX: 0, panY: 0,
+      autoParallax: true,
+      amp: 1.0,
+      wobbleSpeed: 1.0,
+      wobblePhase: 0.0,
+      lastFrameNow: performance.now(),
+      t0: performance.now(),
+      needsSort: true,
+      methodsById: {},
+      selectedFiles: [],
+      currentPlyUrl: '',
+      currentJobId: null,
+      currentSourceIds: [],
+      currentTitle: '',
+      scriptPlayback: null,
+    };
+
+    function createDataTex(width, height, internalFmt, fmt, type, data) {
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, internalFmt, width, height, 0, fmt, type, data);
+      return tex;
+    }
+
+    function parsePly(buffer) {
+      const headerProbe = new TextDecoder().decode(new Uint8Array(buffer, 0, Math.min(8192, buffer.byteLength)));
+      const endTag = 'end_header\n';
+      const endPos = headerProbe.indexOf(endTag);
+      if (endPos < 0) throw new Error('无效 PLY 文件：缺少 end_header');
+      const headerText = headerProbe.slice(0, endPos);
+      const headerBytes = new TextEncoder().encode(headerText + endTag).length;
+      const lines = headerText.split(/\r?\n/);
+      let format = '', elements = [], cur = null;
+      const typeSizes = { char:1, int8:1, uchar:1, uint8:1, short:2, int16:2, ushort:2, uint16:2, int:4, int32:4, uint:4, uint32:4, float:4, float32:4, double:8, float64:8 };
+
+      for (const raw of lines) {
+        const p = raw.trim().split(/\s+/);
+        if (p[0] === 'format') format = p[1];
+        else if (p[0] === 'element') { cur = { name: p[1], count: parseInt(p[2], 10), props: [] }; elements.push(cur); }
+        else if (p[0] === 'property' && cur) { cur.props.push({ type: p[1], name: p[2], size: typeSizes[p[1]] || 4 }); }
+      }
+      if (format !== 'binary_little_endian') throw new Error('WebGL 查看器仅支持 binary_little_endian PLY');
+
+      const vEl = elements.find(e => e.name === 'vertex');
+      if (!vEl) throw new Error('PLY 中未找到 vertex 元素');
+      const stride = vEl.props.reduce((s, p) => s + p.size, 0);
+      const offsets = {};
+      let acc = 0;
+      for (const p of vEl.props) { offsets[p.name] = acc; acc += p.size; }
+
+      const dv = new DataView(buffer, headerBytes);
+      const N = vEl.count;
+      const texW = 2048;
+      const texH = Math.ceil(N / texW);
+      const texSize = texW * texH;
+
+      const posArr = new Float32Array(texSize * 4);
+      const covAArr = new Float32Array(texSize * 4);
+      const covBArr = new Float32Array(texSize * 4);
+      const colArr = new Uint8Array(texSize * 4);
+      const xyzFlat = new Float32Array(N * 3);
+      const zSamples = [];
+
+      const C0 = 0.28209479177387814;
+      const ox = offsets.x, oy = offsets.y, oz = offsets.z;
+      const odc0 = offsets.f_dc_0, odc1 = offsets.f_dc_1, odc2 = offsets.f_dc_2;
+      const oop = offsets.opacity;
+      const os0 = offsets.scale_0, os1 = offsets.scale_1, os2 = offsets.scale_2;
+      const or0 = offsets.rot_0, or1 = offsets.rot_1, or2 = offsets.rot_2, or3 = offsets.rot_3;
+
+      for (let i = 0; i < N; i++) {
+        const base = i * stride;
+        const x = dv.getFloat32(base + ox, true);
+        const y = dv.getFloat32(base + oy, true);
+        const z = dv.getFloat32(base + oz, true);
+
+        xyzFlat[i * 3] = x;
+        xyzFlat[i * 3 + 1] = y;
+        xyzFlat[i * 3 + 2] = z;
+        if (i % 64 === 0 && z > 0.05) zSamples.push(z);
+
+        const p4 = i * 4;
+        posArr[p4] = x; posArr[p4 + 1] = y; posArr[p4 + 2] = z; posArr[p4 + 3] = 1.0;
+
+        const r = Math.min(1, Math.max(0, 0.5 + C0 * dv.getFloat32(base + odc0, true)));
+        const g = Math.min(1, Math.max(0, 0.5 + C0 * dv.getFloat32(base + odc1, true)));
+        const b = Math.min(1, Math.max(0, 0.5 + C0 * dv.getFloat32(base + odc2, true)));
+        const opLogit = dv.getFloat32(base + oop, true);
+        const a = 1.0 / (1.0 + Math.exp(-Math.max(-20, Math.min(20, opLogit))));
+
+        colArr[p4] = Math.round(r * 255);
+        colArr[p4 + 1] = Math.round(g * 255);
+        colArr[p4 + 2] = Math.round(b * 255);
+        colArr[p4 + 3] = Math.round(a * 255);
+
+        const sx = Math.exp(dv.getFloat32(base + os0, true));
+        const sy = Math.exp(dv.getFloat32(base + os1, true));
+        const sz = Math.exp(dv.getFloat32(base + os2, true));
+
+        let qw = dv.getFloat32(base + or0, true);
+        let qx = dv.getFloat32(base + or1, true);
+        let qy = dv.getFloat32(base + or2, true);
+        let qz = dv.getFloat32(base + or3, true);
+        const qlen = Math.hypot(qw, qx, qy, qz) || 1;
+        qw /= qlen; qx /= qlen; qy /= qlen; qz /= qlen;
+
+        const r00 = (1 - 2*(qy*qy + qz*qz)) * sx, r01 = 2*(qx*qy - qw*qz) * sy, r02 = 2*(qx*qz + qw*qy) * sz;
+        const r10 = 2*(qx*qy + qw*qz) * sx,       r11 = (1 - 2*(qx*qx + qz*qz)) * sy, r12 = 2*(qy*qz - qw*qx) * sz;
+        const r20 = 2*(qx*qz - qw*qy) * sx,       r21 = 2*(qy*qz + qw*qx) * sy, r22 = (1 - 2*(qx*qx + qy*qy)) * sz;
+
+        covAArr[p4]     = r00*r00 + r01*r01 + r02*r02;
+        covAArr[p4 + 1] = r00*r10 + r01*r11 + r02*r12;
+        covAArr[p4 + 2] = r00*r20 + r01*r21 + r02*r22;
+        covBArr[p4]     = r10*r10 + r11*r11 + r12*r12;
+        covBArr[p4 + 1] = r10*r20 + r11*r21 + r12*r22;
+        covBArr[p4 + 2] = r20*r20 + r21*r21 + r22*r22;
+      }
+
+      let cursor = N * stride;
+      let focalRatio = 1.0;
+      let imgH = 0, fx = 0;
+      for (const el of elements) {
+        if (el.name === 'vertex') continue;
+        if (el.name === 'intrinsic' && el.count === 9) fx = dv.getFloat32(cursor, true);
+        else if (el.name === 'image_size' && el.count === 2) imgH = dv.getUint32(cursor + 4, true);
+        cursor += el.count * el.props.reduce((s, p) => s + p.size, 0);
+      }
+      if (fx > 0 && imgH > 0) focalRatio = fx / imgH;
+
+      zSamples.sort((a, b) => a - b);
+      const nearDist = zSamples.length ? zSamples[Math.floor(zSamples.length * 0.1)] : 1.8;
+      const focusDist = Math.max(1.5, nearDist * 1.15);
+
+      [state.posTex, state.covATex, state.covBTex, state.colTex].forEach(t => t && gl.deleteTexture(t));
+      state.posTex = createDataTex(texW, texH, gl.RGBA32F, gl.RGBA, gl.FLOAT, posArr);
+      state.covATex = createDataTex(texW, texH, gl.RGBA32F, gl.RGBA, gl.FLOAT, covAArr);
+      state.covBTex = createDataTex(texW, texH, gl.RGBA32F, gl.RGBA, gl.FLOAT, covBArr);
+      state.colTex = createDataTex(texW, texH, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, colArr);
+
+      state.count = N;
+      state.positions = xyzFlat;
+      state.order = new Uint32Array(N);
+      state.depths = new Float32Array(N);
+      state.depthIdx = new Uint32Array(N);
+      state.focalRatio = focalRatio;
+      state.nearDist = nearDist;
+      state.focusDist = focusDist;
+      resetView();
+      statusText.innerHTML = `已加载 ${(N).toLocaleString()} 个 3D 高斯球<br/>主焦距比: ${focalRatio.toFixed(2)} | 对焦深度: ${focusDist.toFixed(2)}m`;
+    }
+
+    function resetView() {
+      state.yaw = 0; state.pitch = 0; state.zoom = 0; state.magnification = 1.0; state.panX = 0; state.panY = 0;
+      state.t0 = performance.now();
+      state.wobblePhase = 0;
+      state.lastFrameNow = performance.now();
+      state.needsSort = true;
+      if (typeof syncEditSlidersFromCanvas === 'function') syncEditSlidersFromCanvas();
+    }
+
+    function buildViewMatrix(eye, target) {
+      let fx = target[0] - eye[0], fy = target[1] - eye[1], fz = target[2] - eye[2];
+      const fl = Math.hypot(fx, fy, fz) || 1;
+      fx /= fl; fy /= fl; fz /= fl;
+      let rx = fy * 0 - fz * (-1), ry = fz * 0 - fx * 0, rz = fx * (-1) - fy * 0;
+      const rl = Math.hypot(rx, ry, rz) || 1;
+      rx /= rl; ry /= rl; rz /= rl;
+      const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
+
+      return new Float32Array([
+        rx, ux, -fx, 0,
+        ry, uy, -fy, 0,
+        rz, uz, -fz, 0,
+        -(rx*eye[0]+ry*eye[1]+rz*eye[2]),
+        -(ux*eye[0]+uy*eye[1]+uz*eye[2]),
+        (fx*eye[0]+fy*eye[1]+fz*eye[2]),
+        1
+      ]);
+    }
+
+    function buildProj(fx, fy, w, h, near, far) {
+      return new Float32Array([
+        2 * fx / w, 0, 0, 0,
+        0, 2 * fy / h, 0, 0,
+        0, 0, -(far + near) / (far - near), -1,
+        0, 0, -2 * far * near / (far - near), 0
+      ]);
+    }
+
+    function sortSplats(view) {
+      const N = state.count;
+      const pos = state.positions;
+      const depths = state.depths;
+      const m2 = view[2], m6 = view[6], m10 = view[10], m14 = view[14];
+      let minZ = Infinity, maxZ = -Infinity;
+      for (let i = 0; i < N; i++) {
+        const j = i * 3;
+        const vz = m2 * pos[j] + m6 * pos[j+1] + m10 * pos[j+2] + m14;
+        depths[i] = vz;
+        if (vz < minZ) minZ = vz;
+        if (vz > maxZ) maxZ = vz;
+      }
+      const counts = state.counts;
+      const starts = state.starts;
+      counts.fill(0);
+      const scale = 65535 / Math.max(1e-5, maxZ - minZ);
+      const depthIdx = state.depthIdx;
+      for (let i = 0; i < N; i++) {
+        const bin = ((depths[i] - minZ) * scale) | 0;
+        depthIdx[i] = bin;
+        counts[bin]++;
+      }
+      let acc = 0;
+      for (let b = 0; b < 65536; b++) {
+        starts[b] = acc;
+        acc += counts[b];
+      }
+      const order = state.order;
+      for (let i = 0; i < N; i++) {
+        const bin = depthIdx[i];
+        order[starts[bin]++] = i;
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, indexBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, order, gl.DYNAMIC_DRAW);
+    }
+
+    async function loadFromUrl(url, meta = null) {
+      statusText.textContent = '正在下载并解析 .ply 高斯数据...';
+      const resp = await fetch(url);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      state.currentPlyUrl = url;
+      if (meta) {
+        state.currentJobId = meta.job_id || null;
+        state.currentSourceIds = meta.source_ids || [];
+        state.currentTitle = meta.title || url.split('/').pop();
+      } else {
+        state.currentJobId = null;
+        state.currentSourceIds = [];
+        state.currentTitle = url.split('/').pop();
+      }
+      parsePly(await resp.arrayBuffer());
+      if (typeof refreshEditTargetBanner === 'function') refreshEditTargetBanner();
+    }
+
+    function updateMethodCard() {
+      const m = state.methodsById[methodSelect.value];
+      if (!m) return;
+      const statusBadge = m.available
+        ? `<span class="tag-ok">[可用] ${m.platform_target} · ${m.estimated_time}</span>`
+        : `<span class="tag-no">[未就绪] ${m.unavailable_reason || '缺少依赖'}</span>`;
+      methodInfo.innerHTML = `${statusBadge}<br/>${m.description}<br/>输入：${m.input_kind === 'ply' ? '1 个 .ply' : `${m.min_files}～${m.max_files} 张图片`} · 输出：${m.output_formats.join(' / ')}`;
+      submitJobBtn.disabled = !(m.available && state.selectedFiles.length >= m.min_files && state.selectedFiles.length <= m.max_files);
+    }
+
+    async function loadMethods() {
+      const res = await fetch('/api/methods');
+      const data = await res.json();
+      methodSelect.innerHTML = '';
+      nasMethodSelect.innerHTML = '';
+      state.methodsById = {};
+      for (const m of data.methods) {
+        state.methodsById[m.id] = m;
+        const label = `${m.available ? '✅' : '⚠️'} ${m.name}`;
+        const opt = document.createElement('option');
+        opt.value = m.id;
+        opt.textContent = label;
+        methodSelect.appendChild(opt);
+        if (m.input_kind === 'image') {
+          const opt2 = document.createElement('option');
+          opt2.value = m.id;
+          opt2.textContent = label;
+          opt2.disabled = !m.available;
+          nasMethodSelect.appendChild(opt2);
+        }
+      }
+      updateMethodCard();
+    }
+
+    // --- Non-Destructive Image Pre-Cropper (shared by Upload & NAS Album) ---
+    const CROP_RATIOS = [
+      { id: 'free', label: '自由框选', ratio: null },
+      { id: '1:1',  label: '1:1 正方', ratio: 1 },
+      { id: '4:3',  label: '4:3 横幅', ratio: 4 / 3 },
+      { id: '3:4',  label: '3:4 竖屏', ratio: 3 / 4 },
+      { id: '16:9', label: '16:9 宽屏', ratio: 16 / 9 },
+      { id: '9:16', label: '9:16 竖屏', ratio: 9 / 16 },
+      { id: 'center75', label: '🎯 居中 75% 特写', ratio: null, presetRect: { x: 0.125, y: 0.125, w: 0.75, h: 0.75 } },
+    ];
+
+    const cropSession = {
+      img: null,
+      blobUrlToRevoke: null,
+      rect: { x: 0, y: 0, w: 1, h: 1 },
+      aspect: null, // desired w/h in image-pixel space
+      origW: 0,
+      origH: 0,
+      layout: null,
+      drag: null,
+      onApply: null,
+    };
+
+    function isFullCropRect(r) {
+      return !r || (r.x <= 0.004 && r.y <= 0.004 && r.w >= 0.992 && r.h >= 0.992);
+    }
+
+    function formatCropSummary(r, ow, oh) {
+      if (isFullCropRect(r)) return '整图原比例 · 不修改原文件';
+      const pct = `${Math.round(r.w * 100)}% × ${Math.round(r.h * 100)}%`;
+      if (ow && oh) {
+        return `✂️ 已预裁剪 ${Math.round(r.w * ow)}×${Math.round(r.h * oh)} px (${pct})`;
+      }
+      return `✂️ 已预裁剪 (${pct})`;
+    }
+
+    function renderUploadCropCard() {
+      const files = state.selectedFiles || [];
+      const first = files[0];
+      const isImg = Boolean(first && !first.name.toLowerCase().endsWith('.ply'));
+      if (files.length !== 1 || !isImg) {
+        uploadCropCard.style.display = 'none';
+        return;
+      }
+      uploadCropCard.style.display = 'block';
+      const cropped = !isFullCropRect(state.uploadCrop);
+      uploadCropInfo.textContent = formatCropSummary(state.uploadCrop, state.uploadOrigW, state.uploadOrigH);
+      uploadCropInfo.style.color = cropped ? 'var(--ok)' : 'var(--muted)';
+      uploadCropResetBtn.style.display = cropped ? 'inline-block' : 'none';
+      const ctx = uploadCropPreview.getContext('2d');
+      ctx.clearRect(0, 0, uploadCropPreview.width, uploadCropPreview.height);
+      if (state.uploadPreviewImg) {
+        const im = state.uploadPreviewImg;
+        const r = state.uploadCrop || { x: 0, y: 0, w: 1, h: 1 };
+        const sx = r.x * im.naturalWidth, sy = r.y * im.naturalHeight;
+        const sw = Math.max(1, r.w * im.naturalWidth), sh = Math.max(1, r.h * im.naturalHeight);
+        ctx.drawImage(im, sx, sy, sw, sh, 0, 0, uploadCropPreview.width, uploadCropPreview.height);
+      }
+    }
+
+    async function loadCropImageElement(file, fallbackUrl) {
+      const loadUrl = url => new Promise((resolve, reject) => {
+        const im = new Image();
+        im.onload = () => resolve(im);
+        im.onerror = reject;
+        im.src = url;
+      });
+      if (file) {
+        const blobUrl = URL.createObjectURL(file);
+        try {
+          const im = await loadUrl(blobUrl);
+          return { im, revokeUrl: blobUrl };
+        } catch {
+          URL.revokeObjectURL(blobUrl);
+          const fd = new FormData();
+          fd.append('file', file);
+          const res = await fetch('/api/preview-image?max_edge=1024', { method: 'POST', body: fd });
+          if (!res.ok) throw new Error('无法解码图片预览');
+          const jpgBlob = await res.blob();
+          const decUrl = URL.createObjectURL(jpgBlob);
+          const im = await loadUrl(decUrl);
+          return { im, revokeUrl: decUrl };
+        }
+      }
+      const im = await loadUrl(fallbackUrl);
+      return { im, revokeUrl: null };
+    }
+
+    function applyAspectToRect(aspectRatio) {
+      cropSession.aspect = aspectRatio;
+      if (!aspectRatio || !cropSession.img) return;
+      const iw = cropSession.img.naturalWidth || 1, ih = cropSession.img.naturalHeight || 1;
+      const imgAspect = iw / ih;
+      // Normalized box w/h must satisfy: (w * iw) / (h * ih) = aspectRatio => w/h = aspectRatio / imgAspect
+      const normRatio = aspectRatio / imgAspect;
+      let cx = cropSession.rect.x + cropSession.rect.w * 0.5;
+      let cy = cropSession.rect.y + cropSession.rect.h * 0.5;
+      let w = cropSession.rect.w;
+      let h = w / normRatio;
+      if (h > 1.0) { h = 1.0; w = h * normRatio; }
+      if (w > 1.0) { w = 1.0; h = w / normRatio; }
+      const x = Math.max(0, Math.min(1 - w, cx - w * 0.5));
+      const y = Math.max(0, Math.min(1 - h, cy - h * 0.5));
+      cropSession.rect = { x, y, w, h };
+    }
+
+    function drawCropModalCanvas() {
+      const ctx = cropCanvas.getContext('2d');
+      const W = cropCanvas.width, H = cropCanvas.height;
+      ctx.clearRect(0, 0, W, H);
+      ctx.fillStyle = '#070a10';
+      ctx.fillRect(0, 0, W, H);
+      const im = cropSession.img;
+      if (!im) {
+        ctx.fillStyle = '#94a3b8'; ctx.font = '13px sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText('正在解码加载高清预览...', W / 2, H / 2);
+        return;
+      }
+
+      const pad = 14;
+      const scale = Math.min((W - 2 * pad) / im.naturalWidth, (H - 2 * pad) / im.naturalHeight);
+      const dw = im.naturalWidth * scale, dh = im.naturalHeight * scale;
+      const ox = (W - dw) * 0.5, oy = (H - dh) * 0.5;
+      ctx.drawImage(im, ox, oy, dw, dh);
+
+      const r = cropSession.rect;
+      const rx = ox + r.x * dw, ry = oy + r.y * dh, rw = r.w * dw, rh = r.h * dh;
+
+      // Dim outside region
+      ctx.fillStyle = 'rgba(5, 8, 14, 0.62)';
+      ctx.fillRect(ox, oy, dw, ry - oy);
+      ctx.fillRect(ox, ry + rh, dw, oy + dh - (ry + rh));
+      ctx.fillRect(ox, ry, rx - ox, rh);
+      ctx.fillRect(rx + rw, ry, ox + dw - (rx + rw), rh);
+
+      // Rule of thirds
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+      ctx.lineWidth = 1;
+      for (let i = 1; i <= 2; i++) {
+        ctx.beginPath(); ctx.moveTo(rx + (rw * i) / 3, ry); ctx.lineTo(rx + (rw * i) / 3, ry + rh); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(rx, ry + (rh * i) / 3); ctx.lineTo(rx + rw, ry + (rh * i) / 3); ctx.stroke();
+      }
+
+      // Frame border & 8 handles
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(rx, ry, rw, rh);
+
+      const handles = [
+        ['nw', rx, ry], ['n', rx + rw / 2, ry], ['ne', rx + rw, ry],
+        ['e', rx + rw, ry + rh / 2], ['se', rx + rw, ry + rh],
+        ['s', rx + rw / 2, ry + rh], ['sw', rx, ry + rh], ['w', rx, ry + rh / 2],
+      ];
+      for (const [, hx, hy] of handles) {
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(hx - 4.5, hy - 4.5, 9, 9);
+        ctx.strokeStyle = '#070a10';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(hx - 4.5, hy - 4.5, 9, 9);
+      }
+
+      cropSession.layout = { ox, oy, dw, dh, rx, ry, rw, rh, handles };
+      cropMetaText.textContent = formatCropSummary(r, cropSession.origW || im.naturalWidth, cropSession.origH || im.naturalHeight);
+    }
+
+    function closeCropModal() {
+      cropModal.classList.remove('open');
+      if (cropSession.blobUrlToRevoke) {
+        URL.revokeObjectURL(cropSession.blobUrlToRevoke);
+        cropSession.blobUrlToRevoke = null;
+      }
+      cropSession.img = null;
+      cropSession.drag = null;
+      cropSession.onApply = null;
+    }
+
+    async function openCropModal({ file = null, imgUrl = '', initialCrop = null, origW = 0, origH = 0, onApply }) {
+      closeCropModal();
+      cropSession.rect = initialCrop ? { ...initialCrop } : { x: 0, y: 0, w: 1, h: 1 };
+      cropSession.aspect = null;
+      cropSession.origW = origW;
+      cropSession.origH = origH;
+      cropSession.onApply = onApply;
+      cropRatioHost.querySelectorAll('[data-crop-ratio]').forEach(b => b.classList.toggle('active', b.dataset.cropRatio === 'free'));
+      cropModal.classList.add('open');
+      drawCropModalCanvas();
+      try {
+        const { im, revokeUrl } = await loadCropImageElement(file, imgUrl);
+        if (!cropModal.classList.contains('open')) {
+          if (revokeUrl) URL.revokeObjectURL(revokeUrl);
+          return;
+        }
+        cropSession.img = im;
+        cropSession.blobUrlToRevoke = revokeUrl;
+        if (!cropSession.origW) cropSession.origW = im.naturalWidth;
+        if (!cropSession.origH) cropSession.origH = im.naturalHeight;
+        drawCropModalCanvas();
+      } catch (err) {
+        cropMetaText.textContent = '加载预裁剪图失败: ' + err.message;
+      }
+    }
+
+    cropRatioHost.innerHTML = CROP_RATIOS.map(c =>
+      `<button type="button" class="chip" data-crop-ratio="${c.id}">${c.label}</button>`
+    ).join('');
+    cropRatioHost.querySelectorAll('[data-crop-ratio]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const def = CROP_RATIOS.find(c => c.id === btn.dataset.cropRatio);
+        if (!def) return;
+        cropRatioHost.querySelectorAll('[data-crop-ratio]').forEach(b => b.classList.toggle('active', b === btn));
+        if (def.presetRect) {
+          cropSession.aspect = null;
+          cropSession.rect = { ...def.presetRect };
+        } else {
+          applyAspectToRect(def.ratio);
+        }
+        drawCropModalCanvas();
+      });
+    });
+
+    cropCanvas.addEventListener('mousedown', e => {
+      const L = cropSession.layout;
+      if (!L || !cropSession.img) return;
+      const rect = cropCanvas.getBoundingClientRect();
+      const cx = (e.clientX - rect.left) * (cropCanvas.width / rect.width);
+      const cy = (e.clientY - rect.top) * (cropCanvas.height / rect.height);
+      for (const [kind, hx, hy] of L.handles) {
+        if (Math.hypot(cx - hx, cy - hy) <= 13) {
+          cropSession.drag = { mode: kind, sx: cx, sy: cy, startRect: { ...cropSession.rect } };
+          return;
+        }
+      }
+      if (cx >= L.rx && cx <= L.rx + L.rw && cy >= L.ry && cy <= L.ry + L.rh) {
+        cropSession.drag = { mode: 'move', sx: cx, sy: cy, startRect: { ...cropSession.rect } };
+        return;
+      }
+      if (cx >= L.ox && cx <= L.ox + L.dw && cy >= L.oy && cy <= L.oy + L.dh) {
+        const nx = (cx - L.ox) / L.dw, ny = (cy - L.oy) / L.dh;
+        cropSession.rect = { x: nx, y: ny, w: 0.06, h: 0.06 };
+        cropSession.drag = { mode: 'se', sx: cx, sy: cy, startRect: { ...cropSession.rect } };
+        drawCropModalCanvas();
+      }
+    });
+
+    window.addEventListener('mousemove', e => {
+      if (!cropSession.drag || !cropSession.layout || !cropSession.img) return;
+      const L = cropSession.layout;
+      const rect = cropCanvas.getBoundingClientRect();
+      const cx = (e.clientX - rect.left) * (cropCanvas.width / rect.width);
+      const cy = (e.clientY - rect.top) * (cropCanvas.height / rect.height);
+      const dx = (cx - cropSession.drag.sx) / L.dw;
+      const dy = (cy - cropSession.drag.sy) / L.dh;
+      const sr = cropSession.drag.startRect;
+      const m = cropSession.drag.mode;
+      const minS = 0.06;
+
+      if (m === 'move') {
+        cropSession.rect = {
+          x: Math.max(0, Math.min(1 - sr.w, sr.x + dx)),
+          y: Math.max(0, Math.min(1 - sr.h, sr.y + dy)),
+          w: sr.w,
+          h: sr.h,
+        };
+        drawCropModalCanvas();
+        return;
+      }
+
+      let left = sr.x, top = sr.y, right = sr.x + sr.w, bottom = sr.y + sr.h;
+      if (m.includes('w')) left = Math.max(0, Math.min(right - minS, sr.x + dx));
+      if (m.includes('e')) right = Math.min(1, Math.max(left + minS, sr.x + sr.w + dx));
+      if (m.includes('n')) top = Math.max(0, Math.min(bottom - minS, sr.y + dy));
+      if (m.includes('s')) bottom = Math.min(1, Math.max(top + minS, sr.y + sr.h + dy));
+
+      if (cropSession.aspect && cropSession.img) {
+        const normRatio = cropSession.aspect / ((cropSession.img.naturalWidth || 1) / (cropSession.img.naturalHeight || 1));
+        let nw = right - left, nh = bottom - top;
+        if (m === 'n' || m === 's') {
+          nw = Math.min(1, Math.max(minS, nh * normRatio));
+          nh = nw / normRatio;
+          left = Math.max(0, Math.min(1 - nw, (left + right - nw) * 0.5));
+          right = left + nw;
+          if (m === 'n') top = bottom - nh; else bottom = top + nh;
+        } else {
+          nh = nw / normRatio;
+          if (m.includes('n')) {
+            if (bottom - nh < 0) { nh = bottom; nw = nh * normRatio; }
+            top = bottom - nh;
+          } else {
+            if (top + nh > 1) { nh = 1 - top; nw = nh * normRatio; }
+            bottom = top + nh;
+          }
+          if (m.includes('w')) left = right - nw; else right = left + nw;
+        }
+      }
+      cropSession.rect = {
+        x: Math.max(0, left),
+        y: Math.max(0, top),
+        w: Math.max(minS, right - left),
+        h: Math.max(minS, bottom - top),
+      };
+      drawCropModalCanvas();
+    });
+
+    window.addEventListener('mouseup', () => { cropSession.drag = null; });
+    cropCloseBtn.addEventListener('click', closeCropModal);
+    window.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && cropModal.classList.contains('open')) closeCropModal();
+    });
+    cropResetRectBtn.addEventListener('click', () => {
+      cropSession.aspect = null;
+      cropSession.rect = { x: 0, y: 0, w: 1, h: 1 };
+      cropRatioHost.querySelectorAll('[data-crop-ratio]').forEach(b => b.classList.toggle('active', b.dataset.cropRatio === 'free'));
+      drawCropModalCanvas();
+    });
+    function commitCropModal(autoRun) {
+      const cb = cropSession.onApply;
+      const r = isFullCropRect(cropSession.rect) ? null : { ...cropSession.rect };
+      const ow = cropSession.origW || cropSession.img?.naturalWidth || 0;
+      const oh = cropSession.origH || cropSession.img?.naturalHeight || 0;
+      const previewImg = cropSession.img;
+      closeCropModal();
+      if (cb) cb(r, { ow, oh, previewImg, autoRun });
+    }
+    cropApplyBtn.addEventListener('click', () => commitCropModal(false));
+    cropApplyRunBtn.addEventListener('click', () => commitCropModal(true));
+
+    function updateNasCropBadgeUI() {
+      const p = nasState.selectedPhoto;
+      const cropped = !isFullCropRect(nasState.crop);
+      nasCropResetBtn.style.display = cropped ? 'inline-block' : 'none';
+      if (cropped && p) {
+        nasCropBadge.style.display = 'block';
+        nasCropBadge.style.color = 'var(--ok)';
+        nasCropBadge.textContent = formatCropSummary(nasState.crop, p.width, p.height) + ' · 原图无改动';
+      } else {
+        nasCropBadge.style.display = 'none';
+      }
+    }
+
+    function setSelectedFiles(fileList) {
+      state.selectedFiles = Array.from(fileList || []);
+      state.uploadCrop = null;
+      state.uploadPreviewImg = null;
+      state.uploadOrigW = 0;
+      state.uploadOrigH = 0;
+      if (state.selectedFiles.length === 0) {
+        uploadFileLabel.textContent = '未选择文件';
+      } else if (state.selectedFiles.length === 1) {
+        const f0 = state.selectedFiles[0];
+        uploadFileLabel.textContent = `已选：${f0.name}`;
+        if (!f0.name.toLowerCase().endsWith('.ply')) {
+          loadCropImageElement(f0, '').then(({ im, revokeUrl }) => {
+            if (state.selectedFiles[0] !== f0) { if (revokeUrl) URL.revokeObjectURL(revokeUrl); return; }
+            state.uploadPreviewImg = im;
+            state.uploadOrigW = im.naturalWidth;
+            state.uploadOrigH = im.naturalHeight;
+            renderUploadCropCard();
+          }).catch(() => renderUploadCropCard());
+        }
+      } else {
+        uploadFileLabel.textContent = `已选 ${state.selectedFiles.length} 个文件`;
+      }
+      renderUploadCropCard();
+      updateMethodCard();
+    }
+
+    uploadCropOpenBtn.addEventListener('click', () => {
+      const f = state.selectedFiles?.[0];
+      if (!f) return;
+      openCropModal({
+        file: f,
+        initialCrop: state.uploadCrop,
+        origW: state.uploadOrigW,
+        origH: state.uploadOrigH,
+        onApply: (r, info) => {
+          state.uploadCrop = r;
+          if (info.ow) state.uploadOrigW = info.ow;
+          if (info.oh) state.uploadOrigH = info.oh;
+          if (info.previewImg) state.uploadPreviewImg = info.previewImg;
+          renderUploadCropCard();
+          if (info.autoRun && !submitJobBtn.disabled) submitJobBtn.click();
+        },
+      });
+    });
+    uploadCropResetBtn.addEventListener('click', () => {
+      state.uploadCrop = null;
+      renderUploadCropCard();
+    });
+
+    async function pollJob(jobId, statusEl = jobStatusText) {
+      while (true) {
+        const res = await fetch(`/api/jobs/${jobId}`);
+        const data = await res.json();
+        const job = data.job;
+        statusEl.textContent = `任务 ${job.job_id} [${job.status}]：${job.message}`;
+        if (job.status === 'completed') {
+          if (statusEl === jobStatusText) {
+            jobLinks.innerHTML = '';
+            const outs = job.outputs || {};
+            const linkDefs = [
+              ['下载 .ply', outs.ply_url],
+              ['视差对比条', outs.strip_url],
+              ['视差动图 GIF', outs.parallax_gif_url],
+              ['深度图', outs.depth_url],
+              ['中心视角', outs.center_url],
+            ];
+            for (const [label, url] of linkDefs) {
+              if (!url) continue;
+              const a = document.createElement('a');
+              a.href = url; a.target = '_blank'; a.textContent = label;
+              jobLinks.appendChild(a);
+            }
+            if (outs.strip_url) {
+              jobPreviewImg.src = outs.strip_url;
+              jobPreviewImg.style.display = 'block';
+            } else {
+              jobPreviewImg.style.display = 'none';
+            }
+          }
+          const infSec = job.metrics?.inference_sec;
+          const vCount = job.metrics?.ply_report?.vertex_count;
+          if (infSec !== undefined) {
+            statusEl.textContent += `（耗时 ${infSec}s${vCount ? ` · ${vCount.toLocaleString()} 点` : ''}）`;
+          }
+          if (job.outputs?.ply_url) {
+            await refreshModelList(false);
+            await loadFromUrl(job.outputs.ply_url, {
+              job_id: job.job_id,
+              source_ids: job.options?.source_ids || [],
+              title: job.input_files?.[0] || job.job_id,
+            }).catch(console.error);
+            loadGallery(false).catch(console.error);
+          }
+          if (paneHist.classList.contains('active')) loadCatalogView().catch(console.error);
+          return job;
+        }
+        if (job.status === 'failed') {
+          statusEl.textContent = `生成失败：${job.error || job.message}`;
+          if (paneHist.classList.contains('active')) loadCatalogView().catch(console.error);
+          return job;
+        }
+        await new Promise(r => setTimeout(r, 1500));
+      }
+    }
+
+    submitJobBtn.addEventListener('click', async () => {
+      const m = state.methodsById[methodSelect.value];
+      if (!m || !state.selectedFiles.length) return;
+      submitJobBtn.disabled = true;
+      jobStatusCard.style.display = 'block';
+      jobLinks.innerHTML = '';
+      jobPreviewImg.style.display = 'none';
+      jobStatusText.textContent = '正在上传文件并提交任务...';
+
+      const form = new FormData();
+      form.append('method', m.id);
+      form.append('render_preview', String(renderPreviewChk.checked));
+      form.append('publish_to_album', String(uploadPublishAlbumChk.checked));
+      form.append('notes', uploadNotesInput.value || '');
+      if (state.uploadCrop) form.append('crop_json', JSON.stringify(state.uploadCrop));
+      for (const f of state.selectedFiles) form.append('files', f);
+
+      try {
+        const res = await fetch('/api/jobs', { method: 'POST', body: form });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        await pollJob(data.job.job_id, jobStatusText);
+      } catch (err) {
+        jobStatusText.textContent = '提交失败: ' + err.message;
+      } finally {
+        submitJobBtn.disabled = false;
+      }
+    });
+
+    // --- fnOS / NAS Mounted Photos Browser (Timeline + Lazy Scroll) ---
+    const nasState = {
+      mode: 'timeline', // 'timeline' | 'folder'
+      rootId: '',
+      relPath: '',
+      albumId: '',
+      yearMonth: '', // '' | '2026' | '2026-09' | 'unknown'
+      location: '',
+      query: '',
+      pendingPickRef: '',
+      offset: 0,
+      limit: 36,
+      loadedCount: 0,
+      total: 0,
+      hasMore: false,
+      loading: false,
+      requestSeq: 0,
+      lastDateKey: null,
+      sentinelEl: null,
+      selectedPhoto: null,
+      crop: null,
+      status: null,
+    };
+
+    const nasObserver = new IntersectionObserver((entries) => {
+      if (entries.some(e => e.isIntersecting) && nasState.hasMore && !nasState.loading) {
+        loadNasBatch(false).catch(console.error);
+      }
+    }, { root: nasGrid, rootMargin: '160px' });
+
+    nasGrid.addEventListener('scroll', () => {
+      if (!nasState.hasMore || nasState.loading) return;
+      if (nasGrid.scrollTop + nasGrid.clientHeight >= nasGrid.scrollHeight - 140) {
+        loadNasBatch(false).catch(console.error);
+      }
+    });
+
+    async function loadNasStatus() {
+      const res = await fetch('/api/nas/status');
+      const st = await res.json();
+      nasState.status = st;
+      const isApiMode = st.mode === 'album_api';
+      if (isApiMode) {
+        nasState.mode = 'timeline';
+        nasAlbumApiUrl.value = st.album_api_url || '';
+        nasAutoPublishChk.checked = Boolean(st.auto_publish);
+        nasModeSeg.style.display = 'none';
+        nasLegacySmbBox.style.display = 'none';
+        nasOnlyAccessibleRow.style.display = 'none';
+        nasHideRawRow.style.display = 'flex';
+        if (st.album_api_url) {
+          openNasAlbumAppLink.href = st.album_api_url.replace(/\/+$/, '') + '/';
+          openNasAlbumAppLink.style.display = 'inline-block';
+        } else {
+          openNasAlbumAppLink.style.display = 'none';
+        }
+        const idx = st.album_index || {};
+        if (st.reachable) {
+          const rawInfo = idx.paired_raw_hidden ? ` · 折叠同名 RAW ${idx.paired_raw_hidden} 个` : '';
+          nasStatusBadge.textContent = `已直连飞牛空间相册 API · ${Number(idx.photo_count || 0).toLocaleString()} 张${rawInfo}`;
+        } else {
+          nasStatusBadge.textContent = `空间相册 API 离线 (${st.album_api_url || '未配置'})`;
+        }
+        return st;
+      }
+
+      openNasAlbumAppLink.style.display = 'none';
+      nasModeSeg.style.display = 'flex';
+      nasLegacySmbBox.style.display = 'block';
+      nasHideRawRow.style.display = 'none';
+      if (st.ssh_host && !nasSshHost.value) nasSshHost.value = st.ssh_host;
+      if (st.ssh_user && !nasSshUser.value) nasSshUser.value = st.ssh_user;
+      const reachableCount = (st.roots || []).filter(r => r.reachable).length;
+      const idxInfo = st.album_index?.synced ? ` · 已索引 ${st.album_index.photo_count.toLocaleString()} 条（按需挂载浏览）` : '';
+      nasStatusBadge.textContent = st.configured
+        ? `已挂载 ${reachableCount}/${(st.roots || []).length} 个共享目录${idxInfo}`
+        : '未连接飞牛空间相册 App（点击右侧 ⚙️ 配置）';
+
+      if (!st.roots || !st.roots.length) {
+        nasRootsList.innerHTML = '尚未添加 SMB/本地共享目录。';
+      } else {
+        nasRootsList.innerHTML = st.roots.map(r => (
+          `<div class="row" style="justify-content:space-between;margin-bottom:3px;">
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(r.local_path)}">
+              ${r.reachable ? '🟢' : '🔴'} <b>${escapeHtml(r.label)}</b> · ${escapeHtml(r.local_path)}
+            </span>
+            <button class="btn-xs danger" data-remove-root="${escapeHtml(r.id)}">移除</button>
+          </div>`
+        )).join('');
+        nasRootsList.querySelectorAll('[data-remove-root]').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            await fetch('/api/nas/config', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'remove', root_id: btn.dataset.removeRoot }),
+            });
+            await loadNasPanel();
+          });
+        });
+      }
+      return st;
+    }
+
+    async function copyNasText(text, label, btnEl) {
+      const val = String(text ?? '');
+      if (!val) return;
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(val);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = val;
+          ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+        }
+        if (btnEl) {
+          const prev = btnEl.dataset.origLabel || btnEl.textContent;
+          btnEl.dataset.origLabel = prev;
+          btnEl.textContent = '✓ 已复制';
+          setTimeout(() => { btnEl.textContent = prev; }, 1600);
+        }
+        nasJobStatus.textContent = `已复制${label}：${val}`;
+      } catch (err) {
+        nasJobStatus.textContent = `复制失败，请手动选中复制 (${err.message})`;
+      }
+    }
+
+    async function loadNasLocations() {
+      if (nasState.status?.mode !== 'album_api') {
+        nasLocationSelect.style.display = 'none';
+        return;
+      }
+      try {
+        const params = new URLSearchParams({
+          album_id: nasState.albumId || 'all',
+          hide_paired_raw: String(nasHideRawChk.checked),
+        });
+        const res = await fetch(`/api/nas/locations?${params}`);
+        const data = await res.json();
+        const locs = data.locations || [];
+        if (!locs.length) {
+          nasLocationSelect.style.display = 'none';
+          return;
+        }
+        const opts = [`<option value="">📍 全部地点 (${(data.total_with_location || 0) + (data.unknown_count || 0)})</option>`];
+        for (const l of locs) {
+          opts.push(`<option value="${escapeHtml(l.city)}">📍 ${escapeHtml(l.city)} (${l.count})</option>`);
+        }
+        if (data.unknown_count > 0) {
+          opts.push(`<option value="__none__">❔ 无定位 (${data.unknown_count})</option>`);
+        }
+        nasLocationSelect.innerHTML = opts.join('');
+        nasLocationSelect.style.display = 'block';
+        const valid = Array.from(nasLocationSelect.options).some(o => o.value === nasState.location);
+        if (!valid) nasState.location = '';
+        nasLocationSelect.value = nasState.location;
+      } catch {
+        nasLocationSelect.style.display = 'none';
+      }
+    }
+
+    async function loadTimelineBuckets() {
+      const params = new URLSearchParams({
+        only_accessible: String(nasOnlyAccessibleChk.checked),
+        hide_paired_raw: String(nasHideRawChk.checked),
+      });
+      if (nasState.albumId) params.set('album_id', nasState.albumId);
+      if (nasState.location) params.set('location', nasState.location);
+      if (nasState.query.trim()) params.set('query', nasState.query.trim());
+
+      const res = await fetch(`/api/nas/timeline?${params}`);
+      const data = await res.json();
+      if (!data.synced) {
+        nasYearChips.innerHTML = '';
+        nasMonthSelect.innerHTML = '<option value="">未同步时间索引</option>';
+        return;
+      }
+
+      const activeYear = nasState.yearMonth.length >= 4 ? nasState.yearMonth.split('-')[0] : nasState.yearMonth;
+      const yearChips = [`<button class="chip ${nasState.yearMonth === '' ? 'active' : ''}" data-ym="">全部 (${data.total_photos})</button>`];
+      for (const y of data.years || []) {
+        yearChips.push(
+          `<button class="chip ${activeYear === y.year ? 'active' : ''}" data-ym="${escapeHtml(y.year)}">${escapeHtml(y.label)} (${y.count})</button>`
+        );
+      }
+      nasYearChips.innerHTML = yearChips.join('');
+      nasYearChips.querySelectorAll('[data-ym]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          nasState.yearMonth = btn.dataset.ym;
+          nasMonthSelect.value = nasState.yearMonth;
+          nasYearChips.querySelectorAll('[data-ym]').forEach(c => c.classList.toggle('active', c === btn));
+          loadNasBatch(true);
+        });
+      });
+
+      const opts = [`<option value="">全部月份 (${data.total_photos} 张)</option>`];
+      for (const m of data.months || []) {
+        opts.push(`<option value="${escapeHtml(m.year_month)}">${escapeHtml(m.label)} (${m.count})</option>`);
+      }
+      nasMonthSelect.innerHTML = opts.join('');
+      if (nasState.yearMonth && nasState.yearMonth.length > 4) {
+        nasMonthSelect.value = nasState.yearMonth;
+      } else {
+        nasMonthSelect.value = '';
+      }
+    }
+
+    async function loadNasPanel() {
+      const st = await loadNasStatus();
+      const isApiMode = st.mode === 'album_api';
+      if (!isApiMode && nasState.mode === 'folder') {
+        nasOnlyAccessibleRow.style.display = 'none';
+        nasMonthSelect.style.display = 'none';
+        nasYearChips.style.display = 'none';
+        nasSourceSelect.innerHTML = '';
+        for (const r of st.roots || []) {
+          const opt = document.createElement('option');
+          opt.value = r.id;
+          opt.textContent = `${r.reachable ? '📁' : '⚠️'} ${r.label}`;
+          nasSourceSelect.appendChild(opt);
+        }
+        if (!nasState.rootId && st.roots?.length) nasState.rootId = st.roots[0].id;
+        if (nasState.rootId) nasSourceSelect.value = nasState.rootId;
+        await loadNasBatch(true);
+      } else {
+        nasOnlyAccessibleRow.style.display = isApiMode ? 'none' : 'flex';
+        nasHideRawRow.style.display = isApiMode ? 'flex' : 'none';
+        nasMonthSelect.style.display = 'block';
+        nasYearChips.style.display = 'flex';
+        if (isApiMode && !st.reachable) {
+          nasSourceSelect.innerHTML = '<option value="all">空间相册 App 未连接</option>';
+          nasGrid.innerHTML = `<div class="meta" style="grid-column:span 3;">无法连接飞牛独立相册 API（${escapeHtml(st.album_api_url || '')}）。请检查 NAS 上「空间相册」是否已运行，或点击 ⚙️ 修改接口地址。</div>`;
+          nasPageInfo.textContent = '离线';
+          nasLoadMoreBtn.style.display = 'none';
+          return;
+        }
+        const res = await fetch(`/api/nas/albums?hide_paired_raw=${nasHideRawChk.checked}`);
+        const data = await res.json();
+        nasSourceSelect.innerHTML = isApiMode ? '' : '<option value="">全部相册照片</option>';
+        for (const a of data.albums || []) {
+          const opt = document.createElement('option');
+          opt.value = String(a.album_id !== undefined ? a.album_id : a.id);
+          const availText = a.accessible_count !== undefined ? `${a.accessible_count} 可用/${a.photo_count}` : `${a.photo_count}`;
+          opt.textContent = `🗂️ ${a.name} (${availText})`;
+          nasSourceSelect.appendChild(opt);
+        }
+        if (isApiMode) {
+          const hasCur = Array.from(nasSourceSelect.options).some(o => o.value === nasState.albumId);
+          if (!hasCur) nasState.albumId = nasSourceSelect.options[0]?.value || 'all';
+        }
+        nasSourceSelect.value = nasState.albumId;
+        await Promise.all([loadNasLocations(), loadTimelineBuckets()]);
+        await loadNasBatch(true);
+      }
+    }
+
+    function ensureNasSentinel() {
+      if (nasState.sentinelEl && nasState.sentinelEl.parentElement === nasGrid) {
+        nasGrid.appendChild(nasState.sentinelEl);
+        return nasState.sentinelEl;
+      }
+      const el = document.createElement('div');
+      el.className = 'nas-sentinel';
+      nasState.sentinelEl = el;
+      nasGrid.appendChild(el);
+      nasObserver.observe(el);
+      return el;
+    }
+
+    function updateSentinelFooter() {
+      const el = ensureNasSentinel();
+      if (!nasState.loadedCount) {
+        el.textContent = '';
+      } else if (nasState.loading) {
+        el.textContent = '正在懒加载更多照片...';
+      } else if (nasState.hasMore) {
+        el.textContent = `向下滚动继续懒加载（已显示 ${nasState.loadedCount} / ${nasState.total} 张）`;
+      } else {
+        el.textContent = `已全部加载（共 ${nasState.loadedCount} 张）`;
+      }
+      nasPageInfo.textContent = `已懒加载 ${nasState.loadedCount} / ${nasState.total} 张`;
+      nasLoadMoreBtn.style.display = nasState.hasMore ? 'inline-block' : 'none';
+      nasLoadMoreBtn.disabled = nasState.loading;
+    }
+
+    async function loadNasBatch(reset = false) {
+      if (reset) {
+        nasState.requestSeq += 1;
+        nasState.offset = 0;
+        nasState.loadedCount = 0;
+        nasState.total = 0;
+        nasState.hasMore = false;
+        nasState.lastDateKey = null;
+        if (nasState.sentinelEl) nasObserver.unobserve(nasState.sentinelEl);
+        nasState.sentinelEl = null;
+        nasGrid.scrollTop = 0;
+        nasGrid.innerHTML = '<div class="meta" style="grid-column:span 3;">加载中...</div>';
+      } else if (nasState.loading || !nasState.hasMore) {
+        return;
+      }
+
+      const seq = nasState.requestSeq;
+      nasState.loading = true;
+      if (!reset) updateSentinelFooter();
+
+      const params = new URLSearchParams({
+        limit: String(nasState.limit),
+        offset: String(nasState.offset),
+        query: nasState.query,
+      });
+
+      try {
+        if (nasState.mode === 'folder') {
+          if (nasState.rootId) params.set('root_id', nasState.rootId);
+          params.set('rel_path', nasState.relPath);
+          const res = await fetch(`/api/nas/browse?${params}`);
+          if (seq !== nasState.requestSeq) return;
+          if (!res.ok) {
+            const err = await res.json().catch(() => ({ detail: res.statusText }));
+            nasGrid.innerHTML = `<div class="meta" style="grid-column:span 3;color:#fca5a5;">${escapeHtml(err.detail)}</div>`;
+            return;
+          }
+          const data = await res.json();
+          if (seq !== nasState.requestSeq) return;
+
+          if (reset) {
+            nasBreadcrumbs.innerHTML = (data.breadcrumbs || []).map(c =>
+              `<button class="chip" data-crumb="${escapeHtml(c.rel_path)}">${escapeHtml(c.name)}</button>`
+            ).join('');
+            nasBreadcrumbs.querySelectorAll('[data-crumb]').forEach(btn => {
+              btn.addEventListener('click', () => {
+                nasState.relPath = btn.dataset.crumb;
+                loadNasBatch(true);
+              });
+            });
+            nasFolders.innerHTML = (data.folders || []).map(f =>
+              `<button class="chip" data-folder="${escapeHtml(f.rel_path)}">📂 ${escapeHtml(f.name)}</button>`
+            ).join('');
+            nasFolders.querySelectorAll('[data-folder]').forEach(btn => {
+              btn.addEventListener('click', () => {
+                nasState.relPath = btn.dataset.folder;
+                loadNasBatch(true);
+              });
+            });
+          }
+          appendNasPhotos(data.photos || [], data.total_photos || 0, Boolean(data.has_more), data.next_offset ?? 0, reset, false);
+        } else {
+          if (reset) {
+            nasBreadcrumbs.innerHTML = '';
+            nasFolders.innerHTML = '';
+          }
+          if (nasState.albumId) params.set('album_id', nasState.albumId);
+          if (nasState.yearMonth) params.set('year_month', nasState.yearMonth);
+          if (nasState.location) params.set('location', nasState.location);
+          params.set('only_accessible', String(nasOnlyAccessibleChk.checked));
+          params.set('hide_paired_raw', String(nasHideRawChk.checked));
+          const res = await fetch(`/api/nas/photos?${params}`);
+          const data = await res.json();
+          if (seq !== nasState.requestSeq) return;
+          if (!res.ok) {
+            nasGrid.innerHTML = `<div class="meta" style="grid-column:span 3;color:#fca5a5;">${escapeHtml(data.detail || res.statusText)}</div>`;
+            return;
+          }
+          if (!data.synced) {
+            nasGrid.innerHTML = '<div class="meta" style="grid-column:span 3;">尚未同步飞牛相册索引。可点击「⚙️ 配置/同步」一键拉取只读时间索引，或切到「📁 按 SMB 文件夹浏览」。</div>';
+            nasPageInfo.textContent = '未同步';
+            nasLoadMoreBtn.style.display = 'none';
+            return;
+          }
+          appendNasPhotos(data.photos || [], data.total_photos || 0, Boolean(data.has_more), data.next_offset ?? 0, reset, true);
+        }
+      } finally {
+        if (seq === nasState.requestSeq) {
+          nasState.loading = false;
+          if (nasState.loadedCount > 0) updateSentinelFooter();
+        }
+      }
+    }
+
+    function selectNasPhoto(p, cardEl) {
+      nasState.selectedPhoto = p;
+      nasState.crop = null;
+      updateNasCropBadgeUI();
+      nasGrid.querySelectorAll('.nas-item').forEach(el => el.classList.remove('selected'));
+      if (cardEl) cardEl.classList.add('selected');
+      nasSelectedCard.style.display = 'block';
+      nasSelectedThumb.src = p.thumb_url;
+      nasSelectedName.textContent = p.name;
+      const camName = (p.camera_make && p.model && !p.model.toLowerCase().includes(p.camera_make.toLowerCase()))
+        ? `${p.camera_make} ${p.model}`
+        : (p.model || p.camera_make || '');
+      const expParts = [];
+      if (p.focal_length) expParts.push(`${Number(p.focal_length).toFixed(1).replace(/\.0$/, '')}mm`);
+      if (p.f_number) expParts.push(`f/${Number(p.f_number).toFixed(1).replace(/\.0$/, '')}`);
+      if (p.exposure_time) expParts.push(`${p.exposure_time}s`);
+      if (p.iso) expParts.push(`ISO ${p.iso}`);
+
+      const lines = [];
+      const row1 = [p.date_time || p.date_label, camName, (p.width && p.height) ? `${p.width}×${p.height}` : '', ...expParts].filter(Boolean);
+      if (row1.length) lines.push(escapeHtml(row1.join(' · ')));
+      const locLabel = p.geo_text || p.city || '';
+      const hasCoords = p.latitude != null && p.longitude != null && (Number(p.latitude) !== 0 || Number(p.longitude) !== 0);
+      if (locLabel || hasCoords) {
+        const coordStr = hasCoords ? ` (${Number(p.latitude).toFixed(5)}, ${Number(p.longitude).toFixed(5)})` : '';
+        lines.push(`📍 ${escapeHtml(locLabel || 'GPS 坐标')}${escapeHtml(coordStr)}`);
+      }
+      const extraBits = [];
+      if (p.paired_raw_count > 0) extraBits.push(`已折叠 ${p.paired_raw_count} 个同名 RAW`);
+      if (p.artifact_count > 0) extraBits.push(`已关联 ${p.artifact_count} 个 3D 产物`);
+      if (extraBits.length) lines.push(escapeHtml(extraBits.join(' · ')));
+      const pathStr = p.nas_path || p.rel_path || p.ref || '';
+      if (pathStr) {
+        lines.push(`路径：<code style="user-select:all;background:rgba(255,255,255,0.06);padding:1px 4px;border-radius:4px;">${escapeHtml(pathStr)}</code>`);
+      }
+      nasSelectedMeta.innerHTML = lines.join('<br/>');
+      nasJobStatus.textContent = '';
+    }
+
+    function appendNasPhotos(photos, total, hasMore, nextOffset, reset, groupByDate) {
+      if (reset) nasGrid.innerHTML = '';
+      nasState.total = total;
+      nasState.hasMore = hasMore;
+      nasState.offset = nextOffset;
+
+      if (reset && !photos.length) {
+        nasGrid.innerHTML = '<div class="meta" style="grid-column:span 3;">当前筛选下暂无可读取的图片（可切换月份/地点/搜索条件）</div>';
+        nasPageInfo.textContent = '0 张';
+        nasLoadMoreBtn.style.display = 'none';
+        return;
+      }
+
+      const sentinel = ensureNasSentinel();
+      const frag = document.createDocumentFragment();
+      let autoSelectTarget = null;
+      for (const p of photos) {
+        if (groupByDate) {
+          const dayKey = p.photo_day || 'unknown';
+          if (dayKey !== nasState.lastDateKey) {
+            nasState.lastDateKey = dayKey;
+            const hdr = document.createElement('div');
+            hdr.className = 'nas-date-header';
+            hdr.textContent = `📅 ${p.date_label || '未知日期'}`;
+            frag.appendChild(hdr);
+          }
+        }
+        const card = document.createElement('div');
+        card.className = 'nas-item' + (nasState.selectedPhoto?.ref === p.ref ? ' selected' : '');
+        card.style.position = 'relative';
+        const img = document.createElement('img');
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        img.alt = p.name;
+        img.src = p.thumb_url;
+        const cap = document.createElement('div');
+        cap.className = 'nas-cap';
+        cap.title = [p.date_time || p.date_label || '', p.geo_text || p.city || '', p.nas_path || p.name].filter(Boolean).join('\n');
+        cap.textContent = p.city ? `📍${p.city} · ${p.name}` : p.name;
+        img.addEventListener('error', () => {
+          img.style.display = 'none';
+          const ph = document.createElement('div');
+          ph.className = 'meta';
+          ph.style.cssText = 'aspect-ratio:1;display:flex;align-items:center;justify-content:center;background:#111827;font-size:10px;padding:6px;text-align:center;color:#f87171;';
+          ph.textContent = '原图损坏或不可读';
+          card.insertBefore(ph, cap);
+        }, { once: true });
+        card.appendChild(img);
+        if ((p.paired_raw_count || 0) > 0 || (p.artifact_count || 0) > 0) {
+          const b = document.createElement('span');
+          b.className = 'gallery-meta-badge';
+          b.style.top = '4px';
+          b.style.bottom = 'auto';
+          const bits = [];
+          if (p.paired_raw_count > 0) bits.push('+RAW');
+          if (p.artifact_count > 0) bits.push(`3D×${p.artifact_count}`);
+          b.textContent = bits.join(' ');
+          card.appendChild(b);
+        }
+        card.appendChild(cap);
+        card.addEventListener('click', () => selectNasPhoto(p, card));
+        if (nasState.pendingPickRef && (p.ref === nasState.pendingPickRef || p.nas_path === nasState.pendingPickRef)) {
+          autoSelectTarget = [p, card];
+        } else if (reset && photos.length === 1 && nasState.query.trim() && !autoSelectTarget) {
+          autoSelectTarget = [p, card];
+        }
+        frag.appendChild(card);
+        nasState.loadedCount += 1;
+      }
+      nasGrid.insertBefore(frag, sentinel);
+      if (autoSelectTarget) {
+        nasState.pendingPickRef = '';
+        selectNasPhoto(autoSelectTarget[0], autoSelectTarget[1]);
+      }
+      updateSentinelFooter();
+    }
+
+    nasToggleCfgBtn.addEventListener('click', () => {
+      nasConfigBox.style.display = nasConfigBox.style.display === 'none' ? 'block' : 'none';
+    });
+    nasRefreshBtn.addEventListener('click', () => loadNasPanel());
+    nasSaveAlbumApiBtn.addEventListener('click', async () => {
+      nasCfgMsg.textContent = '正在测试连接飞牛空间相册 App...';
+      const res = await fetch('/api/album/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ base_url: nasAlbumApiUrl.value, auto_publish: nasAutoPublishChk.checked }),
+      });
+      const data = await res.json();
+      nasCfgMsg.textContent = data.config?.reachable
+        ? `连接成功：${data.config.base_url}（${data.config.stats?.active_photos || 0} 张照片）`
+        : `已保存接口地址，但当前不可达：${data.config?.error || '请确认端口 8810 已放行'}`;
+      nasState.albumId = 'all';
+      nasState.yearMonth = '';
+      await loadNasPanel();
+    });
+    nasClearAlbumApiBtn.addEventListener('click', async () => {
+      await fetch('/api/album/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ base_url: '', auto_publish: nasAutoPublishChk.checked }),
+      });
+      nasAlbumApiUrl.value = '';
+      nasState.albumId = '';
+      nasCfgMsg.textContent = '已断开空间相册 API，切换回传统本地 SMB 模式。';
+      await loadNasPanel();
+    });
+    nasAutoPublishChk.addEventListener('change', async () => {
+      if (!nasAlbumApiUrl.value.trim()) return;
+      await fetch('/api/album/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ base_url: nasAlbumApiUrl.value, auto_publish: nasAutoPublishChk.checked }),
+      });
+    });
+    nasHideRawChk.addEventListener('change', async () => {
+      await Promise.all([loadNasLocations(), loadTimelineBuckets()]);
+      await loadNasBatch(true);
+    });
+    nasOnlyAccessibleChk.addEventListener('change', async () => {
+      await loadTimelineBuckets();
+      await loadNasBatch(true);
+    });
+    nasModeTimelineBtn.addEventListener('click', () => {
+      nasState.mode = 'timeline';
+      nasModeTimelineBtn.classList.add('active'); nasModeFolderBtn.classList.remove('active');
+      loadNasPanel();
+    });
+    nasModeFolderBtn.addEventListener('click', () => {
+      nasState.mode = 'folder';
+      nasModeFolderBtn.classList.add('active'); nasModeTimelineBtn.classList.remove('active');
+      loadNasPanel();
+    });
+    nasSourceSelect.addEventListener('change', async () => {
+      if (nasState.mode === 'folder') {
+        nasState.rootId = nasSourceSelect.value;
+        nasState.relPath = '';
+        await loadNasBatch(true);
+      } else {
+        nasState.albumId = nasSourceSelect.value;
+        nasState.yearMonth = '';
+        await Promise.all([loadNasLocations(), loadTimelineBuckets()]);
+        await loadNasBatch(true);
+      }
+    });
+    nasLocationSelect.addEventListener('change', async () => {
+      nasState.location = nasLocationSelect.value;
+      await loadTimelineBuckets();
+      await loadNasBatch(true);
+    });
+    nasCopyPathBtn.addEventListener('click', () => {
+      const p = nasState.selectedPhoto;
+      if (p) copyNasText(p.nas_path || p.rel_path || p.ref, '原图路径', nasCopyPathBtn);
+    });
+    nasCopyRefBtn.addEventListener('click', () => {
+      const p = nasState.selectedPhoto;
+      if (p) copyNasText(p.ref, '3D Lab 引用', nasCopyRefBtn);
+    });
+    nasMonthSelect.addEventListener('change', () => {
+      nasState.yearMonth = nasMonthSelect.value;
+      const activeYear = nasState.yearMonth.length >= 4 ? nasState.yearMonth.split('-')[0] : nasState.yearMonth;
+      nasYearChips.querySelectorAll('[data-ym]').forEach(c => c.classList.toggle('active', c.dataset.ym === activeYear));
+      loadNasBatch(true);
+    });
+    nasSearchBtn.addEventListener('click', async () => {
+      nasState.query = nasSearchInput.value;
+      if (nasState.mode === 'timeline') await loadTimelineBuckets();
+      await loadNasBatch(true);
+    });
+    nasSearchInput.addEventListener('keydown', e => { if (e.key === 'Enter') nasSearchBtn.click(); });
+    nasLoadMoreBtn.addEventListener('click', () => loadNasBatch(false));
+    nasTopBtn.addEventListener('click', () => { nasGrid.scrollTop = 0; });
+
+    nasAddRootBtn.addEventListener('click', async () => {
+      nasCfgMsg.textContent = '添加中...';
+      const res = await fetch('/api/nas/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'add',
+          label: nasCfgLabel.value,
+          local_path: nasCfgLocalPath.value,
+          nas_prefix: nasCfgPrefix.value,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) { nasCfgMsg.textContent = '添加失败: ' + (data.detail || res.status); return; }
+      nasCfgMsg.textContent = '已添加目录，正在加载...';
+      await loadNasPanel();
+    });
+
+    nasSyncAlbumsBtn.addEventListener('click', async () => {
+      nasCfgMsg.textContent = '正在只读拉取飞牛 photo.db 相册索引（可能需要几秒）...';
+      nasSyncAlbumsBtn.disabled = true;
+      try {
+        const res = await fetch('/api/nas/sync-albums', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            host: nasSshHost.value || undefined,
+            username: nasSshUser.value || undefined,
+            password: nasSshPass.value || undefined,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        nasCfgMsg.textContent = `同步成功：${data.result.album_count} 个相册，${data.result.supported_photo_count} 张可用图片`;
+        await loadNasPanel();
+      } catch (err) {
+        nasCfgMsg.textContent = '同步失败: ' + err.message;
+      } finally {
+        nasSyncAlbumsBtn.disabled = false;
+      }
+    });
+
+    nasCropBtn.addEventListener('click', () => {
+      const p = nasState.selectedPhoto;
+      if (!p) return;
+      openCropModal({
+        imgUrl: `/api/nas/thumbnail?ref=${encodeURIComponent(p.ref)}&max_edge=1024`,
+        initialCrop: nasState.crop,
+        origW: Number(p.width || 0),
+        origH: Number(p.height || 0),
+        onApply: (r, info) => {
+          nasState.crop = r;
+          updateNasCropBadgeUI();
+          if (info.autoRun && !nasGenerateBtn.disabled) nasGenerateBtn.click();
+        },
+      });
+    });
+    nasCropResetBtn.addEventListener('click', () => {
+      nasState.crop = null;
+      updateNasCropBadgeUI();
+    });
+
+    nasGenerateBtn.addEventListener('click', async () => {
+      if (!nasState.selectedPhoto) return;
+      nasGenerateBtn.disabled = true;
+      nasJobStatus.textContent = '正在从 NAS 读取照片并提交生成任务...';
+      try {
+        const res = await fetch('/api/jobs/from-source', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            method: nasMethodSelect.value || 'sharp-auto',
+            nas_refs: [nasState.selectedPhoto.ref],
+            render_preview: renderPreviewChk.checked,
+            publish_to_album: nasAutoPublishChk.checked,
+            ...(nasState.crop ? { crop: nasState.crop } : {}),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        await pollJob(data.job.job_id, nasJobStatus);
+      } catch (err) {
+        nasJobStatus.textContent = '提交失败: ' + err.message;
+      } finally {
+        nasGenerateBtn.disabled = false;
+      }
+    });
+
+    // --- 3D Works Album Gallery & Quick Switcher ---
+    const galleryState = { items: [], activeIndex: -1 };
+
+    async function loadGallery(autoSelectFirstIfEmpty = false) {
+      const origin = galleryOriginFilter.value;
+      const query = galleryQueryInput.value.trim();
+      const params = new URLSearchParams();
+      if (origin) params.set('origin_type', origin);
+      if (query) params.set('query', query);
+
+      const res = await fetch(`/api/gallery?${params}`);
+      const data = await res.json();
+      galleryState.items = data.items || [];
+      if (state.currentPlyUrl) {
+        galleryState.activeIndex = galleryState.items.findIndex(it => it.ply_url === state.currentPlyUrl);
+      } else {
+        galleryState.activeIndex = -1;
+      }
+      renderGalleryGrid();
+      if (autoSelectFirstIfEmpty && !state.currentPlyUrl && galleryState.items.length > 0) {
+        await selectGalleryIndex(0);
+      }
+    }
+
+    function renderGalleryGrid() {
+      const items = galleryState.items;
+      const total = items.length;
+      const idx = galleryState.activeIndex;
+      const curItem = idx >= 0 && idx < total ? items[idx] : null;
+
+      galleryCursorLabel.textContent = curItem ? `${idx + 1} / ${total} · ${curItem.title}` : `共 ${total} 个 3D 作品`;
+      galleryPrevBtn.disabled = total === 0;
+      galleryNextBtn.disabled = total === 0;
+      galleryToEditBtn.disabled = !state.currentPlyUrl;
+
+      if (!total) {
+        galleryGrid.innerHTML = '<div class="meta" style="grid-column:span 3;">暂无已生成的 3D .ply 作品。请先从「上传生成」或「飞牛相册」生成。</div>';
+        galleryActiveInfo.style.display = 'none';
+        return;
+      }
+
+      galleryGrid.innerHTML = '';
+      items.forEach((it, i) => {
+        const card = document.createElement('div');
+        card.className = 'nas-item' + (i === idx ? ' selected' : '');
+        card.style.position = 'relative';
+        const thumbSrc = it.thumb_url || '';
+        const imgHtml = thumbSrc
+          ? `<img loading="lazy" decoding="async" src="${escapeHtml(thumbSrc)}" alt="${escapeHtml(it.title)}" />`
+          : `<div class="meta" style="aspect-ratio:1;display:flex;align-items:center;justify-content:center;background:#111827;font-size:11px;">3D PLY</div>`;
+        const shortMethod = (it.method || '').includes('mac') ? 'M4' : ((it.method || '').includes('win') ? '9070XT' : '3DGS');
+        const expBadge = it.derived_exports?.length ? ` · 🎬${it.derived_exports.length}` : '';
+        card.innerHTML = `${imgHtml}<span class="gallery-meta-badge">${escapeHtml(shortMethod + expBadge)}</span><div class="nas-cap" title="${escapeHtml(it.subtitle)}">${escapeHtml(it.title)}</div>`;
+        card.addEventListener('click', () => selectGalleryIndex(i));
+        galleryGrid.appendChild(card);
+      });
+
+      if (curItem) {
+        galleryActiveInfo.style.display = 'block';
+        galleryActiveTitle.textContent = curItem.title;
+        galleryActiveMeta.textContent = (curItem.subtitle || '') + (curItem.album_artifact_id ? ` · ☁️ 已归档飞牛相册` : '');
+        const links = [];
+        if (curItem.strip_url) links.push(`<a href="${escapeHtml(curItem.strip_url)}" target="_blank">视差对比条</a>`);
+        if (curItem.parallax_gif_url) links.push(`<a href="${escapeHtml(curItem.parallax_gif_url)}" target="_blank">默认 GIF</a>`);
+        for (const exp of curItem.derived_exports || []) {
+          for (const a of exp.artifacts || []) {
+            if (a.kind === 'export_video' || a.kind === 'export_gif') {
+              links.push(`<a href="${escapeHtml(a.url)}" target="_blank">🎬 ${escapeHtml(a.label)}</a>`);
+            }
+          }
+        }
+        if (!curItem.album_artifact_id && curItem.job_id) {
+          links.push(`<button class="pill-btn" data-gallery-pub="${escapeHtml(curItem.job_id)}">☁️ 归档到飞牛相册</button>`);
+        }
+        galleryDerivedLinks.innerHTML = links.join('');
+        galleryDerivedLinks.querySelectorAll('[data-gallery-pub]').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            btn.disabled = true;
+            btn.textContent = '上传归档中...';
+            try {
+              const pr = await fetch(`/api/history/${encodeURIComponent(btn.dataset.galleryPub)}/publish-to-album`, { method: 'POST' });
+              const pd = await pr.json();
+              if (!pr.ok) throw new Error(pd.detail || `HTTP ${pr.status}`);
+              await loadGallery(false);
+            } catch (err) {
+              alert('归档失败: ' + err.message);
+              btn.disabled = false;
+              btn.textContent = '☁️ 归档到飞牛相册';
+            }
+          });
+        });
+      } else {
+        galleryActiveInfo.style.display = 'none';
+      }
+    }
+
+    async function selectGalleryIndex(nextIdx) {
+      if (!galleryState.items.length) return;
+      const wrapped = (nextIdx + galleryState.items.length) % galleryState.items.length;
+      galleryState.activeIndex = wrapped;
+      const item = galleryState.items[wrapped];
+      renderGalleryGrid();
+      const activeCard = galleryGrid.children[wrapped];
+      if (activeCard) activeCard.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      await loadFromUrl(item.ply_url, {
+        job_id: item.job_id,
+        source_ids: item.source_ids || [],
+        title: item.title,
+      });
+      renderGalleryGrid();
+    }
+
+    galleryPrevBtn.addEventListener('click', () => {
+      const target = galleryState.activeIndex <= 0 ? galleryState.items.length - 1 : galleryState.activeIndex - 1;
+      selectGalleryIndex(target).catch(console.error);
+    });
+    galleryNextBtn.addEventListener('click', () => {
+      const target = galleryState.activeIndex < 0 ? 0 : galleryState.activeIndex + 1;
+      selectGalleryIndex(target).catch(console.error);
+    });
+    galleryToEditBtn.addEventListener('click', () => switchTab('edit'));
+    galleryOriginFilter.addEventListener('change', () => loadGallery().catch(console.error));
+    galleryQueryInput.addEventListener('keydown', e => { if (e.key === 'Enter') loadGallery().catch(console.error); });
+    galleryRefreshBtn.addEventListener('click', () => loadGallery().catch(console.error));
+
+    window.addEventListener('keydown', e => {
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+      if (!paneGallery.classList.contains('active')) return;
+      if (e.key === 'ArrowLeft') { e.preventDefault(); galleryPrevBtn.click(); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); galleryNextBtn.click(); }
+    });
+
+    // --- Non-Destructive Camera Script Editor & Video/GIF Export ---
+    const CURVE_PARAMS = {
+      t:         { label: '时间(s)', min: 0.0, max: 30.0, step: 0.1, def: 0.0, fmt: v => `${v.toFixed(1)}s` },
+      zoom:      { label: '倍率', min: 0.25, max: 6.0, step: 0.05, def: 1.0, fmt: v => `${v.toFixed(2)}x` },
+      dolly:     { label: '推进', min: -0.8, max: 0.88, step: 0.02, def: 0.0, fmt: v => v.toFixed(2) },
+      yaw_deg:   { label: 'Yaw°', min: -75, max: 75, step: 1, def: 0, fmt: v => `${Math.round(v)}°` },
+      pitch_deg: { label: 'Pitch°', min: -60, max: 60, step: 1, def: 0, fmt: v => `${Math.round(v)}°` },
+      pan_x:     { label: 'PanX', min: -5.0, max: 5.0, step: 0.05, def: 0.0, fmt: v => v.toFixed(2) },
+      pan_y:     { label: 'PanY', min: -5.0, max: 5.0, step: 0.05, def: 0.0, fmt: v => v.toFixed(2) },
+    };
+
+    const CURVE_PRESETS = [
+      { id: 'ease_in_out', label: '〰️ 柔和进出', spec: 'ease_in_out' },
+      { id: 'linear',      label: '📏 线性匀速', spec: 'linear' },
+      { id: 'fast_out',    label: '🚀 快入缓停', spec: [0.16, 1.0, 0.30, 1.0] },
+      { id: 'slow_in',     label: '🐢 蓄力渐推', spec: [0.65, 0.0, 0.85, 1.0] },
+      { id: 'overshoot',   label: '💥 过冲回弹', spec: [0.34, 1.38, 0.64, 1.0] },
+    ];
+
+    const editState = {
+      keyframes: [
+        { t: 0.0, yaw_deg: 0, pitch_deg: 0, dolly: 0.0, zoom: 1.0, pan_x: 0.0, pan_y: 0.0 },
+        { t: 2.6, yaw_deg: 0, pitch_deg: 0, dolly: 0.0, zoom: 1.0, pan_x: 0.0, pan_y: 0.0 },
+      ],
+      bezier: [0.42, 0.0, 0.58, 1.0],
+      paramCurves: {},
+      curveMode: 'trajectory', // 'trajectory' | 'bezier'
+      curveTarget: 'zoom',     // 'global' | 'zoom' | 'dolly' | 'yaw_deg' | 'pitch_deg' | 'pan_x' | 'pan_y'
+    };
+
+    function solveCubicBezierJS(u, x1, y1, x2, y2) {
+      if (u <= 0) return 0;
+      if (u >= 1) return 1;
+      const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
+      const cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+      let s = u, lo = 0, hi = 1;
+      for (let i = 0; i < 8; i++) {
+        const xEst = ((ax * s + bx) * s + cx) * s - u;
+        if (Math.abs(xEst) < 1e-6) break;
+        if (xEst < 0) lo = s; else hi = s;
+        const dx = (3 * ax * s + 2 * bx) * s + cx;
+        if (Math.abs(dx) > 1e-6) {
+          const cand = s - xEst / dx;
+          s = (cand > lo && cand < hi) ? cand : 0.5 * (lo + hi);
+        } else {
+          s = 0.5 * (lo + hi);
+        }
+      }
+      return ((ay * s + by) * s + cy) * s;
+    }
+
+    function evalCurveSpecJS(rawU, spec) {
+      if (Array.isArray(spec) && spec.length === 4) {
+        return solveCubicBezierJS(rawU, spec[0], spec[1], spec[2], spec[3]);
+      }
+      if (spec === 'ease_in_out') return 0.5 - 0.5 * Math.cos(Math.PI * rawU);
+      if (spec === 'ease_in') return solveCubicBezierJS(rawU, 0.42, 0.0, 1.0, 1.0);
+      if (spec === 'ease_out') return solveCubicBezierJS(rawU, 0.0, 0.0, 0.58, 1.0);
+      return rawU;
+    }
+
+    function specToBezierTuple(spec) {
+      if (Array.isArray(spec) && spec.length === 4) return spec.map(Number);
+      if (spec === 'linear') return [0.0, 0.0, 1.0, 1.0];
+      if (spec === 'ease_in') return [0.42, 0.0, 1.0, 1.0];
+      if (spec === 'ease_out') return [0.0, 0.0, 0.58, 1.0];
+      return [0.42, 0.0, 0.58, 1.0];
+    }
+
+    function getGlobalCurveSpec() {
+      const e = edEasingSelect?.value || 'ease_in_out';
+      return (e === 'cubic_bezier') ? (editState.bezier || [0.42, 0.0, 0.58, 1.0]) : e;
+    }
+
+    function getFieldCurveSpec(field) {
+      if (field === 'global') return getGlobalCurveSpec();
+      return editState.paramCurves[field] ?? getGlobalCurveSpec();
+    }
+
+    function refreshEditTargetBanner() {
+      if (state.currentPlyUrl) {
+        editTargetLabel.textContent = `当前底片：${state.currentTitle || state.currentPlyUrl.split('/').pop()}（只读，不改原产物）`;
+        edExportBtn.disabled = false;
+      } else {
+        editTargetLabel.textContent = '尚未选定 3D 模型，请先从「作品相册」打开模型';
+        edExportBtn.disabled = true;
+      }
+      renderEditKeyframes();
+    }
+
+    function syncEditSlidersFromCanvas() {
+      const yawDeg = Math.round(state.yaw * 180 / Math.PI);
+      const pitchDeg = Math.round(state.pitch * 180 / Math.PI);
+      edZoomRange.value = state.magnification.toFixed(2);
+      edZoomVal.textContent = `${state.magnification.toFixed(2)}x`;
+      edDollyRange.value = state.zoom.toFixed(2);
+      edDollyVal.textContent = state.zoom.toFixed(2);
+      edYawRange.value = String(Math.max(-45, Math.min(45, yawDeg)));
+      edYawVal.textContent = `${yawDeg}°`;
+      edPitchRange.value = String(Math.max(-35, Math.min(35, pitchDeg)));
+      edPitchVal.textContent = `${pitchDeg}°`;
+    }
+
+    function applyEditSlidersToCanvas() {
+      stopScriptPlayback();
+      state.magnification = parseFloat(edZoomRange.value);
+      state.zoom = parseFloat(edDollyRange.value);
+      state.yaw = parseFloat(edYawRange.value) * Math.PI / 180;
+      state.pitch = parseFloat(edPitchRange.value) * Math.PI / 180;
+      state.needsSort = true;
+      edZoomVal.textContent = `${state.magnification.toFixed(2)}x`;
+      edDollyVal.textContent = state.zoom.toFixed(2);
+      edYawVal.textContent = `${edYawRange.value}°`;
+      edPitchVal.textContent = `${edPitchRange.value}°`;
+    }
+
+    [edZoomRange, edDollyRange, edYawRange, edPitchRange].forEach(el => {
+      el.addEventListener('input', applyEditSlidersToCanvas);
+    });
+
+    function buildCurrentScriptPayload() {
+      const duration = Math.max(0.5, parseFloat(edDurationInput.value) || 2.6);
+      const fps = Math.max(8, Math.min(60, parseInt(edFpsInput.value, 10) || 24));
+      const maxEdge = Math.max(256, Math.min(1280, parseInt(edMaxEdgeInput.value, 10) || 720));
+      const wobbleAmp = Math.max(0, Math.min(2.5, parseFloat(edWobbleRange?.value ?? '0') || 0));
+      const wobbleSpeed = Math.max(0.25, Math.min(4.0, parseFloat(edWobbleSpeedRange?.value ?? '1') || 1));
+      const easing = edEasingSelect.value || 'ease_in_out';
+      const out = {
+        duration_sec: duration,
+        fps,
+        max_edge: maxEdge,
+        easing,
+        wobble_amp: Number(wobbleAmp.toFixed(2)),
+        wobble_speed: Number(wobbleSpeed.toFixed(2)),
+        output_format: edFormatSelect.value || 'mp4',
+        keyframes: editState.keyframes
+          .map(k => ({
+            t: Number(Number(k.t).toFixed(2)),
+            yaw_deg: Number(Number(k.yaw_deg).toFixed(2)),
+            pitch_deg: Number(Number(k.pitch_deg).toFixed(2)),
+            dolly: Number(Number(k.dolly).toFixed(3)),
+            zoom: Number(Number(k.zoom).toFixed(3)),
+            pan_x: Number(Number(k.pan_x || 0).toFixed(3)),
+            pan_y: Number(Number(k.pan_y || 0).toFixed(3)),
+          }))
+          .sort((a, b) => a.t - b.t),
+      };
+      if (easing === 'cubic_bezier' && Array.isArray(editState.bezier)) {
+        out.bezier = editState.bezier.map(v => Number(Number(v).toFixed(3)));
+      }
+      const pcEntries = Object.entries(editState.paramCurves || {}).filter(([, v]) => v !== undefined && v !== null);
+      if (pcEntries.length) {
+        out.param_curves = Object.fromEntries(
+          pcEntries.map(([k, v]) => [k, Array.isArray(v) ? v.map(x => Number(Number(x).toFixed(3))) : v])
+        );
+      }
+      return out;
+    }
+
+    function syncScriptTextarea() {
+      edScriptJson.value = JSON.stringify(buildCurrentScriptPayload(), null, 2);
+      if (state.scriptPlayback) state.scriptPlayback.script = buildCurrentScriptPayload();
+    }
+
+    function applyPoseToCanvas(pose) {
+      stopScriptPlayback();
+      state.yaw = (pose.yaw_deg || 0) * Math.PI / 180;
+      state.pitch = (pose.pitch_deg || 0) * Math.PI / 180;
+      state.zoom = pose.dolly || 0;
+      state.magnification = pose.zoom || 1.0;
+      state.panX = pose.pan_x || 0;
+      state.panY = pose.pan_y || 0;
+      state.needsSort = true;
+      syncEditSlidersFromCanvas();
+    }
+
+    function renderEditKeyframes() {
+      editState.keyframes.sort((a, b) => a.t - b.t);
+      syncScriptTextarea();
+      if (!editState.keyframes.length) {
+        edKfList.innerHTML = '<div class="meta">暂无关键帧，请点击下方预设或添加关键帧。</div>';
+        drawCurveEditor();
+        return;
+      }
+      edKfList.innerHTML = '';
+      const editableFields = [
+        ['t', '时间(s)', 2],
+        ['zoom', '倍率(x)', 2],
+        ['dolly', '推进', 2],
+        ['yaw_deg', 'Yaw°', 1],
+        ['pitch_deg', 'Pitch°', 1],
+        ['pan_x', 'PanX', 2],
+        ['pan_y', 'PanY', 2],
+      ];
+      editState.keyframes.forEach((kf, idx) => {
+        const row = document.createElement('div');
+        row.className = 'kf-item';
+        const inputsHtml = editableFields.map(([field, lbl, dec]) => {
+          const spec = CURVE_PARAMS[field];
+          const val = Number(kf[field] ?? spec.def).toFixed(dec);
+          return `<label class="kf-f"><span>${lbl}</span><input type="number" step="${spec.step}" min="${spec.min}" max="${spec.max}" data-kf-idx="${idx}" data-kf-field="${field}" value="${val}" /></label>`;
+        }).join('');
+        row.innerHTML = `
+          <div class="kf-head">
+            <span><b>#${idx + 1}</b> 关键帧参数（可直接修改）</span>
+            <div class="row" style="width:auto;gap:4px;">
+              <button type="button" class="btn-xs" data-kf-view="${idx}">预览</button>
+              <button type="button" class="btn-xs" data-kf-update="${idx}">取当前画布</button>
+              <button type="button" class="btn-xs danger" data-kf-del="${idx}">删</button>
+            </div>
+          </div>
+          <div class="kf-fields">${inputsHtml}</div>
+        `;
+        edKfList.appendChild(row);
+      });
+
+      edKfList.querySelectorAll('[data-kf-field]').forEach(inp => {
+        inp.addEventListener('input', () => {
+          const i = Number(inp.dataset.kfIdx);
+          const field = inp.dataset.kfField;
+          const kf = editState.keyframes[i];
+          const raw = parseFloat(inp.value);
+          if (!kf || Number.isNaN(raw)) return;
+          const spec = CURVE_PARAMS[field];
+          kf[field] = Math.max(spec.min, Math.min(spec.max, raw));
+          syncScriptTextarea();
+          drawCurveEditor();
+          if (field !== 't') applyPoseToCanvas(kf);
+        });
+        inp.addEventListener('change', () => {
+          const i = Number(inp.dataset.kfIdx);
+          const field = inp.dataset.kfField;
+          const kf = editState.keyframes[i];
+          if (!kf) return;
+          const spec = CURVE_PARAMS[field];
+          const parsed = parseFloat(inp.value);
+          kf[field] = Number.isNaN(parsed) ? spec.def : Math.max(spec.min, Math.min(spec.max, parsed));
+          if (field === 't') {
+            const curDur = parseFloat(edDurationInput.value) || 0;
+            if (kf.t > curDur) edDurationInput.value = kf.t.toFixed(1);
+            renderEditKeyframes();
+          } else {
+            syncScriptTextarea();
+            drawCurveEditor();
+          }
+        });
+      });
+
+      edKfList.querySelectorAll('[data-kf-view]').forEach(b => {
+        b.addEventListener('click', () => applyPoseToCanvas(editState.keyframes[Number(b.dataset.kfView)]));
+      });
+      edKfList.querySelectorAll('[data-kf-update]').forEach(b => {
+        b.addEventListener('click', () => {
+          const i = Number(b.dataset.kfUpdate);
+          editState.keyframes[i] = {
+            ...editState.keyframes[i],
+            yaw_deg: state.yaw * 180 / Math.PI,
+            pitch_deg: state.pitch * 180 / Math.PI,
+            dolly: state.zoom,
+            zoom: state.magnification,
+            pan_x: state.panX,
+            pan_y: state.panY,
+          };
+          renderEditKeyframes();
+        });
+      });
+      edKfList.querySelectorAll('[data-kf-del]').forEach(b => {
+        b.addEventListener('click', () => {
+          if (editState.keyframes.length <= 2) {
+            alert('至少需要保留 2 个关键帧才能插值生成运动轨迹。');
+            return;
+          }
+          editState.keyframes.splice(Number(b.dataset.kfDel), 1);
+          renderEditKeyframes();
+        });
+      });
+      drawCurveEditor();
+    }
+
+    edSyncFromCanvasBtn.addEventListener('click', syncEditSlidersFromCanvas);
+    edResetPoseBtn.addEventListener('click', resetView);
+    edAddKfBtn.addEventListener('click', () => {
+      const lastT = editState.keyframes.length ? editState.keyframes[editState.keyframes.length - 1].t : -1.5;
+      const nextT = Math.max(0, Number((lastT + 1.5).toFixed(1)));
+      if (nextT > (parseFloat(edDurationInput.value) || 3.0)) {
+        edDurationInput.value = nextT.toFixed(1);
+      }
+      editState.keyframes.push({
+        t: editState.keyframes.length ? nextT : 0.0,
+        yaw_deg: state.yaw * 180 / Math.PI,
+        pitch_deg: state.pitch * 180 / Math.PI,
+        dolly: state.zoom,
+        zoom: state.magnification,
+        pan_x: state.panX,
+        pan_y: state.panY,
+      });
+      renderEditKeyframes();
+    });
+
+    const EDIT_PRESETS = [
+      {
+        id: 'visionpro_breathing',
+        group: 'showcase',
+        label: '🥽 Vision Pro 视差呼吸 (默认)',
+        duration: 2.6,
+        easing: 'linear',
+        wobble_amp: 1.0,
+        desc: '2.6s · 还原初版 Vision Pro / SHARP 8字前倾空间呼吸轨迹（wobble_amp=1.0x），直接导出即同款效果',
+        keyframes: [
+          { t: 0.0, yaw_deg: 0, pitch_deg: 0, dolly: 0.0, zoom: 1.0, pan_x: 0, pan_y: 0 },
+          { t: 2.6, yaw_deg: 0, pitch_deg: 0, dolly: 0.0, zoom: 1.0, pan_x: 0, pan_y: 0 },
+        ],
+      },
+      {
+        id: 'showcase_reveal',
+        group: 'showcase',
+        label: '🏆 作品标准片头展示',
+        duration: 5.0,
+        easing: 'ease_in_out',
+        desc: '5.0s · 左前广角入画 → 中心推近 1.4x → 右侧景深定格，最适合生成后成品首秀',
+        keyframes: [
+          { t: 0.0, yaw_deg: -14, pitch_deg: -4, dolly: -0.06, zoom: 0.94, pan_x: 0, pan_y: 0 },
+          { t: 1.8, yaw_deg: -1, pitch_deg: 2, dolly: 0.14, zoom: 1.38, pan_x: 0, pan_y: 0 },
+          { t: 3.6, yaw_deg: 14, pitch_deg: 3, dolly: 0.18, zoom: 1.50, pan_x: 0, pan_y: 0 },
+          { t: 5.0, yaw_deg: 4, pitch_deg: 1, dolly: 0.08, zoom: 1.24, pan_x: 0, pan_y: 0 },
+        ],
+      },
+      {
+        id: 'hero_arc',
+        group: 'showcase',
+        label: '💎 大幅立体弧线环绕',
+        duration: 6.0,
+        easing: 'ease_in_out',
+        desc: '6.0s · -18°→+18° 横向大弧线配合微俯视抬升，充分展现前后景三维视差',
+        keyframes: [
+          { t: 0.0, yaw_deg: -18, pitch_deg: -2, dolly: 0.04, zoom: 1.05, pan_x: 0, pan_y: 0 },
+          { t: 2.0, yaw_deg: -6, pitch_deg: 6, dolly: 0.18, zoom: 1.32, pan_x: 0, pan_y: 0 },
+          { t: 4.0, yaw_deg: 13, pitch_deg: 4, dolly: 0.16, zoom: 1.28, pan_x: 0, pan_y: 0 },
+          { t: 6.0, yaw_deg: 18, pitch_deg: -2, dolly: 0.04, zoom: 1.08, pan_x: 0, pan_y: 0 },
+        ],
+      },
+      {
+        id: 'detail_inspect',
+        group: 'showcase',
+        label: '🔍 焦点推近细节巡检',
+        duration: 6.0,
+        easing: 'ease_in_out',
+        desc: '6.0s · 推近至 2.3x 放大并微摆停留展示清晰纹理细节，再平滑拉回全景',
+        keyframes: [
+          { t: 0.0, yaw_deg: -5, pitch_deg: 0, dolly: 0.0, zoom: 1.0, pan_x: 0, pan_y: 0 },
+          { t: 2.2, yaw_deg: -2, pitch_deg: 2, dolly: 0.24, zoom: 2.30, pan_x: 0, pan_y: 0 },
+          { t: 3.8, yaw_deg: 5, pitch_deg: 1, dolly: 0.24, zoom: 2.30, pan_x: 0, pan_y: 0 },
+          { t: 6.0, yaw_deg: 0, pitch_deg: 0, dolly: 0.04, zoom: 1.10, pan_x: 0, pan_y: 0 },
+        ],
+      },
+      {
+        id: 'vertical_reveal',
+        group: 'showcase',
+        label: '🏛️ 低机位仰扫揭示',
+        duration: 4.5,
+        easing: 'ease_in_out',
+        desc: '4.5s · 从低机位仰角缓慢抬升至正面主视角，适合建筑、人像与桌面静物',
+        keyframes: [
+          { t: 0.0, yaw_deg: -6, pitch_deg: -11, dolly: 0.10, zoom: 1.15, pan_x: 0, pan_y: 0.03 },
+          { t: 2.2, yaw_deg: 0, pitch_deg: 1, dolly: 0.18, zoom: 1.44, pan_x: 0, pan_y: 0 },
+          { t: 4.5, yaw_deg: 7, pitch_deg: 10, dolly: 0.05, zoom: 1.10, pan_x: 0, pan_y: -0.02 },
+        ],
+      },
+      {
+        id: 'cinema_glide',
+        group: 'showcase',
+        label: '🎞️ 电影横向滑轨落幅',
+        duration: 5.0,
+        easing: 'ease_in_out',
+        desc: '5.0s · 摄影机横向滑轨位移叠加缓推变焦，临场映画感强且视野安全不露黑边',
+        keyframes: [
+          { t: 0.0, yaw_deg: -12, pitch_deg: 3, dolly: 0.06, zoom: 1.16, pan_x: -0.05, pan_y: 0.01 },
+          { t: 2.5, yaw_deg: 0, pitch_deg: 0, dolly: 0.16, zoom: 1.42, pan_x: 0, pan_y: 0 },
+          { t: 5.0, yaw_deg: 12, pitch_deg: -3, dolly: 0.08, zoom: 1.20, pan_x: 0.05, pan_y: -0.01 },
+        ],
+      },
+      {
+        id: 'social_punch',
+        group: 'showcase',
+        label: '📱 短视频 4s 吸睛片头',
+        duration: 4.0,
+        easing: 'ease_in_out',
+        desc: '4.0s · 先微收交代空间后快速推近 1.75x 锁定主体并侧摆收尾，适合朋友圈分享',
+        keyframes: [
+          { t: 0.0, yaw_deg: -10, pitch_deg: -3, dolly: -0.05, zoom: 0.96, pan_x: 0, pan_y: 0 },
+          { t: 1.2, yaw_deg: 5, pitch_deg: 3, dolly: 0.22, zoom: 1.75, pan_x: 0, pan_y: 0 },
+          { t: 2.6, yaw_deg: 12, pitch_deg: -2, dolly: 0.16, zoom: 1.54, pan_x: 0, pan_y: 0 },
+          { t: 4.0, yaw_deg: 0, pitch_deg: 0, dolly: 0.06, zoom: 1.18, pan_x: 0, pan_y: 0 },
+        ],
+      },
+      {
+        id: 'zoom_in',
+        group: 'motion',
+        label: '✨ 渐进放大 1.0→1.85x',
+        duration: 3.0,
+        easing: 'ease_in_out',
+        desc: '3.0s · 稳步推近光学放大至 1.85x 特写',
+        keyframes: [
+          { t: 0.0, yaw_deg: 0, pitch_deg: 0, dolly: 0.0, zoom: 1.0, pan_x: 0, pan_y: 0 },
+          { t: 3.0, yaw_deg: 0, pitch_deg: 1, dolly: 0.12, zoom: 1.85, pan_x: 0, pan_y: 0 },
+        ],
+      },
+      {
+        id: 'pull_back',
+        group: 'motion',
+        label: '🔎 特写拉远全貌',
+        duration: 3.5,
+        easing: 'ease_in_out',
+        desc: '3.5s · 从 1.8x 局部特写逐步退回到全局视角，揭示周围环境',
+        keyframes: [
+          { t: 0.0, yaw_deg: 2, pitch_deg: 2, dolly: 0.22, zoom: 1.80, pan_x: 0, pan_y: 0 },
+          { t: 3.5, yaw_deg: -4, pitch_deg: 0, dolly: -0.04, zoom: 1.0, pan_x: 0, pan_y: 0 },
+        ],
+      },
+      {
+        id: 'pan_sweep',
+        group: 'motion',
+        label: '🎥 左右视差轻扫',
+        duration: 3.0,
+        easing: 'ease_in_out',
+        desc: '3.0s · 安全视差角度内从左到右平稳横扫并略微推进',
+        keyframes: [
+          { t: 0.0, yaw_deg: -10, pitch_deg: 0, dolly: 0.02, zoom: 1.15, pan_x: 0, pan_y: 0 },
+          { t: 1.5, yaw_deg: 0, pitch_deg: 2, dolly: 0.08, zoom: 1.35, pan_x: 0, pan_y: 0 },
+          { t: 3.0, yaw_deg: 10, pitch_deg: 0, dolly: 0.02, zoom: 1.15, pan_x: 0, pan_y: 0 },
+        ],
+      },
+      {
+        id: 'dolly_zoom',
+        group: 'motion',
+        label: '🌀 希区柯克变焦',
+        duration: 3.5,
+        easing: 'ease_in_out',
+        desc: '3.5s · 机位后退配合长焦推大倍率，产生背景压缩的空间错觉',
+        keyframes: [
+          { t: 0.0, yaw_deg: 0, pitch_deg: 0, dolly: 0.34, zoom: 0.88, pan_x: 0, pan_y: 0 },
+          { t: 3.5, yaw_deg: 0, pitch_deg: 0, dolly: -0.24, zoom: 2.05, pan_x: 0, pan_y: 0 },
+        ],
+      },
+      {
+        id: 'breath_loop',
+        group: 'motion',
+        label: '💫 呼吸无缝循环 (GIF)',
+        duration: 4.0,
+        easing: 'ease_in_out',
+        desc: '4.0s · 首尾姿态完全闭合的立体呼吸环绕，适合导出无限循环 GIF',
+        keyframes: [
+          { t: 0.0, yaw_deg: -7, pitch_deg: -2, dolly: 0.0, zoom: 1.06, pan_x: 0, pan_y: 0 },
+          { t: 2.0, yaw_deg: 7, pitch_deg: 3, dolly: 0.16, zoom: 1.46, pan_x: 0, pan_y: 0 },
+          { t: 4.0, yaw_deg: -7, pitch_deg: -2, dolly: 0.0, zoom: 1.06, pan_x: 0, pan_y: 0 },
+        ],
+      },
+      {
+        id: 'figure8_loop',
+        group: 'motion',
+        label: '♾️ 8字立体无缝循环',
+        duration: 5.0,
+        easing: 'linear',
+        desc: '5.0s · 沿“∞”字四象限闭合轨迹连续游走，适合动态壁纸与长期展示循环',
+        keyframes: [
+          { t: 0.0, yaw_deg: -10, pitch_deg: 3, dolly: 0.06, zoom: 1.16, pan_x: 0, pan_y: 0 },
+          { t: 1.25, yaw_deg: 0, pitch_deg: -3, dolly: 0.14, zoom: 1.32, pan_x: 0, pan_y: 0 },
+          { t: 2.5, yaw_deg: 10, pitch_deg: 3, dolly: 0.06, zoom: 1.16, pan_x: 0, pan_y: 0 },
+          { t: 3.75, yaw_deg: 0, pitch_deg: -3, dolly: 0.14, zoom: 1.32, pan_x: 0, pan_y: 0 },
+          { t: 5.0, yaw_deg: -10, pitch_deg: 3, dolly: 0.06, zoom: 1.16, pan_x: 0, pan_y: 0 },
+        ],
+      },
+    ];
+
+    function getTrajectoryBounds(field) {
+      const spec = CURVE_PARAMS[field];
+      const vals = editState.keyframes.map(k => Number(k[field] ?? spec.def));
+      let lo = Math.min(...vals), hi = Math.max(...vals);
+      const span = Math.max(spec.step * 6, hi - lo);
+      const pad = span * 0.28;
+      return [Math.max(spec.min, lo - pad), Math.min(spec.max, hi + pad)];
+    }
+
+    function updateCurveReadoutAndChips() {
+      const target = editState.curveTarget;
+      const spec = getFieldCurveSpec(target);
+      const isCustomParam = target !== 'global' && editState.paramCurves[target] !== undefined;
+      edCurveResetParamBtn.disabled = target === 'global' ? false : !isCustomParam;
+      edCurveResetParamBtn.textContent = target === 'global' ? '↺ 重置默认' : (isCustomParam ? '↺ 恢复跟随全局' : '已跟随全局');
+      const specDesc = Array.isArray(spec)
+        ? `bezier(${spec.map(x => Number(x).toFixed(2)).join(', ')})`
+        : String(spec);
+      const targetName = target === 'global' ? '全局默认' : (CURVE_PARAMS[target]?.label || target);
+      edCurveReadout.textContent = editState.curveMode === 'bezier'
+        ? `[${targetName}] 当前过渡曲线：${specDesc}（拖动绿点 P1 / 黄点 P2 实时调曲线，支持超调）`
+        : `[${targetName}] 使用曲线：${specDesc}（上下拖帧点改参数值，左右拖点改时间）`;
+
+      const specKey = JSON.stringify(spec);
+      edCurvePresetHost.querySelectorAll('[data-cpreset]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.cpresetKey === specKey);
+      });
+    }
+
+    function applyCurveSpecToTarget(spec) {
+      const target = editState.curveTarget;
+      const val = Array.isArray(spec) ? spec.map(v => Number(Number(v).toFixed(3))) : spec;
+      if (target === 'global') {
+        if (Array.isArray(val)) {
+          edEasingSelect.value = 'cubic_bezier';
+          editState.bezier = val;
+        } else {
+          edEasingSelect.value = val;
+        }
+      } else {
+        editState.paramCurves[target] = val;
+      }
+      syncScriptTextarea();
+      drawCurveEditor();
+    }
+
+    let curveLayoutCache = null;
+    function drawCurveEditor() {
+      if (!edCurveCanvas) return;
+      const ctx = edCurveCanvas.getContext('2d');
+      const W = edCurveCanvas.width, H = edCurveCanvas.height;
+      ctx.clearRect(0, 0, W, H);
+      ctx.fillStyle = '#080b10';
+      ctx.fillRect(0, 0, W, H);
+
+      updateCurveReadoutAndChips();
+
+      const padL = 42, padR = 14, padT = 16, padB = 22;
+      const pw = W - padL - padR, ph = H - padT - padB;
+
+      // Grid
+      ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 4; i++) {
+        const x = padL + (pw * i) / 4;
+        const y = padT + (ph * i) / 4;
+        ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + ph); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + pw, y); ctx.stroke();
+      }
+
+      if (editState.curveMode === 'bezier') {
+        const yMin = -0.35, yMax = 1.35;
+        const toX = u => padL + u * pw;
+        const toY = v => padT + ph * (1 - (v - yMin) / (yMax - yMin));
+        const spec = getFieldCurveSpec(editState.curveTarget);
+        const [x1, y1, x2, y2] = specToBezierTuple(spec);
+
+        // 0 and 1 baselines + diagonal
+        ctx.strokeStyle = 'rgba(148,163,184,0.28)';
+        ctx.setLineDash([4, 4]);
+        [0, 1].forEach(refY => {
+          const py = toY(refY);
+          ctx.beginPath(); ctx.moveTo(padL, py); ctx.lineTo(padL + pw, py); ctx.stroke();
+        });
+        ctx.beginPath(); ctx.moveTo(toX(0), toY(0)); ctx.lineTo(toX(1), toY(1)); ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Tangent arms
+        const p0x = toX(0), p0y = toY(0), p3x = toX(1), p3y = toY(1);
+        const p1x = toX(x1), p1y = toY(y1), p2x = toX(x2), p2y = toY(y2);
+        ctx.strokeStyle = 'rgba(52,211,153,0.5)';
+        ctx.beginPath(); ctx.moveTo(p0x, p0y); ctx.lineTo(p1x, p1y); ctx.stroke();
+        ctx.strokeStyle = 'rgba(251,191,36,0.5)';
+        ctx.beginPath(); ctx.moveTo(p3x, p3y); ctx.lineTo(p2x, p2y); ctx.stroke();
+
+        // Curve path
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        for (let i = 0; i <= 80; i++) {
+          const u = i / 80;
+          const v = evalCurveSpecJS(u, spec);
+          const px = toX(u), py = toY(v);
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+
+        // Handles
+        const drawHandle = (px, py, color, label) => {
+          ctx.fillStyle = color;
+          ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = '#080b10'; ctx.lineWidth = 1.5; ctx.stroke();
+          ctx.fillStyle = '#e2e8f0'; ctx.font = '10px sans-serif';
+          ctx.fillText(label, px + 8, py + 3);
+        };
+        drawHandle(p1x, p1y, '#34d399', 'P1');
+        drawHandle(p2x, p2y, '#fbbf24', 'P2');
+
+        ctx.fillStyle = '#94a3b8'; ctx.font = '10px sans-serif';
+        ctx.fillText('1.0', 6, toY(1) + 3);
+        ctx.fillText('0.0', 6, toY(0) + 3);
+        ctx.fillText('0%', padL - 4, H - 6);
+        ctx.fillText('100%', padL + pw - 22, H - 6);
+
+        curveLayoutCache = {
+          mode: 'bezier',
+          toX, toY,
+          fromXY: (cx, cy) => [
+            Math.max(0, Math.min(1, (cx - padL) / pw)),
+            Math.max(-0.5, Math.min(1.5, yMin + (1 - (cy - padT) / ph) * (yMax - yMin))),
+          ],
+          handles: [{ idx: 1, px: p1x, py: p1y }, { idx: 2, px: p2x, py: p2y }],
+        };
+        return;
+      }
+
+      // Trajectory mode
+      const field = (editState.curveTarget === 'global') ? 'zoom' : editState.curveTarget;
+      const spec = CURVE_PARAMS[field];
+      const kfs = editState.keyframes;
+      if (!kfs.length) return;
+      const maxT = Math.max(0.5, parseFloat(edDurationInput.value) || kfs[kfs.length - 1].t || 3.0);
+      const [vMin, vMax] = getTrajectoryBounds(field);
+      const vSpan = Math.max(1e-4, vMax - vMin);
+      const toX = t => padL + (t / maxT) * pw;
+      const toY = v => padT + ph * (1 - (v - vMin) / vSpan);
+
+      const curveSpec = getFieldCurveSpec(field);
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      const samples = 120;
+      for (let i = 0; i <= samples; i++) {
+        const ts = (i / samples) * maxT;
+        let val = Number(kfs[0][field] ?? spec.def);
+        if (ts >= kfs[kfs.length - 1].t) {
+          val = Number(kfs[kfs.length - 1][field] ?? spec.def);
+        } else if (ts > kfs[0].t) {
+          for (let j = 0; j < kfs.length - 1; j++) {
+            if (ts >= kfs[j].t && ts <= kfs[j + 1].t) {
+              const spanT = Math.max(1e-6, kfs[j + 1].t - kfs[j].t);
+              const rawU = Math.max(0, Math.min(1, (ts - kfs[j].t) / spanT));
+              const u = evalCurveSpecJS(rawU, curveSpec);
+              const a = Number(kfs[j][field] ?? spec.def);
+              const b = Number(kfs[j + 1][field] ?? spec.def);
+              val = a + (b - a) * u;
+              break;
+            }
+          }
+        }
+        const px = toX(ts), py = toY(val);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+
+      const pts = [];
+      kfs.forEach((kf, idx) => {
+        const val = Number(kf[field] ?? spec.def);
+        const px = toX(kf.t), py = toY(val);
+        pts.push({ idx, px, py });
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath(); ctx.arc(px, py, 5.5, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#080b10'; ctx.lineWidth = 1.5; ctx.stroke();
+        ctx.fillStyle = '#e2e8f0'; ctx.font = '10px sans-serif';
+        ctx.fillText(`#${idx + 1} ${spec.fmt(val)}`, Math.min(W - 58, px + 7), Math.max(12, py - 5));
+      });
+
+      ctx.fillStyle = '#94a3b8'; ctx.font = '10px sans-serif';
+      ctx.fillText(spec.fmt(vMax), 4, padT + 8);
+      ctx.fillText(spec.fmt(vMin), 4, padT + ph);
+      ctx.fillText('0.0s', padL - 2, H - 6);
+      ctx.fillText(`${maxT.toFixed(1)}s`, padL + pw - 26, H - 6);
+
+      curveLayoutCache = {
+        mode: 'trajectory',
+        field, maxT, vMin, vMax,
+        points: pts,
+        fromXY: (cx, cy) => [
+          Math.max(0, Math.min(maxT, ((cx - padL) / pw) * maxT)),
+          Math.max(spec.min, Math.min(spec.max, vMin + (1 - (cy - padT) / ph) * vSpan)),
+        ],
+      };
+    }
+
+    function initCurvePresetsUI() {
+      edCurvePresetHost.innerHTML = '';
+      for (const cp of CURVE_PRESETS) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'chip';
+        b.dataset.cpreset = cp.id;
+        b.dataset.cpresetKey = JSON.stringify(cp.spec);
+        b.textContent = cp.label;
+        b.addEventListener('click', () => applyCurveSpecToTarget(cp.spec));
+        edCurvePresetHost.appendChild(b);
+      }
+    }
+    initCurvePresetsUI();
+
+    edCurveModeTrajBtn.addEventListener('click', () => {
+      editState.curveMode = 'trajectory';
+      edCurveModeTrajBtn.classList.add('active'); edCurveModeBezBtn.classList.remove('active');
+      drawCurveEditor();
+    });
+    edCurveModeBezBtn.addEventListener('click', () => {
+      editState.curveMode = 'bezier';
+      edCurveModeBezBtn.classList.add('active'); edCurveModeTrajBtn.classList.remove('active');
+      drawCurveEditor();
+    });
+    edCurveTargetSelect.addEventListener('change', () => {
+      editState.curveTarget = edCurveTargetSelect.value;
+      drawCurveEditor();
+    });
+    edCurveResetParamBtn.addEventListener('click', () => {
+      if (editState.curveTarget === 'global') {
+        edEasingSelect.value = 'ease_in_out';
+        editState.bezier = [0.42, 0.0, 0.58, 1.0];
+      } else {
+        delete editState.paramCurves[editState.curveTarget];
+      }
+      syncScriptTextarea();
+      drawCurveEditor();
+    });
+
+    let activeCurveDrag = null;
+    edCurveCanvas.addEventListener('mousedown', e => {
+      if (!curveLayoutCache) return;
+      const rect = edCurveCanvas.getBoundingClientRect();
+      const cx = (e.clientX - rect.left) * (edCurveCanvas.width / rect.width);
+      const cy = (e.clientY - rect.top) * (edCurveCanvas.height / rect.height);
+      if (curveLayoutCache.mode === 'bezier') {
+        let best = null, bestD = 20;
+        for (const h of curveLayoutCache.handles) {
+          const d = Math.hypot(h.px - cx, h.py - cy);
+          if (d < bestD) { best = h.idx; bestD = d; }
+        }
+        if (best !== null) activeCurveDrag = { mode: 'bezier', handle: best };
+      } else {
+        let best = null, bestD = 20;
+        for (const pt of curveLayoutCache.points) {
+          const d = Math.hypot(pt.px - cx, pt.py - cy);
+          if (d < bestD) { best = pt.idx; bestD = d; }
+        }
+        if (best !== null) activeCurveDrag = { mode: 'trajectory', kfIdx: best, field: curveLayoutCache.field };
+      }
+    });
+    window.addEventListener('mousemove', e => {
+      if (!activeCurveDrag || !curveLayoutCache) return;
+      const rect = edCurveCanvas.getBoundingClientRect();
+      const cx = (e.clientX - rect.left) * (edCurveCanvas.width / rect.width);
+      const cy = (e.clientY - rect.top) * (edCurveCanvas.height / rect.height);
+      const [vx, vy] = curveLayoutCache.fromXY(cx, cy);
+      if (activeCurveDrag.mode === 'bezier') {
+        const cur = specToBezierTuple(getFieldCurveSpec(editState.curveTarget));
+        if (activeCurveDrag.handle === 1) { cur[0] = Number(vx.toFixed(2)); cur[1] = Number(vy.toFixed(2)); }
+        else { cur[2] = Number(vx.toFixed(2)); cur[3] = Number(vy.toFixed(2)); }
+        applyCurveSpecToTarget(cur);
+      } else {
+        const idx = activeCurveDrag.kfIdx;
+        const kf = editState.keyframes[idx];
+        const f = activeCurveDrag.field;
+        if (!kf) return;
+        const minT = idx > 0 ? editState.keyframes[idx - 1].t + 0.05 : 0;
+        const maxT = idx < editState.keyframes.length - 1 ? editState.keyframes[idx + 1].t - 0.05 : curveLayoutCache.maxT;
+        kf.t = Number(Math.max(minT, Math.min(maxT, vx)).toFixed(2));
+        kf[f] = Number(vy.toFixed(f.includes('deg') ? 0 : 2));
+        const tInp = edKfList.querySelector(`input[data-kf-idx="${idx}"][data-kf-field="t"]`);
+        const vInp = edKfList.querySelector(`input[data-kf-idx="${idx}"][data-kf-field="${f}"]`);
+        if (tInp) tInp.value = kf.t.toFixed(2);
+        if (vInp) vInp.value = kf[f].toFixed(f.includes('deg') ? 1 : 2);
+        syncScriptTextarea();
+        drawCurveEditor();
+        applyPoseToCanvas(kf);
+      }
+    });
+    window.addEventListener('mouseup', () => { activeCurveDrag = null; });
+
+    function setEditPreset(preset, { autoPlay = true } = {}) {
+      edDurationInput.value = String(preset.duration || 3.0);
+      edEasingSelect.value = preset.easing || 'ease_in_out';
+      editState.bezier = Array.isArray(preset.bezier) ? [...preset.bezier] : [0.42, 0.0, 0.58, 1.0];
+      editState.paramCurves = preset.param_curves ? { ...preset.param_curves } : {};
+      const wAmp = Number(preset.wobble_amp ?? 0.0);
+      const wSpeed = Number(preset.wobble_speed ?? 1.0);
+      if (edWobbleRange) {
+        edWobbleRange.value = wAmp.toFixed(1);
+        edWobbleVal.textContent = `${wAmp.toFixed(1)}x`;
+      }
+      if (edWobbleSpeedRange) {
+        edWobbleSpeedRange.value = wSpeed.toFixed(1);
+        edWobbleSpeedVal.textContent = `${wSpeed.toFixed(1)}x`;
+      }
+      editState.keyframes = preset.keyframes.map(k => ({ ...k }));
+      if (edPresetDesc) edPresetDesc.textContent = preset.desc || '';
+      document.querySelectorAll('[data-edit-preset]').forEach(b => {
+        b.classList.toggle('active', b.dataset.editPreset === preset.id);
+      });
+      renderEditKeyframes();
+      if (autoPlay && state.count) startScriptPlayback();
+    }
+
+    function renderEditPresets() {
+      edPresetBadge.textContent = `共 ${EDIT_PRESETS.length} 套预选脚本`;
+      const byGroup = { showcase: edPresetShowcaseHost, motion: edPresetMotionHost };
+      for (const host of Object.values(byGroup)) host.innerHTML = '';
+      for (const preset of EDIT_PRESETS) {
+        const host = byGroup[preset.group] || edPresetMotionHost;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'chip';
+        btn.dataset.editPreset = preset.id;
+        btn.title = preset.desc;
+        btn.textContent = preset.label;
+        btn.addEventListener('click', () => setEditPreset(preset, { autoPlay: true }));
+        host.appendChild(btn);
+      }
+    }
+    renderEditPresets();
+    setEditPreset(EDIT_PRESETS[0], { autoPlay: false });
+
+    edWobbleRange.addEventListener('input', () => {
+      const w = parseFloat(edWobbleRange.value) || 0;
+      edWobbleVal.textContent = `${w.toFixed(1)}x`;
+      syncScriptTextarea();
+    });
+    edWobbleSpeedRange.addEventListener('input', () => {
+      const ws = parseFloat(edWobbleSpeedRange.value) || 1;
+      edWobbleSpeedVal.textContent = `${ws.toFixed(1)}x`;
+      syncScriptTextarea();
+    });
+
+    [edFormatSelect, edEasingSelect, edDurationInput, edFpsInput, edMaxEdgeInput].forEach(el => {
+      el.addEventListener('change', () => {
+        syncScriptTextarea();
+        drawCurveEditor();
+      });
+    });
+
+    edApplyJsonBtn.addEventListener('click', () => {
+      try {
+        const parsed = JSON.parse(edScriptJson.value);
+        if (!Array.isArray(parsed.keyframes) || parsed.keyframes.length < 2) {
+          throw new Error('keyframes 至少需要 2 项');
+        }
+        editState.keyframes = parsed.keyframes.map(k => ({
+          t: Number(k.t || 0),
+          yaw_deg: Number(k.yaw_deg || 0),
+          pitch_deg: Number(k.pitch_deg || 0),
+          dolly: Number(k.dolly || 0),
+          zoom: Number(k.zoom || 1),
+          pan_x: Number(k.pan_x || 0),
+          pan_y: Number(k.pan_y || 0),
+        }));
+        if (parsed.duration_sec) edDurationInput.value = String(parsed.duration_sec);
+        if (parsed.fps) edFpsInput.value = String(parsed.fps);
+        if (parsed.max_edge) edMaxEdgeInput.value = String(parsed.max_edge);
+        if (parsed.easing) edEasingSelect.value = parsed.easing;
+        if (parsed.output_format) edFormatSelect.value = parsed.output_format;
+        if (Array.isArray(parsed.bezier) && parsed.bezier.length === 4) editState.bezier = parsed.bezier.map(Number);
+        editState.paramCurves = (parsed.param_curves && typeof parsed.param_curves === 'object') ? { ...parsed.param_curves } : {};
+        if (parsed.wobble_amp !== undefined) {
+          const w = Math.max(0, Math.min(2.5, Number(parsed.wobble_amp) || 0));
+          edWobbleRange.value = w.toFixed(1);
+          edWobbleVal.textContent = `${w.toFixed(1)}x`;
+        }
+        if (parsed.wobble_speed !== undefined) {
+          const ws = Math.max(0.25, Math.min(4.0, Number(parsed.wobble_speed) || 1));
+          edWobbleSpeedRange.value = ws.toFixed(1);
+          edWobbleSpeedVal.textContent = `${ws.toFixed(1)}x`;
+        }
+        renderEditKeyframes();
+        edJsonMsg.textContent = '已应用脚本';
+      } catch (err) {
+        edJsonMsg.textContent = 'JSON 无效: ' + err.message;
+      }
+    });
+
+    function evaluateScriptPoseJS(script, timeSec) {
+      const kfs = script.keyframes;
+      let p = kfs[0];
+      if (timeSec >= kfs[kfs.length - 1].t) {
+        p = kfs[kfs.length - 1];
+      } else if (timeSec > kfs[0].t) {
+        const globalSpec = (script.easing === 'cubic_bezier' && Array.isArray(script.bezier)) ? script.bezier : (script.easing || 'ease_in_out');
+        const pc = script.param_curves || {};
+        const uFor = (rawU, field) => evalCurveSpecJS(
+          rawU,
+          pc[field] !== undefined ? pc[field] : globalSpec
+        );
+        for (let i = 0; i < kfs.length - 1; i++) {
+          if (timeSec >= kfs[i].t && timeSec <= kfs[i + 1].t) {
+            const a = kfs[i], b = kfs[i + 1];
+            const span = Math.max(1e-6, b.t - a.t);
+            const rawU = Math.min(1, Math.max(0, (timeSec - a.t) / span));
+            const uyaw = uFor(rawU, 'yaw_deg'), upitch = uFor(rawU, 'pitch_deg'), udolly = uFor(rawU, 'dolly');
+            const uzoom = uFor(rawU, 'zoom'), upx = uFor(rawU, 'pan_x'), upy = uFor(rawU, 'pan_y');
+            p = {
+              yaw_deg: a.yaw_deg + (b.yaw_deg - a.yaw_deg) * uyaw,
+              pitch_deg: a.pitch_deg + (b.pitch_deg - a.pitch_deg) * upitch,
+              dolly: a.dolly + (b.dolly - a.dolly) * udolly,
+              zoom: a.zoom + (b.zoom - a.zoom) * uzoom,
+              pan_x: (a.pan_x || 0) + ((b.pan_x || 0) - (a.pan_x || 0)) * upx,
+              pan_y: (a.pan_y || 0) + ((b.pan_y || 0) - (a.pan_y || 0)) * upy,
+            };
+            break;
+          }
+        }
+      }
+      return p;
+    }
+
+    function startScriptPlayback() {
+      const script = buildCurrentScriptPayload();
+      state.scriptPlayback = { startMs: performance.now(), script };
+      edPreviewCanvasBtn.textContent = '⏹ 停止预演';
+      edPreviewCanvasBtn.classList.add('active');
+    }
+
+    function stopScriptPlayback() {
+      if (!state.scriptPlayback) return;
+      state.scriptPlayback = null;
+      edPreviewCanvasBtn.textContent = '▶️ 画布预演脚本';
+      edPreviewCanvasBtn.classList.remove('active');
+    }
+
+    edPreviewCanvasBtn.addEventListener('click', () => {
+      if (state.scriptPlayback) stopScriptPlayback();
+      else startScriptPlayback();
+    });
+
+    edExportBtn.addEventListener('click', async () => {
+      if (!state.currentPlyUrl) return;
+      stopScriptPlayback();
+      edExportBtn.disabled = true;
+      edStatusCard.style.display = 'block';
+      edResultLinks.innerHTML = '';
+      edResultVideo.style.display = 'none';
+      edResultGif.style.display = 'none';
+      edStatusText.textContent = '正在提交非破坏性运镜渲染任务...';
+
+      try {
+        const script = buildCurrentScriptPayload();
+        const res = await fetch('/api/exports/camera-script', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ply_url_or_path: state.currentPlyUrl,
+            parent_job_id: state.currentJobId,
+            source_ids: state.currentSourceIds,
+            publish_to_album: edPublishAlbumChk.checked,
+            script,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        const jobId = data.job.job_id;
+        while (true) {
+          const jr = await fetch(`/api/jobs/${jobId}`);
+          const jd = await jr.json();
+          const job = jd.job;
+          edStatusText.textContent = `导出任务 ${job.job_id} [${job.status}]：${job.message}`;
+          if (job.status === 'completed') {
+            const outs = job.outputs || {};
+            const sec = job.metrics?.render_sec;
+            const fcnt = job.metrics?.frame_count;
+            const archText = outs.album_artifact_id ? ` · ☁️ 已归档相册` : '';
+            edStatusText.textContent = `导出完成（原 .ply 未改动 · ${fcnt || '?'} 帧 · 耗时 ${sec ?? '?'}s${archText}）`;
+            const defs = [
+              ['下载 MP4 视频', outs.video_url],
+              ['下载 GIF 动图', outs.gif_url],
+              ['运镜脚本 JSON', outs.script_url],
+              ['封面帧', outs.poster_url],
+            ];
+            edResultLinks.innerHTML = defs.filter(([, u]) => Boolean(u))
+              .map(([lbl, u]) => `<a href="${escapeHtml(u)}" target="_blank">${escapeHtml(lbl)}</a>`).join('');
+            if (outs.video_url) {
+              edResultVideo.src = outs.video_url;
+              edResultVideo.style.display = 'block';
+            }
+            if (outs.gif_url) {
+              edResultGif.src = outs.gif_url;
+              edResultGif.style.display = 'block';
+            }
+            await loadGallery();
+            break;
+          }
+          if (job.status === 'failed') {
+            edStatusText.textContent = `导出失败：${job.error || job.message}`;
+            break;
+          }
+          await new Promise(r => setTimeout(r, 900));
+        }
+      } catch (err) {
+        edStatusText.textContent = '提交失败: ' + err.message;
+      } finally {
+        edExportBtn.disabled = false;
+      }
+    });
+
+    // --- Catalog Mapping & History Panel ---
+    const histState = { mode: 'map' };
+
+    function renderArtifactLinks(artifacts) {
+      return (artifacts || []).map(a => {
+        if (a.kind === 'ply') {
+          return `<button class="pill-btn" data-load-ply="${escapeHtml(a.url)}">🧊 在 3D 画布查看 (${a.size_mb} MB)</button>` +
+                 `<a href="${escapeHtml(a.url)}" target="_blank">下载 .ply</a>`;
+        }
+        return `<a href="${escapeHtml(a.url)}" target="_blank">${escapeHtml(a.label)}</a>`;
+      }).join('');
+    }
+
+    function bindHistoryDynamicActions() {
+      histContainer.querySelectorAll('[data-load-ply]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          loadFromUrl(btn.dataset.loadPly).catch(err => statusText.textContent = '加载失败: ' + err.message);
+        });
+      });
+      histContainer.querySelectorAll('[data-rerun-sid]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const sid = btn.dataset.rerunSid;
+          const sel = histContainer.querySelector(`[data-rerun-select="${CSS.escape(sid)}"]`);
+          const method = sel ? sel.value : 'sharp-auto';
+          btn.disabled = true;
+          btn.textContent = '执行中...';
+          try {
+            const res = await fetch('/api/jobs/from-source', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ method, source_ids: [sid], render_preview: renderPreviewChk.checked }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+            await pollJob(data.job.job_id, statusText);
+            await loadCatalogView();
+          } catch (err) {
+            alert('重跑失败: ' + err.message);
+          } finally {
+            btn.disabled = false;
+            btn.textContent = '用此方案生成';
+          }
+        });
+      });
+      histContainer.querySelectorAll('[data-del-job]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const jid = btn.dataset.delJob;
+          if (!confirm(`确定删除生成记录 ${jid} 及其产物文件吗？`)) return;
+          const res = await fetch(`/api/history/${encodeURIComponent(jid)}`, { method: 'DELETE' });
+          if (res.ok) await loadCatalogView();
+          else alert('删除失败');
+        });
+      });
+      histContainer.querySelectorAll('[data-pin-job]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const jid = btn.dataset.pinJob;
+          const nextPin = btn.dataset.pinned !== 'true';
+          await fetch(`/api/history/${encodeURIComponent(jid)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pinned: nextPin }),
+          });
+          await loadCatalogView();
+        });
+      });
+      histContainer.querySelectorAll('[data-note-job]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const jid = btn.dataset.noteJob;
+          const nextNote = prompt('输入生成备注：', btn.dataset.note || '');
+          if (nextNote === null) return;
+          await fetch(`/api/history/${encodeURIComponent(jid)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ notes: nextNote }),
+          });
+          await loadCatalogView();
+        });
+      });
+      histContainer.querySelectorAll('[data-pub-job]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const jid = btn.dataset.pubJob;
+          btn.disabled = true;
+          btn.textContent = '归档中...';
+          try {
+            const res = await fetch(`/api/history/${encodeURIComponent(jid)}/publish-to-album`, { method: 'POST' });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+            await loadCatalogView();
+          } catch (err) {
+            alert('归档到飞牛相册失败: ' + err.message);
+            btn.disabled = false;
+            btn.textContent = '☁️ 存相册';
+          }
+        });
+      });
+    }
+
+    async function loadCatalogView() {
+      const origin = histOriginFilter.value;
+      const query = histQueryInput.value.trim();
+      const params = new URLSearchParams();
+      if (origin) params.set('origin_type', origin);
+      if (query) params.set('query', query);
+
+      const imageMethods = Object.values(state.methodsById).filter(m => m.input_kind === 'image' && m.available);
+      const rerunOptions = imageMethods.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}</option>`).join('');
+
+      if (histState.mode === 'map') {
+        const res = await fetch(`/api/catalog/sources?${params}`);
+        const data = await res.json();
+        if (!data.items?.length) {
+          histContainer.innerHTML = '<div class="meta">暂无已记录的源图片与产物映射。上传图片或从飞牛相册生成后会自动关联。</div>';
+          return;
+        }
+        histContainer.innerHTML = data.items.map(src => {
+          const thumbImg = src.preview_url
+            ? `<img class="source-thumb" src="${escapeHtml(src.preview_url)}" alt="${escapeHtml(src.display_name)}" />`
+            : `<div class="source-thumb"></div>`;
+          const originBadge = src.origin_type === 'nas_photos' ? '飞牛相册' : (src.origin_type === 'sample' ? '示例图' : '本地上传');
+          const runsHtml = (src.runs || []).map(r => {
+            const mName = r.resolved_method || r.requested_method;
+            const sec = r.metrics?.inference_sec !== undefined ? `${r.metrics.inference_sec}s` : '';
+            const pts = r.metrics?.ply_report?.vertex_count ? `${r.metrics.ply_report.vertex_count.toLocaleString()} 点` : '';
+            const metricLine = [sec, pts, r.metrics?.platform].filter(Boolean).join(' · ');
+            const archCtrl = r.album_artifact_id
+              ? `<span class="meta" style="color:#4ade80;font-size:10px;">☁️已归档</span>`
+              : (['completed', 'succeeded'].includes(r.status) ? `<button class="btn-xs" data-pub-job="${escapeHtml(r.job_id)}">☁️ 存相册</button>` : '');
+            return `
+              <div class="run-box">
+                <div class="row" style="justify-content:space-between;">
+                  <span><b>${escapeHtml(mName)}</b> <span class="badge-status-${escapeHtml(r.status)}">[${escapeHtml(r.status)}]</span> ${metricLine ? `· ${escapeHtml(metricLine)}` : ''}</span>
+                  <div class="row" style="width:auto;gap:4px;">
+                    ${archCtrl}
+                    <button class="btn-xs" data-pin-job="${escapeHtml(r.job_id)}" data-pinned="${r.pinned}">${r.pinned ? '⭐' : '☆'}</button>
+                    <button class="btn-xs" data-note-job="${escapeHtml(r.job_id)}" data-note="${escapeHtml(r.notes)}">📝</button>
+                    <button class="btn-xs danger" data-del-job="${escapeHtml(r.job_id)}">删</button>
+                  </div>
+                </div>
+                ${r.notes ? `<div class="meta" style="font-size:11px;">备注：${escapeHtml(r.notes)}</div>` : ''}
+                <div class="links">${renderArtifactLinks(r.artifacts)}</div>
+              </div>
+            `;
+          }).join('');
+          const canRerun = Boolean(src.cached_url || src.origin_type === 'sample') && imageMethods.length > 0;
+          return `
+            <div class="source-card">
+              <div class="source-head">
+                ${thumbImg}
+                <div style="flex:1;min-width:0;">
+                  <div style="font-weight:600;word-break:break-all;">${escapeHtml(src.display_name)} <span class="badge-origin">${originBadge}</span></div>
+                  <div class="meta" style="font-size:11px;word-break:break-all;">${escapeHtml(src.album_name || src.origin_ref || '')} · ${src.run_count} 次生成 · ${src.artifact_count} 个产物</div>
+                </div>
+              </div>
+              ${canRerun ? `<div class="row"><select data-rerun-select="${escapeHtml(src.source_id)}" style="flex:1.4;">${rerunOptions}</select><button class="btn-xs primary" data-rerun-sid="${escapeHtml(src.source_id)}">用此方案生成</button></div>` : ''}
+              ${runsHtml}
+            </div>
+          `;
+        }).join('');
+      } else {
+        const res = await fetch(`/api/history?${params}`);
+        const data = await res.json();
+        if (!data.items?.length) {
+          histContainer.innerHTML = '<div class="meta">暂无符合条件的生成历史记录。</div>';
+          return;
+        }
+        histContainer.innerHTML = data.items.map(r => {
+          const srcNames = (r.sources || []).map(s => s.display_name).join(', ') || r.job_id;
+          const mName = r.resolved_method || r.requested_method;
+          const archCtrl = r.album_artifact_id
+            ? `<span class="meta" style="color:#4ade80;font-size:10px;">☁️已归档</span>`
+            : (['completed', 'succeeded'].includes(r.status) ? `<button class="btn-xs" data-pub-job="${escapeHtml(r.job_id)}">☁️ 存相册</button>` : '');
+          return `
+            <div class="source-card">
+              <div class="row" style="justify-content:space-between;">
+                <span><b>${escapeHtml(srcNames)}</b> → <code>${escapeHtml(mName)}</code> <span class="badge-status-${escapeHtml(r.status)}">[${escapeHtml(r.status)}]</span></span>
+                <div class="row" style="width:auto;gap:4px;">
+                  ${archCtrl}
+                  <button class="btn-xs" data-pin-job="${escapeHtml(r.job_id)}" data-pinned="${r.pinned}">${r.pinned ? '⭐' : '☆'}</button>
+                  <button class="btn-xs" data-note-job="${escapeHtml(r.job_id)}" data-note="${escapeHtml(r.notes)}">📝</button>
+                  <button class="btn-xs danger" data-del-job="${escapeHtml(r.job_id)}">删除</button>
+                </div>
+              </div>
+              <div class="meta" style="font-size:11px;">任务 ${escapeHtml(r.job_id)} · ${escapeHtml((r.created_at || '').replace('T', ' ').slice(0, 19))}${r.notes ? ' · 备注：' + escapeHtml(r.notes) : ''}</div>
+              <div class="links">${renderArtifactLinks(r.artifacts)}</div>
+            </div>
+          `;
+        }).join('');
+      }
+      bindHistoryDynamicActions();
+    }
+
+    histModeMapBtn.addEventListener('click', () => {
+      histState.mode = 'map';
+      histModeMapBtn.classList.add('active'); histModeListBtn.classList.remove('active');
+      loadCatalogView();
+    });
+    histModeListBtn.addEventListener('click', () => {
+      histState.mode = 'list';
+      histModeListBtn.classList.add('active'); histModeMapBtn.classList.remove('active');
+      loadCatalogView();
+    });
+    histOriginFilter.addEventListener('change', () => loadCatalogView());
+    histQueryInput.addEventListener('keydown', e => { if (e.key === 'Enter') loadCatalogView(); });
+    histRefreshBtn.addEventListener('click', async () => {
+      await fetch('/api/catalog/sync', { method: 'POST' });
+      await loadCatalogView();
+    });
+
+    methodSelect.addEventListener('change', updateMethodCard);
+    uploadZone.addEventListener('click', () => uploadInput.click());
+    uploadInput.addEventListener('change', () => setSelectedFiles(uploadInput.files));
+    uploadZone.addEventListener('dragover', e => { e.preventDefault(); uploadZone.classList.add('over'); });
+    uploadZone.addEventListener('dragleave', () => uploadZone.classList.remove('over'));
+    uploadZone.addEventListener('drop', e => {
+      e.preventDefault();
+      uploadZone.classList.remove('over');
+      if (e.dataTransfer.files.length) setSelectedFiles(e.dataTransfer.files);
+    });
+
+    async function refreshModelList(autoLoadFirst = true) {
+      try {
+        const res = await fetch('/api/models');
+        const data = await res.json();
+        modelSelect.innerHTML = '';
+        if (!data.models.length) {
+          modelSelect.innerHTML = '<option value="">outputs/ 暂无 .ply（请先上传生成或拖入文件）</option>';
+          return;
+        }
+        for (const m of data.models) {
+          const opt = document.createElement('option');
+          opt.value = m.url;
+          opt.textContent = `${m.name} (${m.size_mb} MB)`;
+          modelSelect.appendChild(opt);
+        }
+        if (autoLoadFirst) {
+          loadFromUrl(data.models[0].url).catch(err => statusText.textContent = '加载失败: ' + err.message);
+        }
+      } catch {
+        modelSelect.innerHTML = '<option value="">本地离线模式（请拖入 .ply 文件）</option>';
+      }
+    }
+
+    modelSelect.addEventListener('change', () => {
+      if (modelSelect.value) loadFromUrl(modelSelect.value).catch(err => statusText.textContent = err.message);
+    });
+    parallaxBtn.addEventListener('click', () => {
+      state.autoParallax = !state.autoParallax;
+      parallaxBtn.classList.toggle('active', state.autoParallax);
+      state.needsSort = true;
+    });
+    resetBtn.addEventListener('click', resetView);
+    ampRange.addEventListener('input', () => {
+      state.amp = parseFloat(ampRange.value);
+      ampLabel.textContent = state.amp.toFixed(1) + 'x';
+    });
+    speedRange.addEventListener('input', () => {
+      state.wobbleSpeed = parseFloat(speedRange.value) || 1.0;
+      speedLabel.textContent = state.wobbleSpeed.toFixed(1) + 'x';
+    });
+
+    dropZone.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', async () => {
+      if (fileInput.files[0]) parsePly(await fileInput.files[0].arrayBuffer());
+    });
+    dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('over'); });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('over'));
+    dropZone.addEventListener('drop', async e => {
+      e.preventDefault();
+      dropZone.classList.remove('over');
+      const f = e.dataTransfer.files[0];
+      if (f && f.name.endsWith('.ply')) parsePly(await f.arrayBuffer());
+    });
+
+    let dragMode = 0, lastX = 0, lastY = 0;
+    canvas.addEventListener('contextmenu', e => e.preventDefault());
+    canvas.addEventListener('mousedown', e => { stopScriptPlayback(); dragMode = e.button === 2 ? 2 : 1; lastX = e.clientX; lastY = e.clientY; });
+    window.addEventListener('mouseup', () => { dragMode = 0; });
+    window.addEventListener('mousemove', e => {
+      if (!dragMode) return;
+      const dx = e.clientX - lastX, dy = e.clientY - lastY;
+      lastX = e.clientX; lastY = e.clientY;
+      if (dragMode === 1) { state.yaw += dx * 0.004; state.pitch = Math.max(-0.8, Math.min(0.8, state.pitch + dy * 0.004)); }
+      else { state.panX -= dx * 0.002 * state.focusDist; state.panY -= dy * 0.002 * state.focusDist; }
+      state.needsSort = true;
+      syncEditSlidersFromCanvas();
+    });
+    canvas.addEventListener('wheel', e => {
+      e.preventDefault();
+      stopScriptPlayback();
+      state.zoom = Math.max(-0.6, Math.min(0.8, state.zoom - e.deltaY * 0.0008));
+      state.needsSort = true;
+      syncEditSlidersFromCanvas();
+    }, { passive: false });
+
+    function computeVisionProWobble(phaseRad, nearDist, amp, fovDiag) {
+      const maxX = 0.07 * fovDiag * nearDist * amp;
+      const maxZ = 0.12 * nearDist * amp;
+      return [
+        maxX * Math.sin(phaseRad),
+        0.35 * maxX * Math.sin(2 * phaseRad),
+        0.5 * maxZ * (1 - Math.cos(phaseRad)),
+      ];
+    }
+
+    let frames = 0, lastFpsT = performance.now(), lastViewKey = '';
+    function render(now) {
+      requestAnimationFrame(render);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.max(2, Math.floor(canvas.clientWidth * dpr));
+      const h = Math.max(2, Math.floor(canvas.clientHeight * dpr));
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+
+      frames++;
+      if (now - lastFpsT > 500) {
+        fpsBadge.textContent = Math.round(frames * 1000 / (now - lastFpsT)) + ' FPS';
+        frames = 0; lastFpsT = now;
+      }
+
+      gl.viewport(0, 0, w, h);
+      gl.clearColor(0.03, 0.04, 0.06, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      if (!state.count) return;
+
+      const dt = Math.min(0.1, Math.max(0, (now - state.lastFrameNow) * 0.001));
+      state.lastFrameNow = now;
+      const focalBase = Math.max(1, state.focalRatio * h);
+      const fovDiag = Math.min(2.25, Math.max(1.35, Math.hypot(w / focalBase, h / focalBase)));
+      let wx = 0, wy = 0, wz = 0;
+
+      if (state.scriptPlayback) {
+        const { startMs, script } = state.scriptPlayback;
+        const dur = Math.max(0.2, script.duration_sec || 3.0);
+        const loopT = ((now - startMs) * 0.001) % dur;
+        const pose = evaluateScriptPoseJS(script, loopT);
+        state.yaw = pose.yaw_deg * Math.PI / 180;
+        state.pitch = pose.pitch_deg * Math.PI / 180;
+        state.zoom = pose.dolly;
+        state.magnification = pose.zoom;
+        state.panX = pose.pan_x;
+        state.panY = pose.pan_y;
+        const wAmp = Number(script.wobble_amp || 0);
+        if (wAmp > 0) {
+          const wSpeed = Math.max(0.25, Number(script.wobble_speed ?? 1.0));
+          const phase = 2 * Math.PI * (loopT / dur) * wSpeed;
+          [wx, wy, wz] = computeVisionProWobble(phase, state.nearDist, wAmp, fovDiag);
+        }
+        state.needsSort = true;
+      } else if (state.autoParallax && !paneEdit.classList.contains('active')) {
+        state.wobblePhase += dt * (2 * Math.PI / 2.6) * (state.wobbleSpeed || 1.0);
+        [wx, wy, wz] = computeVisionProWobble(state.wobblePhase, state.nearDist, state.amp, fovDiag);
+      }
+
+      const target = [state.panX, state.panY, state.focusDist];
+      const radius = Math.max(0.25, state.focusDist * (1.0 - state.zoom));
+      const ex = target[0] + Math.sin(state.yaw) * Math.cos(state.pitch) * radius + wx;
+      const ey = target[1] + Math.sin(state.pitch) * radius + wy;
+      const ez = target[2] - Math.cos(state.yaw) * Math.cos(state.pitch) * radius + wz;
+
+      const view = buildViewMatrix([ex, ey, ez], target);
+      const focal = state.focalRatio * h * (state.magnification || 1.0);
+      const proj = buildProj(focal, focal, w, h, 0.05, 100.0);
+
+      const viewKey = `${ex.toFixed(3)},${ey.toFixed(3)},${ez.toFixed(3)},${focal.toFixed(1)}`;
+      if (state.needsSort || viewKey !== lastViewKey) {
+        sortSplats(view);
+        lastViewKey = viewKey;
+        state.needsSort = false;
+      }
+
+      gl.useProgram(prog);
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.disable(gl.DEPTH_TEST);
+
+      gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'uView'), false, view);
+      gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'uProj'), false, proj);
+      gl.uniform2f(gl.getUniformLocation(prog, 'uViewport'), w, h);
+      gl.uniform2f(gl.getUniformLocation(prog, 'uFocal'), focal, focal);
+
+      const bindTex = (unit, tex, name) => {
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.uniform1i(gl.getUniformLocation(prog, name), unit);
+      };
+      bindTex(0, state.posTex, 'uPosTex');
+      bindTex(1, state.covATex, 'uCovATex');
+      bindTex(2, state.covBTex, 'uCovBTex');
+      bindTex(3, state.colTex, 'uColTex');
+
+      gl.bindVertexArray(vao);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, state.count);
+    }
+
+    loadMethods().catch(console.error);
+    refreshModelList(false).catch(console.error);
+    loadGallery(true).catch(() => refreshModelList(true));
+    renderEditKeyframes();
+    const initUrlParams = new URLSearchParams(window.location.search);
+    const pickParam = (initUrlParams.get('pick') || '').trim();
+    const tabParam = (initUrlParams.get('tab') || '').trim();
+    if (pickParam) {
+      nasState.pendingPickRef = pickParam;
+      nasSearchInput.value = pickParam;
+      nasState.query = pickParam;
+      switchTab('nas');
+    } else if (tabParam) {
+      switchTab(tabParam);
+    }
+    requestAnimationFrame(render);
+  })();
+  </script>
+</body>
+</html>

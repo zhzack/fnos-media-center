@@ -1,0 +1,14 @@
+#!/bin/bash
+
+APP_ROOT="${TRIM_APPDEST:-/vol1/@appcenter/spatial_album}"
+DATA_DIR="${TRIM_PKGVAR:-/vol1/@appdata/spatial_album}"
+LOG_FILE="${DATA_DIR}/install.log"
+mkdir -p "${DATA_DIR}"
+
+if [ ! -x "${DATA_DIR}/.venv/bin/python" ]; then
+    echo "Creating Python virtualenv..." >> "${LOG_FILE}"
+    python3 -m venv "${DATA_DIR}/.venv" >> "${LOG_FILE}" 2>&1
+    "${DATA_DIR}/.venv/bin/pip" install --upgrade pip >> "${LOG_FILE}" 2>&1
+    "${DATA_DIR}/.venv/bin/pip" install --no-cache-dir -r "${APP_ROOT}/server/requirements.txt" >> "${LOG_FILE}" 2>&1
+fi
+exit 0

@@ -1,0 +1,617 @@
+"""FastAPI server for standalone fnOS Spatial Album App (`spatial_album`)."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import threading
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Annotated, Any
+
+import uvicorn
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, Response
+from pydantic import BaseModel, Field
+
+from spatial_album.store import AlbumStore
+from spatial_album.thumbs import (
+    RAW_EXTS,
+    _sniff_image_kind,
+    convert_to_jpeg_bytes,
+    get_or_build_live_mp4,
+    get_or_build_thumbnail,
+    get_or_build_view_image,
+)
+
+
+class LibraryCreateRequest(BaseModel):
+    label: str
+    root_path: str
+    library_id: str | None = None
+
+
+class AlbumCreateRequest(BaseModel):
+    name: str
+    description: str = ""
+
+
+class AlbumItemsRequest(BaseModel):
+    photo_ids: list[int]
+    action: str = "add"  # "add" | "remove"
+
+
+class BatchDeleteRequest(BaseModel):
+    photo_ids: list[int]
+    delete_paired_raw: bool = True
+    permanent: bool = False
+
+
+class StarRequest(BaseModel):
+    photo_ids: list[int]
+    starred: bool = True
+
+
+class PhotoIdsRequest(BaseModel):
+    photo_ids: list[int] = Field(default_factory=list)
+
+
+class ArtifactIdsRequest(BaseModel):
+    artifact_ids: list[str]
+
+
+def _default_roots_from_env() -> list[dict[str, str]]:
+    raw = os.environ.get("SPATIAL_ALBUM_ROOTS", "").strip()
+    if raw:
+        if raw.startswith("["):
+            return json.loads(raw)
+        roots: list[dict[str, str]] = []
+        for idx, chunk in enumerate(raw.split(";")):
+            c = chunk.strip()
+            if not c:
+                continue
+            if "=" in c:
+                lbl, rpath = c.split("=", 1)
+            else:
+                rpath = c
+                lbl = Path(rpath).name or f"目录{idx + 1}"
+            roots.append({"library_id": f"lib_{idx + 1}", "label": lbl.strip(), "root_path": rpath.strip()})
+        return roots
+
+    # Default NAS roots on fnOS if present
+    candidates = [
+        {"library_id": "ext_photo", "label": "外接盘照片 (/photo)", "root_path": "/vol00/ST1000DM010-2EP102/photo"},
+        {"library_id": "ext_phone", "label": "手机备份 (/phone)", "root_path": "/vol00/ST1000DM010-2EP102/phone"},
+        {"library_id": "fn_photos", "label": "个人相册 (/Photos)", "root_path": "/vol2/1000/Photos"},
+    ]
+    return [c for c in candidates if Path(c["root_path"]).is_dir()]
+
+
+def create_album_app(
+    store: AlbumStore | None = None,
+    *,
+    auto_scan_on_startup: bool = True,
+) -> FastAPI:
+    if store is None:
+        default_data = (
+            Path("/vol1/@appdata/spatial_album")
+            if Path("/vol1").is_dir()
+            else Path("./spatial_album_data")
+        )
+        data_dir = Path(os.environ.get("SPATIAL_ALBUM_DATA_DIR", str(default_data)))
+        trim_db_str = os.environ.get(
+            "SPATIAL_ALBUM_TRIM_DB", "/usr/local/apps/@appdata/trim.photos/db/photo.db"
+        )
+        trim_db = Path(trim_db_str) if Path(trim_db_str).is_file() else None
+        store = AlbumStore(
+            data_dir,
+            default_roots=_default_roots_from_env(),
+            trim_photos_db=trim_db,
+        )
+
+    static_dir = Path(__file__).resolve().parent / "static"
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        if auto_scan_on_startup:
+            stats = store.get_stats()
+            if (stats["active_photos"] == 0 or store.get_meta("live_photo_scanned") != "1") and store.list_libraries():
+                threading.Thread(
+                    target=lambda: store.rescan_libraries(import_trim_metadata=True, probe_exif_for_new=False),
+                    daemon=True,
+                ).start()
+            elif store.get_meta("geo_exif_synced") != "1" and store.trim_photos_db and store.trim_photos_db.is_file():
+                threading.Thread(target=store.sync_trim_metadata_only, daemon=True).start()
+        yield
+
+    app = FastAPI(
+        title="飞牛空间相册 API (Spatial Album)",
+        version="1.1.0",
+        description="独立飞牛 NAS 相册 App：支持默认隐藏同名 RAW、批量管理/回收站、时间线懒加载浏览、以及 3D 模型与视频产物统一读写 API。",
+        lifespan=lifespan,
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    app.state.store = store
+
+    @app.get("/api/v1/health")
+    def health() -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "app": "spatial_album",
+            "version": "1.1.0",
+            "data_dir": str(store.data_dir),
+            "stats": store.get_stats(),
+        }
+
+    # --- Libraries & Index ---
+
+    @app.get("/api/v1/libraries")
+    def get_libraries() -> dict[str, Any]:
+        return {"libraries": store.list_libraries()}
+
+    @app.post("/api/v1/libraries")
+    def add_library(req: LibraryCreateRequest) -> dict[str, Any]:
+        try:
+            lib = store.add_library(label=req.label, root_path=req.root_path, library_id=req.library_id)
+            return {"library": lib}
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.delete("/api/v1/libraries/{library_id}")
+    def delete_library(library_id: str) -> dict[str, Any]:
+        if not store.remove_library(library_id):
+            raise HTTPException(status_code=404, detail=f"Library not found: {library_id}")
+        return {"deleted": True, "library_id": library_id}
+
+    @app.post("/api/v1/index/rescan")
+    def rescan_index(
+        import_trim_metadata: bool = True,
+        probe_exif_for_new: bool = False,
+    ) -> dict[str, Any]:
+        res = store.rescan_libraries(
+            import_trim_metadata=import_trim_metadata,
+            probe_exif_for_new=probe_exif_for_new,
+        )
+        return {"result": res, "stats": store.get_stats()}
+
+    # --- Albums & Photos ---
+
+    @app.get("/api/v1/albums")
+    def list_albums(hide_paired_raw: bool = True) -> dict[str, Any]:
+        return {
+            "albums": store.list_albums(hide_paired_raw=hide_paired_raw),
+            "stats": store.get_stats(),
+        }
+
+    @app.post("/api/v1/albums")
+    def create_album(req: AlbumCreateRequest) -> dict[str, Any]:
+        try:
+            return {"album": store.create_album(req.name, req.description)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/v1/albums/{album_id}/items")
+    def modify_album_items(album_id: int, req: AlbumItemsRequest) -> dict[str, Any]:
+        try:
+            return store.update_album_membership(album_id, req.photo_ids, action=req.action)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/v1/locations")
+    def get_locations(
+        album_id: str = "all",
+        hide_paired_raw: bool = True,
+        only_with_3d: bool = False,
+        only_live: bool = False,
+    ) -> dict[str, Any]:
+        try:
+            return store.list_locations(
+                album_id=album_id,
+                hide_paired_raw=hide_paired_raw,
+                only_with_3d=only_with_3d,
+                only_live=only_live,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/v1/timeline")
+    def get_timeline(
+        album_id: str = "all",
+        location: str | None = None,
+        query: str = "",
+        hide_paired_raw: bool = True,
+        only_with_3d: bool = False,
+        only_live: bool = False,
+    ) -> dict[str, Any]:
+        try:
+            return store.list_timeline(
+                album_id=album_id,
+                location=location,
+                query=query,
+                hide_paired_raw=hide_paired_raw,
+                only_with_3d=only_with_3d,
+                only_live=only_live,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/v1/albums/{album_id}/photos")
+    def list_album_photos(
+        album_id: str,
+        year_month: str | None = None,
+        photo_day: str | None = None,
+        location: str | None = None,
+        query: str = "",
+        hide_paired_raw: bool = True,
+        only_with_3d: bool = False,
+        only_live: bool = False,
+        offset: int = Query(default=0, ge=0),
+        limit: int = Query(default=48, ge=1, le=200),
+    ) -> dict[str, Any]:
+        try:
+            return store.list_photos(
+                album_id=album_id,
+                year_month=year_month,
+                photo_day=photo_day,
+                location=location,
+                query=query,
+                hide_paired_raw=hide_paired_raw,
+                only_with_3d=only_with_3d,
+                only_live=only_live,
+                offset=offset,
+                limit=limit,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/v1/photos")
+    def list_all_photos(
+        album_id: str = "all",
+        year_month: str | None = None,
+        photo_day: str | None = None,
+        location: str | None = None,
+        query: str = "",
+        hide_paired_raw: bool = True,
+        only_with_3d: bool = False,
+        only_live: bool = False,
+        offset: int = Query(default=0, ge=0),
+        limit: int = Query(default=48, ge=1, le=200),
+    ) -> dict[str, Any]:
+        return list_album_photos(
+            album_id=album_id,
+            year_month=year_month,
+            photo_day=photo_day,
+            location=location,
+            query=query,
+            hide_paired_raw=hide_paired_raw,
+            only_with_3d=only_with_3d,
+            only_live=only_live,
+            offset=offset,
+            limit=limit,
+        )
+
+    @app.get("/api/v1/photos/{photo_id}/detail")
+    def photo_detail(photo_id: int) -> dict[str, Any]:
+        rec = store.enrich_photo_exif(photo_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail="Photo not found")
+        return {"photo": rec}
+
+    @app.get("/api/v1/photos/{photo_id}/live")
+    def photo_live_video(photo_id: int) -> FileResponse:
+        live_src = store.get_live_video_path(photo_id)
+        if live_src is None:
+            raise HTTPException(status_code=404, detail="Live Photo video not found")
+        try:
+            out_path, media_type = get_or_build_live_mp4(live_src, store.live_cache_dir)
+            return FileResponse(
+                out_path,
+                media_type=media_type,
+                headers={"Cache-Control": "public, max-age=86400"},
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/v1/photos/{photo_id}/thumb")
+    def photo_thumb(photo_id: int, max_edge: int = Query(default=384, ge=64, le=1024)) -> FileResponse:
+        rec = store.get_photo(photo_id)
+        if rec is None:
+            raise HTTPException(status_code=404, detail="Photo not found")
+        src = Path(rec["trash_path"] if (rec["trashed"] and rec["trash_path"]) else rec["file_path"])
+        try:
+            thumb = get_or_build_thumbnail(src, store.thumbs_dir, max_edge=max_edge)
+            return FileResponse(
+                thumb,
+                media_type="image/jpeg",
+                headers={"Cache-Control": "public, max-age=86400"},
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/v1/photos/{photo_id}/view")
+    def photo_view(photo_id: int, max_edge: int = Query(default=2048, ge=720, le=3840)) -> FileResponse:
+        rec = store.get_photo(photo_id)
+        if rec is None or rec["trashed"]:
+            raise HTTPException(status_code=404, detail="Photo not found")
+        src = Path(rec["file_path"])
+        try:
+            view_file = get_or_build_view_image(src, store.view_cache_dir, max_edge=max_edge)
+            vkind = _sniff_image_kind(view_file)
+            mtype = "image/png" if vkind == "png" else ("image/webp" if vkind == "webp" else "image/jpeg")
+            return FileResponse(
+                view_file,
+                media_type=mtype,
+                headers={"Cache-Control": "public, max-age=86400"},
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/v1/photos/{photo_id}/original")
+    def photo_original(photo_id: int, convert_for_3d: bool = False) -> Response:
+        rec = store.get_photo(photo_id)
+        if rec is None or rec["trashed"]:
+            raise HTTPException(status_code=404, detail="Photo not found")
+        src = Path(rec["file_path"])
+        if not src.is_file():
+            raise HTTPException(status_code=404, detail="Photo file missing on disk")
+        ext = src.suffix.lower()
+        sniffed = _sniff_image_kind(src)
+        if convert_for_3d and (ext in ({".heic", ".heif"} | RAW_EXTS) or sniffed not in {"jpeg", "png", "webp"}):
+            try:
+                jpg_bytes = convert_to_jpeg_bytes(src, quality=95)
+                out_name = f"{src.stem}.jpg"
+                return Response(
+                    content=jpg_bytes,
+                    media_type="image/jpeg",
+                    headers={"Content-Disposition": f'inline; filename="{out_name}"'},
+                )
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return FileResponse(src, filename=src.name)
+
+    @app.post("/api/v1/photos/star")
+    def star_photos(req: StarRequest) -> dict[str, Any]:
+        cnt = store.set_starred(req.photo_ids, starred=req.starred)
+        return {"updated": cnt, "starred": req.starred}
+
+    @app.post("/api/v1/photos/batch-delete")
+    def batch_delete_photos(req: BatchDeleteRequest) -> dict[str, Any]:
+        res = store.batch_delete_photos(
+            req.photo_ids,
+            delete_paired_raw=req.delete_paired_raw,
+            permanent=req.permanent,
+        )
+        return {"result": res, "stats": store.get_stats()}
+
+    # --- Trash Management ---
+
+    @app.get("/api/v1/trash")
+    def list_trash(
+        offset: int = Query(default=0, ge=0),
+        limit: int = Query(default=60, ge=1, le=200),
+    ) -> dict[str, Any]:
+        return store.list_photos(trashed=True, hide_paired_raw=False, offset=offset, limit=limit)
+
+    @app.post("/api/v1/trash/restore")
+    def restore_trash(req: PhotoIdsRequest) -> dict[str, Any]:
+        res = store.restore_trashed_photos(req.photo_ids)
+        return {"result": res, "stats": store.get_stats()}
+
+    @app.post("/api/v1/trash/purge")
+    def purge_trash(req: PhotoIdsRequest) -> dict[str, Any]:
+        res = store.purge_trash(req.photo_ids or None)
+        return {"result": res, "stats": store.get_stats()}
+
+    @app.get("/api/v1/trash/pending-ro")
+    def list_pending_ro() -> dict[str, Any]:
+        items = store.list_pending_ro_deletes()
+        return {"total": len(items), "items": items}
+
+    @app.post("/api/v1/trash/pending-ro/execute")
+    def execute_pending_ro() -> dict[str, Any]:
+        res = store.execute_pending_ro_deletes()
+        return {"result": res, "stats": store.get_stats()}
+
+    @app.delete("/api/v1/trash/pending-ro")
+    def clear_pending_ro() -> dict[str, Any]:
+        cleared = store.clear_pending_ro_deletes()
+        return {"cleared": cleared}
+
+    # --- Duplicates & Deduplication API ---
+
+    @app.get("/api/v1/duplicates/summary")
+    def get_duplicates_summary() -> dict[str, Any]:
+        return store.get_duplicate_summary()
+
+    @app.get("/api/v1/duplicates")
+    def list_duplicates(
+        kind: str = Query(default="all"),
+        offset: int = Query(default=0, ge=0),
+        limit: int = Query(default=20, ge=1, le=100),
+    ) -> dict[str, Any]:
+        clean_kind = kind if kind in ("all", "exact", "name_copy") else "all"
+        return store.list_duplicates(kind=clean_kind, offset=offset, limit=limit)
+
+    @app.post("/api/v1/duplicates/scan")
+    def scan_duplicate_hashes(batch_size: int = Query(default=2000, ge=10, le=10000)) -> dict[str, Any]:
+        return store.scan_duplicate_hashes(batch_size=batch_size)
+
+    @app.post("/api/v1/duplicates/batch-resolve")
+    def batch_resolve_duplicates(req: BatchDeleteRequest) -> dict[str, Any]:
+        res = store.batch_delete_photos(
+            req.photo_ids,
+            delete_paired_raw=req.delete_paired_raw,
+            permanent=req.permanent,
+        )
+        return {"result": res, "summary": store.get_duplicate_summary(), "stats": store.get_stats()}
+
+    # --- 3D Models & Edited Video Artifacts API ---
+
+    @app.post("/api/v1/artifacts", status_code=201)
+    async def upload_artifact(
+        files: Annotated[list[UploadFile], File(description="3D .ply、预览图或导出的 MP4/GIF 文件")],
+        artifact_kind: Annotated[str, Form()] = "model_3d",
+        method: Annotated[str, Form()] = "",
+        title: Annotated[str, Form()] = "",
+        notes: Annotated[str, Form()] = "",
+        job_id: Annotated[str | None, Form()] = None,
+        source_photo_id: Annotated[int | None, Form()] = None,
+        parent_artifact_id: Annotated[str | None, Form()] = None,
+        roles_json: Annotated[str, Form()] = "{}",
+        metrics_json: Annotated[str, Form()] = "{}",
+        script_json: Annotated[str, Form()] = "{}",
+    ) -> dict[str, Any]:
+        roles: dict[str, str] = {}
+        try:
+            roles = json.loads(roles_json or "{}")
+            metrics = json.loads(metrics_json or "{}")
+            script = json.loads(script_json or "{}")
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid JSON metadata: {exc}") from exc
+
+        payloads: list[tuple[str, bytes, str]] = []
+        for up in files:
+            fname = up.filename or "artifact.bin"
+            content = await up.read()
+            role = roles.get(fname) or _infer_role_from_name(fname)
+            payloads.append((fname, content, role))
+
+        try:
+            art = store.save_artifact(
+                uploaded_files=payloads,
+                artifact_kind=artifact_kind,
+                method=method,
+                title=title,
+                notes=notes,
+                job_id=job_id,
+                source_photo_id=source_photo_id,
+                parent_artifact_id=parent_artifact_id,
+                metrics=metrics,
+                script=script,
+            )
+            return {"artifact": art}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/v1/artifacts")
+    def list_artifacts(
+        source_photo_id: int | None = None,
+        artifact_kind: str | None = None,
+        method: str | None = None,
+        query: str = "",
+        offset: int = Query(default=0, ge=0),
+        limit: int = Query(default=100, ge=1, le=300),
+    ) -> dict[str, Any]:
+        return store.list_artifacts(
+            source_photo_id=source_photo_id,
+            artifact_kind=artifact_kind,
+            method=method,
+            query=query,
+            limit=limit,
+            offset=offset,
+        )
+
+    @app.get("/api/v1/artifacts/{artifact_id}")
+    def get_artifact(artifact_id: str) -> dict[str, Any]:
+        art = store.get_artifact(artifact_id)
+        if art is None:
+            raise HTTPException(status_code=404, detail=f"Artifact not found: {artifact_id}")
+        return {"artifact": art}
+
+    @app.get("/api/v1/artifacts/{artifact_id}/files/{filename}")
+    def serve_artifact_file(artifact_id: str, filename: str, download: bool = False) -> FileResponse:
+        try:
+            fpath = store.get_artifact_file_path(artifact_id, filename)
+            ext = fpath.suffix.lower()
+            media_types = {
+                ".ply": "application/octet-stream",
+                ".mp4": "video/mp4",
+                ".gif": "image/gif",
+                ".png": "image/png",
+                ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg",
+                ".json": "application/json",
+            }
+            mtype = media_types.get(ext, "application/octet-stream")
+            headers = {"Cache-Control": "public, max-age=86400"}
+            if download:
+                return FileResponse(fpath, media_type=mtype, filename=fpath.name, headers=headers)
+            return FileResponse(fpath, media_type=mtype, headers=headers)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/v1/artifacts/batch-delete")
+    def batch_delete_artifacts(req: ArtifactIdsRequest) -> dict[str, Any]:
+        res = store.delete_artifacts(req.artifact_ids)
+        return {"result": res, "stats": store.get_stats()}
+
+    @app.delete("/api/v1/artifacts/{artifact_id}")
+    def delete_artifact(artifact_id: str) -> dict[str, Any]:
+        res = store.delete_artifacts([artifact_id])
+        if res["deleted"] == 0:
+            raise HTTPException(status_code=404, detail=f"Artifact not found: {artifact_id}")
+        return {"deleted": True, "artifact_id": artifact_id}
+
+    @app.get("/splat-viewer", response_class=HTMLResponse)
+    @app.get("/splat-viewer.html", response_class=HTMLResponse)
+    def serve_splat_viewer() -> HTMLResponse:
+        viewer = static_dir / "splat_viewer.html"
+        if not viewer.is_file():
+            raise HTTPException(status_code=404, detail="3DGS viewer splat_viewer.html not found")
+        return HTMLResponse(viewer.read_text(encoding="utf-8"))
+
+    @app.get("/", response_class=HTMLResponse)
+    def serve_ui() -> HTMLResponse:
+        idx = static_dir / "index.html"
+        if not idx.is_file():
+            raise HTTPException(status_code=404, detail="UI index.html not found")
+        return HTMLResponse(idx.read_text(encoding="utf-8"))
+
+    return app
+
+
+def _infer_role_from_name(filename: str) -> str:
+    low = filename.lower()
+    if low.endswith(".ply"):
+        return "ply"
+    if low.endswith("_center.png"):
+        return "preview_center"
+    if low.endswith("_depth.png"):
+        return "preview_depth"
+    if low.endswith("_parallax_strip.png"):
+        return "preview_strip"
+    if low.endswith("_parallax.gif"):
+        return "preview_gif"
+    if low.endswith("_poster.png"):
+        return "export_poster"
+    if low.endswith(".mp4"):
+        return "export_video"
+    if low.endswith(".gif"):
+        return "export_gif"
+    if low.endswith(".json"):
+        return "script_or_metrics"
+    return "other"
+
+
+def main() -> None:
+    host = os.environ.get("SPATIAL_ALBUM_HOST", "0.0.0.0")
+    port = int(os.environ.get("SPATIAL_ALBUM_PORT", "8810"))
+    app = create_album_app()
+    uvicorn.run(app, host=host, port=port, log_level="info")
+
+
+if __name__ == "__main__":
+    main()

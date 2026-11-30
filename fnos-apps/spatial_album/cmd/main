@@ -1,0 +1,97 @@
+#!/bin/bash
+
+APP_ROOT="${TRIM_APPDEST:-/vol1/@appcenter/spatial_album}"
+DATA_DIR="${TRIM_PKGVAR:-/vol1/@appdata/spatial_album}"
+LOG_FILE="${DATA_DIR}/info.log"
+PID_FILE="${DATA_DIR}/app.pid"
+VENV_PY="${DATA_DIR}/.venv/bin/python"
+
+if [ ! -x "${VENV_PY}" ]; then
+    VENV_PY="$(command -v python3)"
+fi
+
+mkdir -p "${DATA_DIR}"
+
+log_msg() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "${LOG_FILE}"
+}
+
+check_process() {
+    local pid=$1
+    kill -0 "${pid}" 2>/dev/null
+}
+
+status() {
+    if [ -f "${PID_FILE}" ]; then
+        pid=$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')
+        if [ -n "${pid}" ] && check_process "${pid}"; then
+            return 0
+        fi
+        rm -f "${PID_FILE}"
+    fi
+    return 1
+}
+
+start_process() {
+    if status; then
+        return 0
+    fi
+    if [ ! -x "${DATA_DIR}/.venv/bin/python" ]; then
+        log_msg "Bootstrapping Python virtualenv in ${DATA_DIR}/.venv ..."
+        python3 -m venv "${DATA_DIR}/.venv" >> "${LOG_FILE}" 2>&1
+        "${DATA_DIR}/.venv/bin/pip" install --no-cache-dir -r "${APP_ROOT}/server/requirements.txt" >> "${LOG_FILE}" 2>&1
+    fi
+    VENV_PY="${DATA_DIR}/.venv/bin/python"
+    log_msg "Starting Spatial Album service on port 8810..."
+    PYTHONPATH="${APP_ROOT}/server" \
+    SPATIAL_ALBUM_DATA_DIR="${DATA_DIR}" \
+    SPATIAL_ALBUM_HOST="0.0.0.0" \
+    SPATIAL_ALBUM_PORT="8810" \
+    nohup "${VENV_PY}" -m spatial_album.app >> "${LOG_FILE}" 2>&1 &
+    printf "%s" "$!" > "${PID_FILE}"
+    for i in $(seq 1 20); do
+        if ! status; then
+            return 1
+        fi
+        if python3 -c "import socket; s=socket.socket(); s.settimeout(0.3); s.connect(('127.0.0.1', 8810)); s.close()" 2>/dev/null; then
+            break
+        fi
+        sleep 0.5
+    done
+    return 0
+}
+
+stop_process() {
+    log_msg "Stopping Spatial Album service..."
+    if [ -r "${PID_FILE}" ]; then
+        pid=$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')
+        if [ -n "${pid}" ] && check_process "${pid}"; then
+            kill -TERM "${pid}" >> "${LOG_FILE}" 2>&1
+            count=0
+            while check_process "${pid}" && [ $count -lt 10 ]; do
+                sleep 1
+                count=$((count + 1))
+            done
+            if check_process "${pid}"; then
+                kill -KILL "${pid}" >> "${LOG_FILE}" 2>&1
+            fi
+        fi
+        rm -f "${PID_FILE}"
+    fi
+    return 0
+}
+
+case $1 in
+start)
+    start_process
+    ;;
+stop)
+    stop_process
+    ;;
+status)
+    if status; then exit 0; else exit 3; fi
+    ;;
+*)
+    exit 1
+    ;;
+esac

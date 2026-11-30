@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D 高斯实时渲染查看器 — 飞牛空间相册</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #070a10;
+      --panel: rgba(15, 21, 34, 0.86);
+      --border: rgba(255, 255, 255, 0.14);
+      --accent: #38bdf8;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    canvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+    canvas:active { cursor: grabbing; }
+
+    .topbar {
+      position: fixed; top: 12px; left: 12px; right: 12px; z-index: 10;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      pointer-events: none;
+    }
+    .pill-bar {
+      pointer-events: auto;
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+      background: var(--panel); backdrop-filter: blur(12px);
+      border: 1px solid var(--border); border-radius: 10px; padding: 6px 10px;
+      font-size: 12px;
+    }
+    .badge {
+      font-size: 11px; color: var(--accent);
+      background: rgba(56, 189, 248, 0.14); padding: 2px 7px; border-radius: 999px;
+    }
+    button, a.btn {
+      background: rgba(255, 255, 255, 0.08); color: var(--text);
+      border: 1px solid var(--border); border-radius: 7px; padding: 4px 9px;
+      font-size: 12px; cursor: pointer; text-decoration: none;
+      display: inline-flex; align-items: center; gap: 4px;
+    }
+    button:hover, a.btn:hover { border-color: var(--accent); }
+    button.active { background: rgba(56, 189, 248, 0.24); border-color: var(--accent); color: #fff; }
+
+    .bottom-hud {
+      position: fixed; bottom: 12px; left: 12px; z-index: 10;
+      width: min(360px, calc(100vw - 24px));
+      background: var(--panel); backdrop-filter: blur(12px);
+      border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px;
+      display: flex; flex-direction: column; gap: 7px; font-size: 11px;
+    }
+    .row { display: flex; align-items: center; gap: 8px; }
+    .slider-col { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+    .slider-lbl { display: flex; justify-content: space-between; color: var(--muted); }
+    input[type="range"] { width: 100%; }
+
+    .overlay-status {
+      position: fixed; inset: 0; z-index: 8; pointer-events: none;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+      background: rgba(7, 10, 16, 0.72); backdrop-filter: blur(4px);
+      transition: opacity 0.2s ease;
+    }
+    .overlay-status.hidden { opacity: 0; pointer-events: none; }
+    .prog-track { width: 260px; height: 6px; border-radius: 999px; background: rgba(255,255,255,0.12); overflow: hidden; }
+    .prog-fill { width: 0%; height: 100%; background: var(--accent); transition: width 0.1s linear; }
+  </style>
+</head>
+<body>
+  <canvas id="glcanvas"></canvas>
+
+  <div class="topbar">
+    <div class="pill-bar">
+      <strong id="titleLabel">3D 高斯实时视图</strong>
+      <span class="badge" id="fpsBadge">-- FPS</span>
+      <span style="color:var(--muted);" id="statLabel">准备中...</span>
+    </div>
+    <div class="pill-bar">
+      <button id="parallaxBtn" class="active" type="button">🥽 Vision Pro 视差呼吸</button>
+      <button id="resetBtn" type="button">↺ 重置视角</button>
+      <a class="btn" id="openFullBtn" target="_blank" rel="noopener" style="display:none;">⛶ 全屏查看</a>
+    </div>
+  </div>
+
+  <div class="bottom-hud">
+    <div class="row">
+      <div class="slider-col">
+        <div class="slider-lbl"><span>视差幅度</span><span id="ampVal">1.0x</span></div>
+        <input id="ampRange" type="range" min="0" max="2.5" step="0.1" value="1.0" />
+      </div>
+      <div class="slider-col">
+        <div class="slider-lbl"><span>呼吸速度</span><span id="speedVal">1.0x</span></div>
+        <input id="speedRange" type="range" min="0.3" max="3.0" step="0.1" value="1.0" />
+      </div>
+    </div>
+    <div style="color:var(--muted);">左键拖拽旋转 · 右键/Shift 拖拽平移 · 滚轮缩放推进</div>
+  </div>
+
+  <div class="overlay-status" id="loadOverlay">
+    <div id="loadMsg" style="font-size:13px;font-weight:600;">正在加载 3D 高斯模型 (.ply)...</div>
+    <div class="prog-track"><div class="prog-fill" id="progFill"></div></div>
+  </div>
+
+  <script>
+  (() => {
+    const params = new URLSearchParams(window.location.search);
+    const plyUrl = params.get('ply') || '';
+    const title = params.get('title') || (plyUrl ? plyUrl.split('/').pop() : '3D 高斯模型');
+    const isEmbed = params.get('embed') === '1';
+
+    document.getElementById('titleLabel').textContent = title;
+    const openFullBtn = document.getElementById('openFullBtn');
+    if (isEmbed && plyUrl) {
+      openFullBtn.href = `/splat-viewer?ply=${encodeURIComponent(plyUrl)}&title=${encodeURIComponent(title)}`;
+      openFullBtn.style.display = 'inline-flex';
+    }
+
+    const canvas = document.getElementById('glcanvas');
+    const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+    const fpsBadge = document.getElementById('fpsBadge');
+    const statLabel = document.getElementById('statLabel');
+    const loadOverlay = document.getElementById('loadOverlay');
+    const loadMsg = document.getElementById('loadMsg');
+    const progFill = document.getElementById('progFill');
+    const parallaxBtn = document.getElementById('parallaxBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const ampRange = document.getElementById('ampRange');
+    const ampVal = document.getElementById('ampVal');
+    const speedRange = document.getElementById('speedRange');
+    const speedVal = document.getElementById('speedVal');
+
+    if (!gl) {
+      loadMsg.textContent = '当前浏览器不支持 WebGL2 实时渲染，请使用静态图预览或更换现代浏览器。';
+      return;
+    }
+    if (!plyUrl) {
+      loadMsg.textContent = '缺少 .ply 模型地址 (?ply=...)';
+      return;
+    }
+
+    const VS = `#version 300 es
+    precision highp float;
+    precision highp int;
+
+    uniform sampler2D uPosTex;
+    uniform sampler2D uCovATex;
+    uniform sampler2D uCovBTex;
+    uniform sampler2D uColTex;
+    uniform mat4 uView;
+    uniform mat4 uProj;
+    uniform vec2 uViewport;
+    uniform vec2 uFocal;
+
+    layout(location = 0) in vec2 aQuad;
+    layout(location = 1) in uint aIndex;
+
+    out vec4 vColor;
+    out vec2 vPos2d;
+
+    void main() {
+      ivec2 uv = ivec2(int(aIndex & 2047u), int(aIndex >> 11u));
+      vec4 posW = texelFetch(uPosTex, uv, 0);
+      vec4 viewPos4 = uView * vec4(posW.xyz, 1.0);
+      vec3 vp = viewPos4.xyz;
+      if (vp.z > -0.05) {
+        gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+        return;
+      }
+
+      vec4 cA = texelFetch(uCovATex, uv, 0);
+      vec4 cB = texelFetch(uCovBTex, uv, 0);
+      mat3 Vrk = mat3(
+        cA.x, cA.y, cA.z,
+        cA.y, cB.x, cB.y,
+        cA.z, cB.y, cB.z
+      );
+
+      float d = -vp.z;
+      float invZ = 1.0 / d;
+      float invZ2 = invZ * invZ;
+      mat3 J = mat3(
+        uFocal.x * invZ, 0.0, 0.0,
+        0.0, uFocal.y * invZ, 0.0,
+        uFocal.x * vp.x * invZ2, uFocal.y * vp.y * invZ2, 0.0
+      );
+      mat3 T = J * mat3(uView);
+      mat3 cov = T * Vrk * transpose(T);
+
+      float a = cov[0][0] + 0.3;
+      float b = cov[0][1];
+      float c = cov[1][1] + 0.3;
+      float det = a * c - b * b;
+      if (det <= 0.0) {
+        gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+        return;
+      }
+
+      float mid = 0.5 * (a + c);
+      float term = sqrt(max(0.01, mid * mid - det));
+      float lambda1 = mid + term;
+      float lambda2 = max(0.05, mid - term);
+
+      vec2 diagVec = normalize(vec2(b, lambda1 - a));
+      if (length(diagVec) < 0.001) diagVec = vec2(1.0, 0.0);
+      vec2 majorAxis = min(2.0 * sqrt(lambda1), 1024.0) * diagVec;
+      vec2 minorAxis = min(2.0 * sqrt(lambda2), 1024.0) * vec2(diagVec.y, -diagVec.x);
+
+      vec4 clip = uProj * viewPos4;
+      vec2 ndcCenter = clip.xy / clip.w;
+      vec2 offsetPx = aQuad.x * majorAxis + aQuad.y * minorAxis;
+      vec2 ndcOffset = (offsetPx * 2.0) / uViewport;
+
+      gl_Position = vec4(ndcCenter + ndcOffset, clip.z / clip.w, 1.0);
+      vColor = texelFetch(uColTex, uv, 0);
+      vPos2d = aQuad * 2.0;
+    }`;
+
+    const FS = `#version 300 es
+    precision highp float;
+    in vec4 vColor;
+    in vec2 vPos2d;
+    out vec4 fragColor;
+
+    void main() {
+      float r2 = dot(vPos2d, vPos2d);
+      if (r2 > 4.0) discard;
+      float alpha = exp(-0.5 * r2) * vColor.a;
+      if (alpha < 1.0 / 255.0) discard;
+      fragColor = vec4(vColor.rgb * alpha, alpha);
+    }`;
+
+    function compile(type, src) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      return s;
+    }
+
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const quadBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+    const indexBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, indexBuf);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_INT, 0, 0);
+    gl.vertexAttribDivisor(1, 1);
+
+    const state = {
+      count: 0,
+      positions: null,
+      order: null,
+      depths: null,
+      depthIdx: null,
+      counts: new Uint32Array(65536),
+      starts: new Uint32Array(65536),
+      posTex: null, covATex: null, covBTex: null, colTex: null,
+      focalRatio: 1.0,
+      focusDist: 2.5,
+      nearDist: 1.8,
+      yaw: 0, pitch: 0, zoom: 0, panX: 0, panY: 0,
+      autoParallax: true,
+      amp: 1.0,
+      wobbleSpeed: 1.0,
+      wobblePhase: 0.0,
+      lastFrameNow: performance.now(),
+      needsSort: true,
+    };
+
+    function createDataTex(width, height, internalFmt, fmt, type, data) {
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, internalFmt, width, height, 0, fmt, type, data);
+      return tex;
+    }
+
+    function parsePly(buffer) {
+      const headerProbe = new TextDecoder().decode(new Uint8Array(buffer, 0, Math.min(8192, buffer.byteLength)));
+      const endTag = 'end_header\n';
+      const endPos = headerProbe.indexOf(endTag);
+      if (endPos < 0) throw new Error('无效 PLY 文件：缺少 end_header');
+      const headerText = headerProbe.slice(0, endPos);
+      const headerBytes = new TextEncoder().encode(headerText + endTag).length;
+      const lines = headerText.split(/\r?\n/);
+      let format = '', elements = [], cur = null;
+      const typeSizes = { char:1, int8:1, uchar:1, uint8:1, short:2, int16:2, ushort:2, uint16:2, int:4, int32:4, uint:4, uint32:4, float:4, float32:4, double:8, float64:8 };
+
+      for (const raw of lines) {
+        const p = raw.trim().split(/\s+/);
+        if (p[0] === 'format') format = p[1];
+        else if (p[0] === 'element') { cur = { name: p[1], count: parseInt(p[2], 10), props: [] }; elements.push(cur); }
+        else if (p[0] === 'property' && cur) { cur.props.push({ type: p[1], name: p[2], size: typeSizes[p[1]] || 4 }); }
+      }
+      if (format !== 'binary_little_endian') throw new Error('仅支持 binary_little_endian PLY');
+      const vEl = elements.find(e => e.name === 'vertex');
+      if (!vEl) throw new Error('PLY 缺少 vertex 元素');
+
+      const stride = vEl.props.reduce((s, p) => s + p.size, 0);
+      const offsets = {};
+      let acc = 0;
+      for (const p of vEl.props) { offsets[p.name] = acc; acc += p.size; }
+
+      const dv = new DataView(buffer, headerBytes);
+      const N = vEl.count;
+      const texW = 2048;
+      const texH = Math.ceil(N / texW);
+      const texSize = texW * texH;
+
+      const posArr = new Float32Array(texSize * 4);
+      const covAArr = new Float32Array(texSize * 4);
+      const covBArr = new Float32Array(texSize * 4);
+      const colArr = new Uint8Array(texSize * 4);
+      const xyzFlat = new Float32Array(N * 3);
+      const zSamples = [];
+
+      const C0 = 0.28209479177387814;
+      const ox = offsets.x, oy = offsets.y, oz = offsets.z;
+      const odc0 = offsets.f_dc_0, odc1 = offsets.f_dc_1, odc2 = offsets.f_dc_2;
+      const oop = offsets.opacity;
+      const os0 = offsets.scale_0, os1 = offsets.scale_1, os2 = offsets.scale_2;
+      const or0 = offsets.rot_0, or1 = offsets.rot_1, or2 = offsets.rot_2, or3 = offsets.rot_3;
+
+      for (let i = 0; i < N; i++) {
+        const base = i * stride;
+        const x = dv.getFloat32(base + ox, true);
+        const y = dv.getFloat32(base + oy, true);
+        const z = dv.getFloat32(base + oz, true);
+        xyzFlat[i * 3] = x; xyzFlat[i * 3 + 1] = y; xyzFlat[i * 3 + 2] = z;
+        if (i % 64 === 0 && z > 0.05) zSamples.push(z);
+
+        const p4 = i * 4;
+        posArr[p4] = x; posArr[p4 + 1] = y; posArr[p4 + 2] = z; posArr[p4 + 3] = 1.0;
+
+        const r = Math.min(1, Math.max(0, 0.5 + C0 * dv.getFloat32(base + odc0, true)));
+        const g = Math.min(1, Math.max(0, 0.5 + C0 * dv.getFloat32(base + odc1, true)));
+        const b = Math.min(1, Math.max(0, 0.5 + C0 * dv.getFloat32(base + odc2, true)));
+        const opLogit = dv.getFloat32(base + oop, true);
+        const a = 1.0 / (1.0 + Math.exp(-Math.max(-20, Math.min(20, opLogit))));
+        colArr[p4] = Math.round(r * 255);
+        colArr[p4 + 1] = Math.round(g * 255);
+        colArr[p4 + 2] = Math.round(b * 255);
+        colArr[p4 + 3] = Math.round(a * 255);
+
+        const sx = Math.exp(dv.getFloat32(base + os0, true));
+        const sy = Math.exp(dv.getFloat32(base + os1, true));
+        const sz = Math.exp(dv.getFloat32(base + os2, true));
+
+        let qw = dv.getFloat32(base + or0, true);
+        let qx = dv.getFloat32(base + or1, true);
+        let qy = dv.getFloat32(base + or2, true);
+        let qz = dv.getFloat32(base + or3, true);
+        const qlen = Math.hypot(qw, qx, qy, qz) || 1;
+        qw /= qlen; qx /= qlen; qy /= qlen; qz /= qlen;
+
+        const r00 = (1 - 2*(qy*qy + qz*qz)) * sx, r01 = 2*(qx*qy - qw*qz) * sy, r02 = 2*(qx*qz + qw*qy) * sz;
+        const r10 = 2*(qx*qy + qw*qz) * sx,       r11 = (1 - 2*(qx*qx + qz*qz)) * sy, r12 = 2*(qy*qz - qw*qx) * sz;
+        const r20 = 2*(qx*qz - qw*qy) * sx,       r21 = 2*(qy*qz + qw*qx) * sy, r22 = (1 - 2*(qx*qx + qy*qy)) * sz;
+
+        covAArr[p4]     = r00*r00 + r01*r01 + r02*r02;
+        covAArr[p4 + 1] = r00*r10 + r01*r11 + r02*r12;
+        covAArr[p4 + 2] = r00*r20 + r01*r21 + r02*r22;
+        covBArr[p4]     = r10*r10 + r11*r11 + r12*r12;
+        covBArr[p4 + 1] = r10*r20 + r11*r21 + r12*r22;
+        covBArr[p4 + 2] = r20*r20 + r21*r21 + r22*r22;
+      }
+
+      let cursor = N * stride;
+      let focalRatio = 1.0, imgH = 0, fx = 0;
+      for (const el of elements) {
+        if (el.name === 'vertex') continue;
+        if (el.name === 'intrinsic' && el.count === 9) fx = dv.getFloat32(cursor, true);
+        else if (el.name === 'image_size' && el.count === 2) imgH = dv.getUint32(cursor + 4, true);
+        cursor += el.count * el.props.reduce((s, p) => s + p.size, 0);
+      }
+      if (fx > 0 && imgH > 0) focalRatio = fx / imgH;
+
+      zSamples.sort((a, b) => a - b);
+      const nearDist = zSamples.length ? zSamples[Math.floor(zSamples.length * 0.1)] : 1.8;
+      const focusDist = Math.max(1.5, nearDist * 1.15);
+
+      [state.posTex, state.covATex, state.covBTex, state.colTex].forEach(t => t && gl.deleteTexture(t));
+      state.posTex = createDataTex(texW, texH, gl.RGBA32F, gl.RGBA, gl.FLOAT, posArr);
+      state.covATex = createDataTex(texW, texH, gl.RGBA32F, gl.RGBA, gl.FLOAT, covAArr);
+      state.covBTex = createDataTex(texW, texH, gl.RGBA32F, gl.RGBA, gl.FLOAT, covBArr);
+      state.colTex = createDataTex(texW, texH, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, colArr);
+
+      state.count = N;
+      state.positions = xyzFlat;
+      state.order = new Uint32Array(N);
+      state.depths = new Float32Array(N);
+      state.depthIdx = new Uint32Array(N);
+      state.focalRatio = focalRatio;
+      state.nearDist = nearDist;
+      state.focusDist = focusDist;
+      state.needsSort = true;
+      statLabel.textContent = `${N.toLocaleString()} 点 · 焦距比 ${focalRatio.toFixed(2)} · 景深 ${focusDist.toFixed(2)}m`;
+    }
+
+    function buildViewMatrix(eye, target) {
+      let fx = target[0] - eye[0], fy = target[1] - eye[1], fz = target[2] - eye[2];
+      const fl = Math.hypot(fx, fy, fz) || 1;
+      fx /= fl; fy /= fl; fz /= fl;
+      let rx = fy * 0 - fz * (-1), ry = fz * 0 - fx * 0, rz = fx * (-1) - fy * 0;
+      const rl = Math.hypot(rx, ry, rz) || 1;
+      rx /= rl; ry /= rl; rz /= rl;
+      const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
+      return new Float32Array([
+        rx, ux, -fx, 0,
+        ry, uy, -fy, 0,
+        rz, uz, -fz, 0,
+        -(rx*eye[0]+ry*eye[1]+rz*eye[2]),
+        -(ux*eye[0]+uy*eye[1]+uz*eye[2]),
+        (fx*eye[0]+fy*eye[1]+fz*eye[2]),
+        1,
+      ]);
+    }
+
+    function buildProj(fx, fy, w, h, near, far) {
+      return new Float32Array([
+        2 * fx / w, 0, 0, 0,
+        0, 2 * fy / h, 0, 0,
+        0, 0, -(far + near) / (far - near), -1,
+        0, 0, -2 * far * near / (far - near), 0,
+      ]);
+    }
+
+    function sortSplats(view) {
+      const N = state.count, pos = state.positions, depths = state.depths;
+      const m2 = view[2], m6 = view[6], m10 = view[10], m14 = view[14];
+      let minZ = Infinity, maxZ = -Infinity;
+      for (let i = 0; i < N; i++) {
+        const j = i * 3;
+        const vz = m2 * pos[j] + m6 * pos[j+1] + m10 * pos[j+2] + m14;
+        depths[i] = vz;
+        if (vz < minZ) minZ = vz;
+        if (vz > maxZ) maxZ = vz;
+      }
+      const counts = state.counts, starts = state.starts;
+      counts.fill(0);
+      const scale = 65535 / Math.max(1e-5, maxZ - minZ);
+      const depthIdx = state.depthIdx;
+      for (let i = 0; i < N; i++) {
+        const bin = ((depths[i] - minZ) * scale) | 0;
+        depthIdx[i] = bin;
+        counts[bin]++;
+      }
+      let acc = 0;
+      for (let b = 0; b < 65536; b++) { starts[b] = acc; acc += counts[b]; }
+      const order = state.order;
+      for (let i = 0; i < N; i++) { order[starts[depthIdx[i]]++] = i; }
+      gl.bindBuffer(gl.ARRAY_BUFFER, indexBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, order, gl.DYNAMIC_DRAW);
+    }
+
+    function resetView() {
+      state.yaw = 0; state.pitch = 0; state.zoom = 0; state.panX = 0; state.panY = 0;
+      state.wobblePhase = 0; state.lastFrameNow = performance.now(); state.needsSort = true;
+    }
+
+    parallaxBtn.addEventListener('click', () => {
+      state.autoParallax = !state.autoParallax;
+      parallaxBtn.classList.toggle('active', state.autoParallax);
+      state.needsSort = true;
+    });
+    resetBtn.addEventListener('click', resetView);
+    ampRange.addEventListener('input', () => {
+      state.amp = parseFloat(ampRange.value);
+      ampVal.textContent = `${state.amp.toFixed(1)}x`;
+    });
+    speedRange.addEventListener('input', () => {
+      state.wobbleSpeed = parseFloat(speedRange.value) || 1.0;
+      speedVal.textContent = `${state.wobbleSpeed.toFixed(1)}x`;
+    });
+
+    let dragMode = 0, lastX = 0, lastY = 0;
+    canvas.addEventListener('contextmenu', e => e.preventDefault());
+    canvas.addEventListener('pointerdown', e => {
+      canvas.setPointerCapture(e.pointerId);
+      dragMode = (e.button === 2 || e.shiftKey) ? 2 : 1;
+      lastX = e.clientX; lastY = e.clientY;
+    });
+    canvas.addEventListener('pointerup', () => { dragMode = 0; });
+    canvas.addEventListener('pointercancel', () => { dragMode = 0; });
+    canvas.addEventListener('pointermove', e => {
+      if (!dragMode) return;
+      const dx = e.clientX - lastX, dy = e.clientY - lastY;
+      lastX = e.clientX; lastY = e.clientY;
+      if (dragMode === 1) {
+        state.yaw += dx * 0.004;
+        state.pitch = Math.max(-0.8, Math.min(0.8, state.pitch + dy * 0.004));
+      } else {
+        state.panX -= dx * 0.002 * state.focusDist;
+        state.panY -= dy * 0.002 * state.focusDist;
+      }
+      state.needsSort = true;
+    });
+    canvas.addEventListener('wheel', e => {
+      e.preventDefault();
+      state.zoom = Math.max(-0.6, Math.min(0.8, state.zoom - e.deltaY * 0.0008));
+      state.needsSort = true;
+    }, { passive: false });
+
+    let frames = 0, lastFpsT = performance.now(), lastViewKey = '';
+    function render(now) {
+      requestAnimationFrame(render);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.max(2, Math.floor(canvas.clientWidth * dpr));
+      const h = Math.max(2, Math.floor(canvas.clientHeight * dpr));
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+
+      frames++;
+      if (now - lastFpsT > 500) {
+        fpsBadge.textContent = `${Math.round(frames * 1000 / (now - lastFpsT))} FPS`;
+        frames = 0; lastFpsT = now;
+      }
+
+      gl.viewport(0, 0, w, h);
+      gl.clearColor(0.03, 0.04, 0.06, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      if (!state.count) return;
+
+      const dt = Math.min(0.1, Math.max(0, (now - state.lastFrameNow) * 0.001));
+      state.lastFrameNow = now;
+      const focalBase = Math.max(1, state.focalRatio * h);
+      const fovDiag = Math.min(2.25, Math.max(1.35, Math.hypot(w / focalBase, h / focalBase)));
+      let wx = 0, wy = 0, wz = 0;
+      if (state.autoParallax) {
+        state.wobblePhase += dt * (2 * Math.PI / 2.6) * state.wobbleSpeed;
+        const maxX = 0.07 * fovDiag * state.nearDist * state.amp;
+        const maxZ = 0.12 * state.nearDist * state.amp;
+        wx = maxX * Math.sin(state.wobblePhase);
+        wy = 0.35 * maxX * Math.sin(2 * state.wobblePhase);
+        wz = 0.5 * maxZ * (1 - Math.cos(state.wobblePhase));
+      }
+
+      const target = [state.panX, state.panY, state.focusDist];
+      const radius = Math.max(0.25, state.focusDist * (1.0 - state.zoom));
+      const ex = target[0] + Math.sin(state.yaw) * Math.cos(state.pitch) * radius + wx;
+      const ey = target[1] + Math.sin(state.pitch) * radius + wy;
+      const ez = target[2] - Math.cos(state.yaw) * Math.cos(state.pitch) * radius + wz;
+
+      const view = buildViewMatrix([ex, ey, ez], target);
+      const focal = state.focalRatio * h;
+      const proj = buildProj(focal, focal, w, h, 0.05, 100.0);
+
+      const viewKey = `${ex.toFixed(3)},${ey.toFixed(3)},${ez.toFixed(3)},${w}x${h}`;
+      if (state.needsSort || viewKey !== lastViewKey) {
+        sortSplats(view);
+        lastViewKey = viewKey;
+        state.needsSort = false;
+      }
+
+      gl.useProgram(prog);
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.disable(gl.DEPTH_TEST);
+
+      gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'uView'), false, view);
+      gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'uProj'), false, proj);
+      gl.uniform2f(gl.getUniformLocation(prog, 'uViewport'), w, h);
+      gl.uniform2f(gl.getUniformLocation(prog, 'uFocal'), focal, focal);
+
+      const bindTex = (unit, tex, name) => {
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.uniform1i(gl.getUniformLocation(prog, name), unit);
+      };
+      bindTex(0, state.posTex, 'uPosTex');
+      bindTex(1, state.covATex, 'uCovATex');
+      bindTex(2, state.covBTex, 'uCovBTex');
+      bindTex(3, state.colTex, 'uColTex');
+
+      gl.bindVertexArray(vao);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, state.count);
+    }
+
+    async function loadPlyStream(url) {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const total = Number(res.headers.get('content-length') || '0');
+      let buffer;
+      if (res.body && total > 0) {
+        const reader = res.body.getReader();
+        const chunks = [];
+        let received = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          received += value.length;
+          const pct = Math.min(100, Math.round((received / total) * 100));
+          progFill.style.width = `${pct}%`;
+          loadMsg.textContent = `加载 3D 模型中 ${pct}% (${(received / (1024 * 1024)).toFixed(1)} / ${(total / (1024 * 1024)).toFixed(1)} MB)`;
+        }
+        const merged = new Uint8Array(received);
+        let pos = 0;
+        for (const c of chunks) { merged.set(c, pos); pos += c.length; }
+        buffer = merged.buffer;
+      } else {
+        buffer = await res.arrayBuffer();
+      }
+      loadMsg.textContent = '正在解析高斯点云上传 GPU...';
+      await new Promise(r => setTimeout(r, 10));
+      parsePly(buffer);
+      loadOverlay.classList.add('hidden');
+    }
+
+    loadPlyStream(plyUrl).catch(err => {
+      loadMsg.textContent = `加载 3D 模型失败：${err.message}`;
+    });
+    requestAnimationFrame(render);
+  })();
+  </script>
+</body>
+</html>

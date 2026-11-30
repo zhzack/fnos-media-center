@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+dist/
+build/
+
+# Datasets, raw captures & heavy 3D outputs
+datasets/
+outputs/
+models/
+checkpoints/
+*.ply
+*.splat
+*.usdz
+*.obj
+*.mtl
+*.glb
+*.gltf
+*.db
+*.db-shm
+*.db-wal
+*.mp4
+*.mov
+
+# External cloned research repos if placed inside vendor/
+vendor/
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,11 @@
+appname               = spatial_album
+version               = 1.3.0
+display_name          = 空间相册
+desc                  = 飞牛独立相册管理与 3D 产物展示中心：支持默认折叠同名 RAW、按时间线快速浏览与批量删除回收站、以及接收保存空间 3D 模型与导出视频，对外提供标准 REST API。
+platform              = all
+source                = thirdparty
+maintainer            = Spatial3DLab
+desktop_uidir         = ui
+desktop_applaunchname = spatial_album.Application
+service_port          = 8810
+checkport             = true
