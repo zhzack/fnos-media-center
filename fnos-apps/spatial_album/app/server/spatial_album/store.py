@@ -13,8 +13,9 @@ import subprocess
 import threading
 import uuid
 from datetime import datetime, timezone
+import fnmatch
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from spatial_album.thumbs import IMAGE_EXTS, LIVE_VIDEO_EXTS, RAW_EXTS, VIDEO_EXTS, probe_image_exif_summary, probe_video_summary
 
@@ -447,6 +448,72 @@ class AlbumStore:
             conn.execute("DELETE FROM libraries WHERE library_id = ?", (library_id,))
             return True
 
+    def update_library(
+        self,
+        library_id: str,
+        *,
+        label: str | None = None,
+        root_path: str | None = None,
+        source_kind: str | None = None,
+        enabled: bool | None = None,
+    ) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM libraries WHERE library_id = ?", (library_id,)).fetchone()
+            if row is None:
+                return None
+            new_label = row["label"] if label is None else (label.strip() or row["label"])
+            new_path = row["root_path"]
+            if root_path is not None and root_path.strip():
+                target = Path(root_path.strip()).resolve()
+                if not target.is_dir():
+                    raise FileNotFoundError(f"目录不存在或不可访问: {root_path}")
+                new_path = str(target)
+            new_kind = row["source_kind"]
+            if source_kind is not None and source_kind in ("album", "phone", "camera"):
+                new_kind = source_kind
+            new_enabled = row["enabled"] if enabled is None else (1 if enabled else 0)
+            conn.execute(
+                "UPDATE libraries SET label = ?, root_path = ?, source_kind = ?, enabled = ? WHERE library_id = ?",
+                (new_label, new_path, new_kind, new_enabled, library_id),
+            )
+            updated = conn.execute("SELECT * FROM libraries WHERE library_id = ?", (library_id,)).fetchone()
+        return {**dict(updated), "exists": Path(new_path).is_dir()} if updated else None
+
+    DEFAULT_SETTINGS: dict[str, Any] = {
+        "http_proxy": os.environ.get("SPATIAL_HTTP_PROXY", "http://127.0.0.1:7897"),
+        "tmdb_api_key": os.environ.get("TMDB_API_KEY", "f090bb54758cabf231fb605d3e3e0468"),
+        "media_hub_url": os.environ.get("MEDIA_HUB_BASE_URL", "http://127.0.0.1:8090"),
+        "default_hide_raw": True,
+        "auto_skip_movie_libs": True,
+        "album_exclude_globs": "",
+        "jav_organize_inplace": True,
+        "scraper_sources": ["tmdb", "bangumi", "tvmaze", "jikan", "itunes", "douban", "jav"],
+    }
+
+    def get_settings(self) -> dict[str, Any]:
+        raw = self.get_meta("unified_settings")
+        merged = dict(self.DEFAULT_SETTINGS)
+        if raw:
+            try:
+                loaded = json.loads(raw)
+                if isinstance(loaded, dict):
+                    merged.update(loaded)
+            except json.JSONDecodeError:
+                pass
+        return merged
+
+    def update_settings(self, patch: dict[str, Any]) -> dict[str, Any]:
+        cur = self.get_settings()
+        for k in self.DEFAULT_SETTINGS:
+            if k in patch:
+                cur[k] = patch[k]
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES ('unified_settings', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (json.dumps(cur, ensure_ascii=False),),
+            )
+        return cur
+
     def list_system_disks(self) -> list[dict[str, Any]]:
         """List real mounted physical and volume disks on the host."""
         disks: list[dict[str, Any]] = []
@@ -649,6 +716,51 @@ class AlbumStore:
             except Exception:
                 pass
 
+        return self.get_mount(mount_id) or {"mount_id": mount_id}
+
+    def update_mount(
+        self,
+        mount_id: str,
+        *,
+        label: str | None = None,
+        mount_type: str | None = None,
+        remote_target: str | None = None,
+        username: str | None = None,
+        password: str | None = None,
+        options: str | None = None,
+        auto_mount: bool | None = None,
+        remount: bool = False,
+    ) -> dict[str, Any]:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM mounts WHERE mount_id = ?", (mount_id,)).fetchone()
+            if not row:
+                raise FileNotFoundError(f"未找到挂载配置: {mount_id}")
+            new_label = row["label"] if label is None else (label.strip() or row["label"])
+            new_type = row["mount_type"] if mount_type is None else mount_type.strip().lower()
+            new_target = row["remote_target"] if remote_target is None else remote_target.strip()
+            new_user = row["username"] if username is None else username.strip()
+            new_pass = row["password"] if password is None or password == "__KEEP__" else password
+            new_opts = row["options"] if options is None else options.strip()
+            new_auto = row["auto_mount"] if auto_mount is None else (1 if auto_mount else 0)
+            now = _utc_now_iso()
+            conn.execute(
+                """
+                UPDATE mounts
+                SET label = ?, mount_type = ?, remote_target = ?, username = ?, password = ?,
+                    options = ?, auto_mount = ?, updated_at = ?
+                WHERE mount_id = ?
+                """,
+                (new_label, new_type, new_target, new_user, new_pass, new_opts, new_auto, now, mount_id),
+            )
+        if remount:
+            try:
+                self.unmount_target(mount_id)
+            except Exception:
+                pass
+            try:
+                return self.mount_target(mount_id)
+            except Exception:
+                pass
         return self.get_mount(mount_id) or {"mount_id": mount_id}
 
     def mount_target(self, mount_id: str) -> dict[str, Any]:
@@ -887,9 +999,21 @@ class AlbumStore:
             conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('geo_exif_synced', '1')")
         return {"updated": updated, "trim_records": len(meta_by_path)}
 
-    def rescan_libraries(self, *, import_trim_metadata: bool = True, probe_exif_for_new: bool = True) -> dict[str, Any]:
+    def rescan_libraries(
+        self,
+        *,
+        import_trim_metadata: bool = True,
+        probe_exif_for_new: bool = True,
+        progress_cb: Callable[[int, int, str], None] | None = None,
+    ) -> dict[str, Any]:
         """Walk enabled libraries without holding DB lock, then commit snapshot fast."""
+        cfg = self.get_settings()
+        skip_movie_libs = bool(cfg.get("auto_skip_movie_libs", True))
+        exclude_globs = [g.strip() for g in str(cfg.get("album_exclude_globs") or "").split(",") if g.strip()]
+
         libs = [lib for lib in self.list_libraries() if lib["enabled"] and lib["exists"]]
+        if progress_cb:
+            progress_cb(0, max(1, len(libs)), f"准备扫描 {len(libs)} 个相册图库...")
         meta_by_path, trim_albums, album_links = (
             self._load_trim_metadata_lookup() if import_trim_metadata else ({}, [], [])
         )
@@ -912,30 +1036,37 @@ class AlbumStore:
         now = _utc_now_iso()
 
         movie_roots: list[str] = []
-        with self._lock, self._connect() as conn:
-            try:
-                movie_roots = [
-                    str(Path(r["root_path"]).resolve())
-                    for r in conn.execute("SELECT root_path FROM movie_libraries").fetchall()
-                ]
-            except sqlite3.Error:
-                movie_roots = []
+        if skip_movie_libs:
+            with self._lock, self._connect() as conn:
+                try:
+                    movie_roots = [
+                        str(Path(r["root_path"]).resolve())
+                        for r in conn.execute("SELECT root_path FROM movie_libraries").fetchall()
+                    ]
+                except sqlite3.Error:
+                    movie_roots = []
 
         SCRAPED_ART_NAMES = {"poster.jpg", "poster.jpeg", "poster.png", "fanart.jpg", "fanart.jpeg", "fanart.png", "landscape.jpg", "landscape.png", "folder.jpg", "cover.jpg"}
 
-        for lib in libs:
+        for idx_lib, lib in enumerate(libs):
             lid = lib["library_id"]
             root_dir = Path(lib["root_path"])
+            if progress_cb:
+                progress_cb(idx_lib, len(libs), f"正在扫描图库 [{lib['label']}] ({root_dir})...")
             for dirpath, dirnames, filenames in os.walk(root_dir):
                 dirnames[:] = [
                     d for d in dirnames
                     if d not in IGNORED_DIR_NAMES and not d.startswith(".")
+                    and not any(fnmatch.fnmatch(d.lower(), pat.lower()) for pat in exclude_globs)
                 ]
-                # Skip directories registered as movie libraries or containing movie.nfo
-                if any(dirpath == mr or dirpath.startswith(mr.rstrip("/") + "/") for mr in movie_roots):
+                if any(fnmatch.fnmatch(dirpath.lower(), f"*{pat.lower()}*") for pat in exclude_globs):
                     dirnames[:] = []
                     continue
-                has_nfo_here = any(fn.lower().endswith(".nfo") for fn in filenames)
+                # Skip directories registered as movie libraries or containing movie.nfo
+                if skip_movie_libs and any(dirpath == mr or dirpath.startswith(mr.rstrip("/") + "/") for mr in movie_roots):
+                    dirnames[:] = []
+                    continue
+                has_nfo_here = skip_movie_libs and any(fn.lower().endswith(".nfo") for fn in filenames)
                 if has_nfo_here:
                     continue
                 image_stems = {
@@ -2521,4 +2652,104 @@ class AlbumStore:
             "storage_dir": row["storage_dir"],
             "thumb_url": thumb_url,
             "created_at": row["created_at"],
+        }
+
+    def transfer_photos(
+        self,
+        photo_ids: list[int],
+        target_dir: str,
+        *,
+        mode: str = "move",
+        register_target_library: bool = True,
+        target_library_label: str = "",
+        target_source_kind: str = "album",
+        progress_cb: Callable[[int, int, str], None] | None = None,
+    ) -> dict[str, Any]:
+        """Move or copy selected photos/videos (plus paired RAW/Live companion) to another disk/folder."""
+        clean_mode = "copy" if mode == "copy" else "move"
+        dest_dir = Path(target_dir.strip()).resolve()
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        writable, note = self._is_path_writable(dest_dir)
+        if not writable:
+            raise PermissionError(f"目标目录不可写 ({note}): {dest_dir}")
+
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM photos WHERE photo_id IN ({','.join('?' for _ in photo_ids)})" if photo_ids else "SELECT * FROM photos WHERE 1=0",
+                tuple(photo_ids),
+            ).fetchall()
+
+        target_lib_id: str | None = None
+        for lib in self.list_libraries():
+            lib_root = Path(lib["root_path"]).resolve()
+            if dest_dir == lib_root or lib_root in dest_dir.parents:
+                target_lib_id = lib["library_id"]
+                break
+        if target_lib_id is None and register_target_library:
+            created = self.add_library(
+                label=target_library_label.strip() or dest_dir.name,
+                root_path=str(dest_dir),
+                source_kind=target_source_kind,
+            )
+            target_lib_id = created["library_id"]
+
+        transferred = 0
+        errors: list[str] = []
+        total = len(rows)
+        now = _utc_now_iso()
+
+        for idx, r in enumerate(rows):
+            src = Path(r["file_path"])
+            if progress_cb:
+                progress_cb(idx, total, f"正在{'移动' if clean_mode == 'move' else '复制'} {src.name}...")
+            if not src.is_file():
+                errors.append(f"源文件不存在: {src.name}")
+                continue
+            dst = dest_dir / src.name
+            if dst.exists():
+                dst = dest_dir / f"{src.stem}_{r['photo_id']}{src.suffix}"
+            try:
+                if clean_mode == "move":
+                    shutil.move(str(src), str(dst))
+                else:
+                    shutil.copy2(str(src), str(dst))
+
+                # Also transfer paired RAW / Live companion in same source folder
+                for cand in src.parent.iterdir():
+                    if cand == src or not cand.is_file():
+                        continue
+                    if cand.stem.lower() == src.stem.lower() and cand.suffix.lower() in (RAW_EXTS | LIVE_VIDEO_EXTS):
+                        comp_dst = dest_dir / f"{dst.stem}{cand.suffix}"
+                        if not comp_dst.exists():
+                            if clean_mode == "move":
+                                shutil.move(str(cand), str(comp_dst))
+                            else:
+                                shutil.copy2(str(cand), str(comp_dst))
+                            if clean_mode == "move":
+                                with self._lock, self._connect() as conn:
+                                    conn.execute(
+                                        "UPDATE photos SET file_path = ?, file_dir = ?, library_id = COALESCE(?, library_id), updated_at = ? WHERE file_path = ?",
+                                        (str(comp_dst), str(dest_dir), target_lib_id, now, str(cand)),
+                                    )
+
+                if clean_mode == "move":
+                    with self._lock, self._connect() as conn:
+                        conn.execute(
+                            "UPDATE photos SET file_path = ?, file_dir = ?, library_id = COALESCE(?, library_id), updated_at = ? WHERE photo_id = ?",
+                            (str(dst), str(dest_dir), target_lib_id, now, r["photo_id"]),
+                        )
+                transferred += 1
+            except Exception as exc:
+                errors.append(f"{src.name}: {exc}")
+
+        if clean_mode == "copy" and target_lib_id and transferred > 0:
+            self.rescan_libraries(import_trim_metadata=False, probe_exif_for_new=False)
+
+        return {
+            "mode": clean_mode,
+            "target_dir": str(dest_dir),
+            "target_library_id": target_lib_id,
+            "transferred": transferred,
+            "total": total,
+            "errors": errors,
         }

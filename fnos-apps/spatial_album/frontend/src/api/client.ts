@@ -11,6 +11,7 @@ import type {
   FolderItem,
   MountItem,
   LibraryItem,
+  MovieLibrary,
 } from '../types';
 
 export async function apiRequest<T = any>(url: string, options: RequestInit = {}): Promise<T> {
@@ -164,12 +165,36 @@ export const api = {
       method: 'DELETE',
     }),
 
-  rescanIndex: (importTrimMetadata: boolean = true, probeExifForNew: boolean = false) =>
-    apiRequest<{ result: any; stats: Stats }>('/api/v1/index/rescan', {
+  updateLibrary: (
+    libraryId: string,
+    payload: { label?: string; root_path?: string; source_kind?: string; enabled?: boolean }
+  ) =>
+    apiRequest<{ library: LibraryItem }>(`/api/v1/libraries/${encodeURIComponent(libraryId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  transferPhotos: (payload: {
+    photo_ids: number[];
+    target_dir: string;
+    mode?: 'move' | 'copy';
+    register_target_library?: boolean;
+    target_library_label?: string;
+    target_source_kind?: string;
+    background?: boolean;
+  }) =>
+    apiRequest<any>('/api/v1/photos/transfer', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ import_trim_metadata: importTrimMetadata, probe_exif_for_new: probeExifForNew }),
+      body: JSON.stringify(payload),
     }),
+
+  rescanIndex: (importTrimMetadata: boolean = true, probeExifForNew: boolean = false, background: boolean = false) =>
+    apiRequest<{ result?: any; stats?: Stats; queued?: boolean; task?: any }>(
+      `/api/v1/index/rescan?import_trim_metadata=${importTrimMetadata}&probe_exif_for_new=${probeExifForNew}&background=${background}`,
+      { method: 'POST' }
+    ),
 
   // Storage Disks & Directory Browser
   getSystemDisks: () => apiRequest<{ disks: DiskItem[] }>('/api/v1/storage/disks'),
@@ -204,6 +229,25 @@ export const api = {
   mountTarget: (mountId: string) =>
     apiRequest<{ mount: MountItem }>(`/api/v1/mounts/${encodeURIComponent(mountId)}/mount`, { method: 'POST' }),
 
+  updateMount: (
+    mountId: string,
+    payload: {
+      label?: string;
+      mount_type?: string;
+      remote_target?: string;
+      username?: string;
+      password?: string;
+      options?: string;
+      auto_mount?: boolean;
+      remount?: boolean;
+    }
+  ) =>
+    apiRequest<{ mount: MountItem }>(`/api/v1/mounts/${encodeURIComponent(mountId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
   unmountTarget: (mountId: string) =>
     apiRequest<{ mount: MountItem }>(`/api/v1/mounts/${encodeURIComponent(mountId)}/unmount`, { method: 'POST' }),
 
@@ -229,8 +273,20 @@ export const api = {
     }),
   deleteMovieLibrary: (libraryId: string) =>
     apiRequest(`/api/v1/movies/libraries/${encodeURIComponent(libraryId)}`, { method: 'DELETE' }),
-  rescanMovies: (libraryId?: string) =>
-    apiRequest(`/api/v1/movies/rescan${libraryId ? `?library_id=${encodeURIComponent(libraryId)}` : ''}`, { method: 'POST' }),
+  updateMovieLibrary: (libraryId: string, payload: { label?: string; root_path?: string; category?: string }) =>
+    apiRequest<{ library: MovieLibrary }>(`/api/v1/movies/libraries/${encodeURIComponent(libraryId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  rescanMovies: (libraryId?: string, background: boolean = false) =>
+    apiRequest<any>(
+      `/api/v1/movies/rescan?${new URLSearchParams({
+        ...(libraryId ? { library_id: libraryId } : {}),
+        background: String(background),
+      })}`,
+      { method: 'POST' }
+    ),
   getMovies: (params: Record<string, string>) =>
     apiRequest<any>(`/api/v1/movies?${new URLSearchParams(params)}`),
   saveWatchProgress: (movieId: number, payload: { video_path: string; position_sec: number; duration_sec: number; completed?: boolean }) =>
@@ -269,6 +325,62 @@ export const api = {
       `/api/v1/movies/${movieId}?delete_files=${deleteFiles}`,
       { method: 'DELETE' }
     ),
+  removeMovieEpisode: (movieId: number, videoPath: string, deleteFile: boolean = false) =>
+    apiRequest<{ movie_deleted: boolean; movie: any }>(
+      `/api/v1/movies/${movieId}/episodes?video_path=${encodeURIComponent(videoPath)}&delete_file=${deleteFile}`,
+      { method: 'DELETE' }
+    ),
+  scrapeBatch: (payload: { movie_ids?: number[]; category?: string; only_unscraped?: boolean }) =>
+    apiRequest<{ queued: boolean; task: any }>('/api/v1/movies/scrape-batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  organizeJav: (movieId: number, organizeInplace?: boolean) =>
+    apiRequest<{ ok: boolean; organize: any; movie: any }>(`/api/v1/movies/${movieId}/organize-jav`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(organizeInplace === undefined ? {} : { organize_inplace: organizeInplace }),
+    }),
+  organizeJavBatch: (payload: { movie_ids?: number[]; only_unscraped?: boolean; organize_inplace?: boolean }) =>
+    apiRequest<{ queued: boolean; task: any }>('/api/v1/movies/organize-jav-batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  // Persistent Playlist / Watch Queue
+  getPlaylist: () => apiRequest<{ items: any[] }>('/api/v1/playlist'),
+  addToPlaylist: (payload: {
+    media_kind: 'movie' | 'photo';
+    media_id: number;
+    episode_index?: number;
+    title: string;
+    subtitle?: string;
+    video_path?: string;
+    thumb_url?: string;
+  }) =>
+    apiRequest<{ item: any; items: any[] }>('/api/v1/playlist/items', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  removeFromPlaylist: (itemId: string) =>
+    apiRequest<{ items: any[] }>(`/api/v1/playlist/items/${encodeURIComponent(itemId)}`, { method: 'DELETE' }),
+  clearPlaylist: () => apiRequest('/api/v1/playlist', { method: 'DELETE' }),
+
+  // Unified Settings & Background Tasks
+  getSettings: () => apiRequest<{ settings: any }>('/api/v1/settings'),
+  updateSettings: (patch: Record<string, any>) =>
+    apiRequest<{ settings: any }>('/api/v1/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    }),
+  getTasks: () => apiRequest<{ running_count: number; items: any[] }>('/api/v1/tasks'),
+  cancelTask: (taskId: string) =>
+    apiRequest(`/api/v1/tasks/${encodeURIComponent(taskId)}/cancel`, { method: 'POST' }),
+  clearFinishedTasks: () => apiRequest('/api/v1/tasks', { method: 'DELETE' }),
 
   // 3D Compute Nodes
   getComputeNodes: () => apiRequest<{ nodes: any[]; jobs: any[] }>('/api/v1/nodes'),

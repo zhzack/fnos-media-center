@@ -5,10 +5,12 @@ defineProps<{
   activeTab: string;
   stats?: Stats | null;
   dupSummary?: DuplicateSummary | null;
+  runningTasks?: number;
 }>();
 
 const emit = defineEmits<{
   (e: 'update:activeTab', tab: string): void;
+  (e: 'open-tasks'): void;
 }>();
 </script>
 
@@ -53,6 +55,18 @@ const emit = defineEmits<{
 
       <button :class="{ active: activeTab === 'storage' }" @click="emit('update:activeTab', 'storage')">
         💾 存储挂载
+      </button>
+
+      <button :class="{ active: activeTab === 'settings' }" @click="emit('update:activeTab', 'settings')">
+        ⚙️ 系统设置
+      </button>
+
+      <button
+        :class="{ active: (runningTasks || 0) > 0 }"
+        title="查看扫描 / 刮削 / JAV整理 / 转移等后台任务进度"
+        @click="emit('open-tasks')"
+      >
+        📋 任务中心{{ (runningTasks || 0) > 0 ? ` (${runningTasks})` : '' }}
       </button>
     </nav>
   </header>

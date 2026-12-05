@@ -18,7 +18,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from spatial_album.extra_routes import register_media_center_routes, stream_file_with_range
+from spatial_album.scraper_and_subs import configure_scraper
 from spatial_album.store import AlbumStore
+from spatial_album.tasks_mgr import TaskManager
 from spatial_album.thumbs import (
     RAW_EXTS,
     _sniff_image_kind,
@@ -75,6 +77,34 @@ class CreateMountRequest(BaseModel):
     options: str = ""
     auto_mount: bool = True
     perform_mount_now: bool = True
+
+
+class MountUpdateRequest(BaseModel):
+    label: str | None = None
+    mount_type: str | None = None
+    remote_target: str | None = None
+    username: str | None = None
+    password: str | None = None
+    options: str | None = None
+    auto_mount: bool | None = None
+    remount: bool = False
+
+
+class LibraryUpdateRequest(BaseModel):
+    label: str | None = None
+    root_path: str | None = None
+    source_kind: str | None = None
+    enabled: bool | None = None
+
+
+class PhotoTransferRequest(BaseModel):
+    photo_ids: list[int]
+    target_dir: str
+    mode: str = "move"  # "move" | "copy"
+    register_target_library: bool = True
+    target_library_label: str = ""
+    target_source_kind: str = "album"
+    background: bool = False
 
 
 class AddMountLibraryRequest(BaseModel):
@@ -158,6 +188,10 @@ def create_album_app(
         allow_headers=["*"],
     )
     app.state.store = store
+    task_mgr = TaskManager(store.db_path)
+    app.state.task_mgr = task_mgr
+    cfg_init = store.get_settings()
+    configure_scraper(http_proxy=cfg_init.get("http_proxy"), tmdb_api_key=cfg_init.get("tmdb_api_key"))
 
     @app.get("/api/v1/health")
     def health() -> dict[str, Any]:
@@ -182,6 +216,22 @@ def create_album_app(
             return {"library": lib}
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.put("/api/v1/libraries/{library_id}")
+    def update_library(library_id: str, req: LibraryUpdateRequest) -> dict[str, Any]:
+        try:
+            lib = store.update_library(
+                library_id,
+                label=req.label,
+                root_path=req.root_path,
+                source_kind=req.source_kind,
+                enabled=req.enabled,
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if lib is None:
+            raise HTTPException(status_code=404, detail=f"Library not found: {library_id}")
+        return {"library": lib}
 
     @app.delete("/api/v1/libraries/{library_id}")
     def delete_library(library_id: str) -> dict[str, Any]:
@@ -237,6 +287,27 @@ def create_album_app(
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.put("/api/v1/mounts/{mount_id}")
+    def update_mount(mount_id: str, req: MountUpdateRequest) -> dict[str, Any]:
+        try:
+            return {
+                "mount": store.update_mount(
+                    mount_id,
+                    label=req.label,
+                    mount_type=req.mount_type,
+                    remote_target=req.remote_target,
+                    username=req.username,
+                    password=req.password,
+                    options=req.options,
+                    auto_mount=req.auto_mount,
+                    remount=req.remount,
+                )
+            }
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.delete("/api/v1/mounts/{mount_id}")
     def delete_mount(mount_id: str) -> dict[str, Any]:
         if not store.delete_mount(mount_id):
@@ -255,7 +326,19 @@ def create_album_app(
     def rescan_index(
         import_trim_metadata: bool = True,
         probe_exif_for_new: bool = False,
+        background: bool = False,
     ) -> dict[str, Any]:
+        if background:
+            def run_job(ctx):
+                res = store.rescan_libraries(
+                    import_trim_metadata=import_trim_metadata,
+                    probe_exif_for_new=probe_exif_for_new,
+                    progress_cb=lambda cur, tot, msg: ctx.update(processed=cur, total=tot, step=msg, log=msg),
+                )
+                return {**res, "stats": store.get_stats()}
+
+            task = task_mgr.submit("album_rescan", "相册全量扫描索引", run_job, initial_step="启动相册目录遍历...")
+            return {"queued": True, "task": task}
         res = store.rescan_libraries(
             import_trim_metadata=import_trim_metadata,
             probe_exif_for_new=probe_exif_for_new,
@@ -514,6 +597,44 @@ def create_album_app(
             permanent=req.permanent,
         )
         return {"result": res, "stats": store.get_stats()}
+
+    @app.post("/api/v1/photos/transfer")
+    def transfer_photos(req: PhotoTransferRequest) -> dict[str, Any]:
+        if not req.photo_ids:
+            raise HTTPException(status_code=400, detail="未选择任何文件")
+        if req.background or len(req.photo_ids) > 12:
+            def run_job(ctx):
+                return store.transfer_photos(
+                    req.photo_ids,
+                    req.target_dir,
+                    mode=req.mode,
+                    register_target_library=req.register_target_library,
+                    target_library_label=req.target_library_label,
+                    target_source_kind=req.target_source_kind,
+                    progress_cb=lambda cur, tot, msg: ctx.update(processed=cur, total=tot, step=msg),
+                )
+
+            task = task_mgr.submit(
+                "photo_transfer",
+                f"跨盘{'移动' if req.mode != 'copy' else '复制'} {len(req.photo_ids)} 项到 {req.target_dir}",
+                run_job,
+                total=len(req.photo_ids),
+            )
+            return {"queued": True, "task": task}
+        try:
+            res = store.transfer_photos(
+                req.photo_ids,
+                req.target_dir,
+                mode=req.mode,
+                register_target_library=req.register_target_library,
+                target_library_label=req.target_library_label,
+                target_source_kind=req.target_source_kind,
+            )
+            return {"queued": False, "result": res, "stats": store.get_stats()}
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     # --- Trash Management ---
 

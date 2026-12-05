@@ -17,7 +17,9 @@ from spatial_album.movies import MovieStore
 from spatial_album.nodes import NodeManager, build_worker_bundle_bytes
 from spatial_album.scraper_and_subs import (
     apply_candidate_to_folder,
+    configure_scraper,
     list_subtitles_for_dir,
+    organize_jav_movie,
     render_subtitle_as_vtt,
     search_network_candidates,
 )
@@ -49,6 +51,38 @@ class MovieScrapeReq(BaseModel):
 
 class MovieCategoryReq(BaseModel):
     category: str
+
+
+class MovieLibUpdateReq(BaseModel):
+    label: str | None = None
+    root_path: str | None = None
+    category: str | None = None
+
+
+class BatchScrapeReq(BaseModel):
+    movie_ids: list[int] | None = None
+    category: str = ""
+    only_unscraped: bool = True
+
+
+class PlaylistAddReq(BaseModel):
+    media_kind: str = "movie"  # "movie" | "photo"
+    media_id: int
+    episode_index: int = 0
+    title: str
+    subtitle: str = ""
+    video_path: str = ""
+    thumb_url: str = ""
+
+
+class JavOrganizeReq(BaseModel):
+    organize_inplace: bool | None = None
+
+
+class JavBatchReq(BaseModel):
+    movie_ids: list[int] | None = None
+    only_unscraped: bool = False
+    organize_inplace: bool | None = None
 
 
 class BootstrapTokenReq(BaseModel):
@@ -120,8 +154,43 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
     """Attach Movie Wall, Media Hub bridge, and 3D Compute Node routes onto `app`."""
     movie_store = MovieStore(store.db_path, store.thumbs_dir)
     node_mgr = NodeManager(store.db_path)
+    task_mgr = getattr(app.state, "task_mgr", None)
+    if task_mgr is None:
+        from spatial_album.tasks_mgr import TaskManager
+        task_mgr = TaskManager(store.db_path)
+        app.state.task_mgr = task_mgr
     app.state.movie_store = movie_store
     app.state.node_mgr = node_mgr
+
+    # ================= 0. Unified Settings & Background Task Queue =================
+
+    @app.get("/api/v1/settings")
+    def get_app_settings() -> dict[str, Any]:
+        return {"settings": store.get_settings()}
+
+    @app.put("/api/v1/settings")
+    async def update_app_settings(request: Request) -> dict[str, Any]:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="Invalid JSON settings")
+        saved = store.update_settings(payload)
+        configure_scraper(http_proxy=saved.get("http_proxy"), tmdb_api_key=saved.get("tmdb_api_key"))
+        return {"settings": saved}
+
+    @app.get("/api/v1/tasks")
+    def list_background_tasks(limit: int = Query(default=40, ge=1, le=100)) -> dict[str, Any]:
+        return task_mgr.list_tasks(limit=limit)
+
+    @app.post("/api/v1/tasks/{task_id}/cancel")
+    def cancel_background_task(task_id: str) -> dict[str, Any]:
+        ok = task_mgr.cancel_task(task_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="任务不存在或已结束")
+        return {"ok": True}
+
+    @app.delete("/api/v1/tasks")
+    def clear_finished_tasks() -> dict[str, Any]:
+        return {"cleared": task_mgr.clear_finished()}
 
     # ================= 1. Movie Wall & Watch History =================
 
@@ -137,6 +206,21 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    @app.put("/api/v1/movies/libraries/{library_id}")
+    def update_movie_library(library_id: str, req: MovieLibUpdateReq) -> dict[str, Any]:
+        try:
+            lib = movie_store.update_library(
+                library_id,
+                label=req.label,
+                root_path=req.root_path,
+                category=req.category,
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if not lib:
+            raise HTTPException(status_code=404, detail="影视库不存在")
+        return {"library": lib}
+
     @app.delete("/api/v1/movies/libraries/{library_id}")
     def delete_movie_library(library_id: str) -> dict[str, Any]:
         if not movie_store.remove_library(library_id):
@@ -144,7 +228,16 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
         return {"deleted": True}
 
     @app.post("/api/v1/movies/rescan")
-    def rescan_movies(library_id: str | None = None) -> dict[str, Any]:
+    def rescan_movies(library_id: str | None = None, background: bool = False) -> dict[str, Any]:
+        if background:
+            def run_job(ctx):
+                return movie_store.rescan(
+                    library_id=library_id,
+                    progress_cb=lambda cur, tot, msg: ctx.update(processed=cur, total=tot, step=msg, log=msg),
+                )
+
+            t = task_mgr.submit("movie_rescan", "扫描影视库与 NFO 解析", run_job, initial_step="正在枚举影视目录...")
+            return {"queued": True, "task": t}
         return movie_store.rescan(library_id=library_id)
 
     @app.get("/api/v1/movies")
@@ -341,6 +434,157 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
 
+    @app.delete("/api/v1/movies/{movie_id}/episodes")
+    def remove_movie_episode(movie_id: int, video_path: str, delete_file: bool = False) -> dict[str, Any]:
+        try:
+            return movie_store.remove_movie_episode(movie_id, video_path=video_path, delete_file=delete_file)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    def _run_jav_organize_for_one(movie_id: int, inplace: bool | None = None) -> dict[str, Any]:
+        cfg = store.get_settings()
+        configure_scraper(http_proxy=cfg.get("http_proxy"), tmdb_api_key=cfg.get("tmdb_api_key"))
+        use_inplace = bool(cfg.get("jav_organize_inplace", True)) if inplace is None else inplace
+        movie = movie_store.get_movie(movie_id)
+        if not movie:
+            raise FileNotFoundError("影片不存在")
+        libs = {l["library_id"]: Path(l["root_path"]) for l in movie_store.list_libraries()}
+        lib_root = libs.get(movie["library_id"])
+        folder, _, is_root_file = _resolve_movie_folder_and_video(movie_id, 0)
+        video_paths = [Path(v["path"]) for v in (movie.get("videos") or []) if v.get("path")]
+        if not video_paths:
+            video_paths = [folder]
+        res = organize_jav_movie(
+            folder,
+            video_paths,
+            lib_root or folder.parent,
+            is_root_file=is_root_file,
+            organize_inplace=use_inplace,
+        )
+        updated = movie_store.relocate_organized_jav(
+            movie_id,
+            res["target_dir"],
+            res["video_paths"],
+            res["meta"],
+        )
+        return {"ok": True, "organize": res, "movie": updated}
+
+    @app.post("/api/v1/movies/{movie_id}/organize-jav")
+    def organize_single_jav(movie_id: int, req: JavOrganizeReq | None = None) -> dict[str, Any]:
+        try:
+            return _run_jav_organize_for_one(movie_id, req.organize_inplace if req else None)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/v1/movies/organize-jav-batch")
+    def organize_batch_jav(req: JavBatchReq) -> dict[str, Any]:
+        if req.movie_ids:
+            target_ids = list(req.movie_ids)
+        else:
+            res_m = movie_store.list_movies(
+                category="jav",
+                scrape_status="unscraped" if req.only_unscraped else "all",
+                limit=120,
+            )
+            target_ids = [m["movie_id"] for m in res_m.get("movies", [])]
+
+        def run_job(ctx):
+            done_cnt = 0
+            failed: list[str] = []
+            tot = len(target_ids)
+            for idx, mid in enumerate(target_ids):
+                if ctx.is_cancelled():
+                    break
+                m = movie_store.get_movie(mid)
+                title = m["title"] if m else f"#{mid}"
+                ctx.update(processed=idx, total=tot, step=f"({idx + 1}/{tot}) 整理 {title}...")
+                try:
+                    out = _run_jav_organize_for_one(mid, req.organize_inplace)
+                    done_cnt += 1
+                    ctx.log(f"✅ {out['organize']['code']} -> {out['organize']['target_dir']}")
+                except Exception as exc:
+                    failed.append(f"{title}: {exc}")
+                    ctx.log(f"⚠️ 跳过 {title}: {exc}")
+            return {"organized": done_cnt, "total": tot, "failed": failed}
+
+        task = task_mgr.submit("jav_organize", f"JAV 影片整理 ({len(target_ids)} 部)", run_job, total=len(target_ids))
+        return {"queued": True, "task": task}
+
+    @app.post("/api/v1/movies/scrape-batch")
+    def scrape_batch_movies(req: BatchScrapeReq) -> dict[str, Any]:
+        if req.movie_ids:
+            target_ids = list(req.movie_ids)
+        else:
+            res_m = movie_store.list_movies(
+                category=req.category,
+                scrape_status="unscraped" if req.only_unscraped else "all",
+                limit=120,
+            )
+            target_ids = [m["movie_id"] for m in res_m.get("movies", [])]
+
+        def run_job(ctx):
+            cfg = store.get_settings()
+            configure_scraper(http_proxy=cfg.get("http_proxy"), tmdb_api_key=cfg.get("tmdb_api_key"))
+            ok_cnt = 0
+            missed: list[str] = []
+            tot = len(target_ids)
+            for idx, mid in enumerate(target_ids):
+                if ctx.is_cancelled():
+                    break
+                movie = movie_store.get_movie(mid)
+                if not movie:
+                    continue
+                q = movie.get("title") or ""
+                ctx.update(processed=idx, total=tot, step=f"({idx + 1}/{tot}) 正在联网刮削 {q}...")
+                try:
+                    cands = search_network_candidates(q, source="auto", media_hint=movie.get("category") or "")
+                    if not cands:
+                        missed.append(q)
+                        ctx.log(f"❌ 未匹配: {q}")
+                        continue
+                    folder, vp, is_root = _resolve_movie_folder_and_video(mid, 0)
+                    meta = apply_candidate_to_folder(folder, vp, cands[0], is_root_file=is_root)
+                    movie_store.update_movie_metadata(mid, meta)
+                    ok_cnt += 1
+                    ctx.log(f"✅ {q} -> {meta.get('title')} ({cands[0].get('source')})")
+                except Exception as exc:
+                    missed.append(f"{q}: {exc}")
+                    ctx.log(f"⚠️ 错误 {q}: {exc}")
+            return {"scraped": ok_cnt, "total": tot, "missed": missed}
+
+        task = task_mgr.submit("movie_scrape_batch", f"批量联网刮削 ({len(target_ids)} 部)", run_job, total=len(target_ids))
+        return {"queued": True, "task": task}
+
+    # ================= 1B. Persistent Playlist / Watch Queue =================
+
+    @app.get("/api/v1/playlist")
+    def get_playlist() -> dict[str, Any]:
+        return {"items": movie_store.list_playlist()}
+
+    @app.post("/api/v1/playlist/items")
+    def add_to_playlist(req: PlaylistAddReq) -> dict[str, Any]:
+        item = movie_store.add_playlist_item(
+            media_kind=req.media_kind,
+            media_id=req.media_id,
+            episode_index=req.episode_index,
+            title=req.title,
+            subtitle=req.subtitle,
+            video_path=req.video_path,
+            thumb_url=req.thumb_url,
+        )
+        return {"item": item, "items": movie_store.list_playlist()}
+
+    @app.delete("/api/v1/playlist/items/{item_id}")
+    def delete_from_playlist(item_id: str) -> dict[str, Any]:
+        movie_store.remove_playlist_item(item_id)
+        return {"items": movie_store.list_playlist()}
+
+    @app.delete("/api/v1/playlist")
+    def clear_playlist() -> dict[str, Any]:
+        return {"cleared": movie_store.clear_playlist()}
+
     # ================= 2. 3D Compute Nodes & Remote Provisioning =================
 
     @app.get("/api/v1/nodes")
@@ -456,7 +700,8 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
 
     @app.api_route("/api/v1/hub/{subpath:path}", methods=["GET", "POST"])
     async def bridge_media_hub(subpath: str, request: Request) -> Response:
-        url = f"{MEDIA_HUB_BASE}/api/{subpath}"
+        hub_base = (store.get_settings().get("media_hub_url") or MEDIA_HUB_BASE).rstrip("/")
+        url = f"{hub_base}/api/{subpath}"
         if request.url.query:
             url += f"?{request.url.query}"
         body = await request.body()

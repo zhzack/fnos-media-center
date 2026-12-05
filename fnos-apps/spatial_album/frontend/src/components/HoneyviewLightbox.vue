@@ -5,6 +5,7 @@ import { formatBytes, formatDuration } from '../composables/useFormat';
 import { api } from '../api/client';
 import { useToast } from '../composables/useToast';
 import ProVideoPlayer from './ProVideoPlayer.vue';
+import PhotoTransferModal from './PhotoTransferModal.vue';
 
 const props = defineProps<{
   visible: boolean;
@@ -29,6 +30,25 @@ const fit1to1 = ref(false);
 const wheelMode = ref<'nav' | 'zoom'>('nav');
 const autoLive = ref(true);
 const exifHudOpen = ref(true);
+const showTransferModal = ref(false);
+
+async function addVideoToPlaylist() {
+  if (!currentPhoto.value) return;
+  try {
+    await api.addToPlaylist({
+      media_kind: 'photo',
+      media_id: currentPhoto.value.photo_id,
+      episode_index: 0,
+      title: currentPhoto.value.file_name,
+      subtitle: '空间相册视频',
+      video_path: currentPhoto.value.file_path,
+      thumb_url: currentPhoto.value.thumb_url,
+    });
+    showToast(`已将「${currentPhoto.value.file_name}」加入待播清单`, 'ok');
+  } catch (err: any) {
+    showToast('加入待播清单失败: ' + err.message, 'error');
+  }
+}
 
 const currentPhoto = computed(() => {
   if (props.currentIndex >= 0 && props.currentIndex < props.photos.length) {
@@ -298,10 +318,35 @@ onUnmounted(() => {
           ✨ 生成 3D
         </button>
 
+        <button
+          v-if="currentPhoto.media_kind === 'video'"
+          class="btn-sm"
+          title="加入视频待播清单"
+          @click="addVideoToPlaylist"
+        >
+          ➕ 待播
+        </button>
+
+        <button
+          class="btn-sm"
+          title="移动或复制到其他挂载硬盘目录"
+          @click="showTransferModal = true"
+        >
+          📦 转移
+        </button>
+
         <button class="danger btn-sm" @click="handleDelete">🗑️ 删除</button>
         <button class="modal-close" style="font-size: 22px; margin-left: 8px;" @click="emit('close')">✕</button>
       </div>
     </div>
+
+    <PhotoTransferModal
+      v-if="currentPhoto"
+      :visible="showTransferModal"
+      :photo-ids="[currentPhoto.photo_id]"
+      @close="showTransferModal = false"
+      @transferred="emit('deleted', currentPhoto.photo_id)"
+    />
 
     <!-- Main Stage -->
     <div

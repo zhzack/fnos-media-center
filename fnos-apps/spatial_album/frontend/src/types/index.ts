@@ -284,3 +284,43 @@ export interface RemoteJob3D {
   created_at: string;
   artifact_id: string | null;
 }
+
+export interface AppSettings {
+  http_proxy: string;
+  tmdb_api_key: string;
+  media_hub_url: string;
+  default_hide_raw: boolean;
+  auto_skip_movie_libs: boolean;
+  album_exclude_globs: string;
+  jav_organize_inplace: boolean;
+  scraper_sources: string[];
+}
+
+export interface AppTask {
+  task_id: string;
+  kind: string;
+  title: string;
+  status: 'running' | 'done' | 'error' | 'cancelled';
+  progress_pct: number;
+  current_step: string;
+  processed: number;
+  total: number;
+  result: Record<string, any>;
+  logs: string[];
+  error_msg: string;
+  created_at: string;
+  updated_at: string;
+  finished_at: string;
+}
+
+export interface PlaylistItem {
+  item_id: string;
+  media_kind: 'movie' | 'photo';
+  media_id: number;
+  episode_index: number;
+  title: string;
+  subtitle: string;
+  video_path: string;
+  thumb_url: string;
+  created_at: string;
+}

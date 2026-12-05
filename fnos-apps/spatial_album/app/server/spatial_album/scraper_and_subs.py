@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 from typing import Any
 from urllib.parse import quote
 import xml.etree.ElementTree as ET
@@ -15,11 +16,44 @@ from xml.dom import minidom
 
 import httpx
 
-TMDB_API_KEY = "f090bb54758cabf231fb605d3e3e0468"
+TMDB_API_KEY = os.environ.get("TMDB_API_KEY", "f090bb54758cabf231fb605d3e3e0468")
+PROXY_URL = os.environ.get("SPATIAL_HTTP_PROXY", "http://127.0.0.1:7897")
 TMDB_POSTER = "https://image.tmdb.org/t/p/w500"
 TMDB_ORIGINAL = "https://image.tmdb.org/t/p/original"
 SUB_EXTS = {".vtt", ".srt", ".ass", ".ssa"}
 JAV_CODE_RE = re.compile(r"\b([A-Za-z]{2,6})[-_ ]?(\d{2,5})\b")
+FC2_CODE_RE = re.compile(r"FC2[-_]?(?:PPV)?[-_]?(\d{5,7})", re.IGNORECASE)
+CARIB_CODE_RE = re.compile(r"(\d{6})[-_](\d{3})")
+JAV_IGNORE_PREFIXES = {
+    "HTTP", "HTTPS", "PAGE", "SIZE", "PART", "DISC", "TRACK", "EP", "CD", "BD", "DVD",
+    "DDP", "ATMOS", "H264", "X264", "X265", "HEVC", "AVC", "AAC", "FLAC", "WEB", "NF",
+    "TV", "OVA", "OP", "ED", "SP", "PV", "CM", "MA10P", "RAW", "FLUX", "PSYCHD", "AMZN",
+}
+
+def configure_scraper(*, http_proxy: str | None = None, tmdb_api_key: str | None = None) -> None:
+    global PROXY_URL, TMDB_API_KEY
+    if http_proxy is not None:
+        PROXY_URL = http_proxy.strip()
+    if tmdb_api_key is not None and tmdb_api_key.strip():
+        TMDB_API_KEY = tmdb_api_key.strip()
+
+
+def parse_jav_code(name: str) -> tuple[str, str] | None:
+    """Extract (series_prefix, standard_code) from filenames/folders, ignoring tech tokens."""
+    clean = re.sub(r"[\(\[][0-9a-fA-F]{8}[\)\]]", "", name).strip()
+    clean = re.sub(r"^.*?@", "", clean).strip()
+    clean = re.sub(r"^[\[【][^\]】]*[\]】]", "", clean).strip()
+    m_fc2 = FC2_CODE_RE.search(clean)
+    if m_fc2:
+        return "FC2", f"FC2-PPV-{m_fc2.group(1)}"
+    m_carib = CARIB_CODE_RE.search(clean)
+    if m_carib:
+        return "CARIB", f"{m_carib.group(1)}-{m_carib.group(2)}"
+    for m in JAV_CODE_RE.finditer(clean):
+        pref = m.group(1).upper()
+        if pref not in JAV_IGNORE_PREFIXES:
+            return pref, f"{pref}-{m.group(2)}"
+    return None
 _NOISE_RE = re.compile(
     r"\b(?:2160p|1080p|720p|480p|4k|8k|3d|hsbs|hou|sbs|web[-_. ]?dl|webrip|bluray|bdrip|remux|hdr10?|dv|"
     r"dolby|atmos|ddp?5(?:[. ]?1)?|dts[-_. ]?hd|ma|aac|flac|h[. ]?264|h[. ]?265|x264|x265|hevc|avc|10bit|ma10p|"
@@ -126,8 +160,13 @@ def _http_get_json(url: str, timeout: float = 6.0, proxy_first: bool = False, ua
         "User-Agent": ua or "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0 Safari/537.36",
         "Accept": "application/json, text/plain, */*",
     }
-    proxies = ("http://127.0.0.1:7897", None) if proxy_first else (None, "http://127.0.0.1:7897")
-    for proxy in proxies:
+    p_url = PROXY_URL or None
+    proxies = (p_url, None) if (proxy_first and p_url) else ((None, p_url) if p_url else (None,))
+    seen_p: list[str | None] = []
+    for pr in proxies:
+        if pr not in seen_p:
+            seen_p.append(pr)
+    for proxy in seen_p:
         try:
             with httpx.Client(timeout=timeout, proxy=proxy, follow_redirects=True) as cli:
                 r = cli.get(url, headers=headers)
@@ -176,7 +215,8 @@ def _http_download(url: str, dst: Path) -> bool:
     if not url:
         return False
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0 Safari/537.36"}
-    for proxy in (None, "http://127.0.0.1:7897"):
+    proxies = (PROXY_URL, None) if PROXY_URL else (None,)
+    for proxy in proxies:
         try:
             with httpx.Client(timeout=15.0, proxy=proxy, follow_redirects=True) as cli:
                 r = cli.get(url, headers=headers)
@@ -407,11 +447,11 @@ def _search_bangumi(q: str, year: str = "") -> list[dict[str, Any]]:
                 "source": "bangumi",
                 "source_id": item.get("id"),
                 "media_type": "anime" if subj_type == 2 else "tv",
-                "title": (item.get("name_cn") or item.get("name") or "").strip(),
-                "original_title": (item.get("name") or "").strip(),
+                "title": html_lib.unescape((item.get("name_cn") or item.get("name") or "").strip()),
+                "original_title": html_lib.unescape((item.get("name") or "").strip()),
                 "year": iyr,
                 "rating": round(float(rating), 1),
-                "overview": (item.get("summary") or "").strip(),
+                "overview": html_lib.unescape((item.get("summary") or "").strip()),
                 "poster_url": cover,
                 "fanart_url": cover,
             })
@@ -541,6 +581,23 @@ def _search_douban(q: str, year: str = "") -> list[dict[str, Any]]:
     return out
 
 
+def _split_query_variants(clean_q: str, raw_q: str) -> list[str]:
+    """Generate clean search variants, including CJK-only / English-only slices for bilingual titles."""
+    variants: list[str] = []
+    for cand in (clean_q, raw_q):
+        c = cand.strip()
+        if c and c not in variants:
+            variants.append(c)
+    cjk = re.findall(r"[\u4e00-\u9fff\u3040-\u30ff]+", clean_q)
+    ascii_words = re.findall(r"[A-Za-z0-9][A-Za-z0-9'&: -]*", clean_q)
+    cjk_str = " ".join(cjk).strip()
+    ascii_str = " ".join(w.strip() for w in ascii_words if len(w.strip()) >= 2).strip()
+    for extra in (cjk_str, ascii_str):
+        if extra and len(extra) >= 2 and extra not in variants:
+            variants.append(extra)
+    return variants[:3]
+
+
 def search_network_candidates(
     query: str,
     year: str = "",
@@ -553,44 +610,58 @@ def search_network_candidates(
         return []
 
     clean_q, detected_year, inferred_kind = _clean_search_query(raw_q)
-    eff_year = year.strip() or detected_year
+    # Only enforce strict year filtering if user explicitly specified `year`;
+    # folder-detected year is used solely to boost ranking so results are never dropped.
+    explicit_year = year.strip()
     hint = media_hint.strip().lower() or inferred_kind
+    jav_parsed = parse_jav_code(raw_q)
 
-    if source == "jav" or (source == "auto" and (hint == "jav" or JAV_CODE_RE.search(raw_q))):
-        jav_res = _search_jav_candidate(raw_q)
+    if source == "jav" or (source == "auto" and (jav_parsed is not None or hint == "jav")):
+        jav_res = _search_jav_candidate(jav_parsed[1] if jav_parsed else raw_q)
         if source == "jav" or jav_res:
             return jav_res
 
+    q_variants = _split_query_variants(clean_q, raw_q)
+    primary_q = q_variants[0]
+    alt_q = q_variants[1] if len(q_variants) > 1 else ""
+
     tasks: list[tuple[str, Any]] = []
+    # Always use TMDB multi so movies in TV folders or TV shows in movie folders are both found
+    tmdb_ep = "tv" if source == "tmdb" and hint in ("series", "tv") else ("movie" if source == "tmdb" and hint == "movie" else "multi")
+
     if source == "tmdb":
-        ep = "tv" if hint in ("series", "tv") else ("movie" if hint == "movie" else "multi")
-        tasks.append(("tmdb", lambda: _search_tmdb(clean_q, eff_year, ep)))
+        tasks.append(("tmdb", lambda: _search_tmdb(primary_q, explicit_year, tmdb_ep)))
+        if alt_q:
+            tasks.append(("tmdb_alt", lambda: _search_tmdb(alt_q, explicit_year, "multi")))
     elif source == "bangumi":
-        tasks.append(("bangumi", lambda: _search_bangumi(clean_q, eff_year)))
+        tasks.append(("bangumi", lambda: _search_bangumi(primary_q, explicit_year)))
+        if alt_q:
+            tasks.append(("bangumi_alt", lambda: _search_bangumi(alt_q, explicit_year)))
     elif source == "tvmaze":
-        tasks.append(("tvmaze", lambda: _search_tvmaze(clean_q, eff_year)))
+        tasks.append(("tvmaze", lambda: _search_tvmaze(primary_q, explicit_year)))
     elif source == "jikan":
-        tasks.append(("jikan", lambda: _search_jikan(clean_q, eff_year)))
+        tasks.append(("jikan", lambda: _search_jikan(primary_q, explicit_year)))
     elif source == "itunes":
-        tasks.append(("itunes", lambda: _search_itunes(clean_q, eff_year)))
+        tasks.append(("itunes", lambda: _search_itunes(primary_q, explicit_year)))
     elif source == "douban":
-        tasks.append(("douban", lambda: _search_douban(clean_q, eff_year)))
+        tasks.append(("douban", lambda: _search_douban(primary_q, explicit_year)))
     else:
-        ep = "tv" if hint in ("series", "tv") else ("movie" if hint == "movie" else "multi")
-        tasks.append(("tmdb", lambda: _search_tmdb(clean_q, eff_year, ep)))
-        tasks.append(("bangumi", lambda: _search_bangumi(clean_q, eff_year)))
-        tasks.append(("tvmaze", lambda: _search_tvmaze(clean_q, eff_year)))
-        tasks.append(("douban", lambda: _search_douban(clean_q, eff_year)))
-        tasks.append(("itunes", lambda: _search_itunes(clean_q, eff_year)))
+        tasks.append(("tmdb", lambda: _search_tmdb(primary_q, explicit_year, "multi")))
+        if alt_q and alt_q != primary_q:
+            tasks.append(("tmdb_alt", lambda: _search_tmdb(alt_q, explicit_year, "multi")))
+        tasks.append(("bangumi", lambda: _search_bangumi(primary_q, explicit_year)))
+        tasks.append(("tvmaze", lambda: _search_tvmaze(primary_q, explicit_year)))
+        tasks.append(("douban", lambda: _search_douban(primary_q, explicit_year)))
+        tasks.append(("itunes", lambda: _search_itunes(primary_q, explicit_year)))
         if hint in ("anime", "series", "tv"):
-            tasks.append(("jikan", lambda: _search_jikan(clean_q, eff_year)))
+            tasks.append(("jikan", lambda: _search_jikan(primary_q, explicit_year)))
 
     candidates: list[dict[str, Any]] = []
-    with ThreadPoolExecutor(max_workers=min(6, max(1, len(tasks)))) as pool:
+    with ThreadPoolExecutor(max_workers=min(7, max(1, len(tasks)))) as pool:
         futs = [(name, pool.submit(fn)) for name, fn in tasks]
         for _, fut in futs:
             try:
-                candidates.extend(fut.result(timeout=7.0))
+                candidates.extend(fut.result(timeout=7.5))
             except Exception:
                 continue
 
@@ -598,10 +669,10 @@ def search_network_candidates(
     if source == "auto" and not any(c["source"] == "tmdb" for c in candidates):
         db_entries = [c for c in candidates if c["source"] == "douban"]
         for dbe in db_entries[:2]:
-            for t in _search_tmdb(dbe["title"], dbe.get("year", "")):
+            for t in _search_tmdb(dbe["title"], explicit_year):
                 candidates.insert(0, t)
 
-    # Deduplicate same source+id
+    # Deduplicate same source+id and gently boost items matching detected_year
     seen: set[tuple[str, str]] = set()
     unique: list[dict[str, Any]] = []
     for c in candidates:
@@ -610,6 +681,9 @@ def search_network_candidates(
             continue
         seen.add(key)
         unique.append(c)
+
+    if detected_year and not explicit_year:
+        unique.sort(key=lambda c: 0 if c.get("year") == detected_year else 1)
     return unique[:24]
 
 
@@ -729,4 +803,98 @@ def apply_candidate_to_folder(folder: Path, primary_video: Path, candidate: dict
         "poster_path": str(poster_file) if poster_file.is_file() else "",
         "fanart_path": str(fanart_file) if fanart_file.is_file() else "",
         "nfo_path": str(nfo_file),
+    }
+
+
+def organize_jav_movie(
+    folder: Path,
+    video_paths: list[Path],
+    lib_root: Path,
+    *,
+    is_root_file: bool = False,
+    organize_inplace: bool = True,
+) -> dict[str, Any]:
+    """Extract JAV code, organize into <lib_root>/<SERIES>/<CODE>/, and generate dual posters & NFOs."""
+    primary = video_paths[0]
+    parsed = parse_jav_code(primary.stem) or parse_jav_code(folder.name)
+    if not parsed:
+        raise ValueError(f"未能从「{primary.name}」提取有效 JAV 番号")
+    series, code = parsed
+
+    cands = _search_jav_candidate(code)
+    candidate = cands[0] if cands else {
+        "source": "local",
+        "source_id": code,
+        "media_type": "jav",
+        "code": code,
+        "title": code,
+        "original_title": code,
+        "year": "",
+        "rating": 0.0,
+        "overview": "",
+        "poster_url": "",
+        "fanart_url": "",
+        "directors": [],
+        "actors": [],
+        "genres": [],
+    }
+
+    target_dir = (lib_root / series / code) if (organize_inplace and lib_root.is_dir()) else folder
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    new_video_paths: list[Path] = []
+    if target_dir.resolve() != folder.resolve():
+        for vp in video_paths:
+            if not vp.is_file():
+                continue
+            dst_v = target_dir / vp.name
+            if not dst_v.exists():
+                shutil.move(str(vp), str(dst_v))
+                new_video_paths.append(dst_v)
+            else:
+                new_video_paths.append(vp)
+            # Also move matching subtitles in source directory
+            for sub in list(vp.parent.iterdir()):
+                if sub.is_file() and sub.suffix.lower() in SUB_EXTS and sub.stem.lower().startswith(vp.stem.lower()):
+                    dst_s = target_dir / sub.name
+                    if not dst_s.exists():
+                        shutil.move(str(sub), str(dst_s))
+        # Clean up empty leftover source folder if not root
+        if not is_root_file and folder.is_dir() and folder.resolve() != lib_root.resolve():
+            try:
+                if not any(folder.iterdir()):
+                    folder.rmdir()
+            except OSError:
+                pass
+    else:
+        new_video_paths = [vp for vp in video_paths if vp.is_file()]
+
+    eff_primary = new_video_paths[0] if new_video_paths else (target_dir / primary.name)
+    meta = apply_candidate_to_folder(target_dir, eff_primary, candidate, is_root_file=False)
+
+    # Also write Kodi/Feiniu code-named sidecar files (<CODE>.nfo, <CODE>-poster.jpg, landscape.jpg)
+    poster_p = target_dir / "poster.jpg"
+    fanart_p = target_dir / "fanart.jpg"
+    nfo_p = target_dir / "movie.nfo"
+    if poster_p.is_file():
+        code_poster = target_dir / f"{code}-poster.jpg"
+        if not code_poster.exists():
+            shutil.copy2(str(poster_p), str(code_poster))
+    if fanart_p.is_file():
+        for extra_name in (f"{code}-fanart.jpg", "landscape.jpg"):
+            ep = target_dir / extra_name
+            if not ep.exists():
+                shutil.copy2(str(fanart_p), str(ep))
+    if nfo_p.is_file():
+        code_nfo = target_dir / f"{code}.nfo"
+        if not code_nfo.exists():
+            shutil.copy2(str(nfo_p), str(code_nfo))
+
+    return {
+        "series": series,
+        "code": code,
+        "matched_online": bool(cands),
+        "target_dir": str(target_dir),
+        "video_paths": [str(p) for p in new_video_paths],
+        "meta": meta,
     }

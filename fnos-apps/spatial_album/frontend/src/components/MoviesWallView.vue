@@ -6,7 +6,11 @@ import { useToast } from '../composables/useToast';
 import { useInfiniteScroll } from '../composables/useInfiniteScroll';
 import FolderPickerModal from './FolderPickerModal.vue';
 import ProVideoPlayer from './ProVideoPlayer.vue';
-import type { MovieCandidate, MovieItem, MovieLibrary } from '../types';
+import type { MovieCandidate, MovieItem, MovieLibrary, PlaylistItem } from '../types';
+
+const emit = defineEmits<{
+  (e: 'open-tasks'): void;
+}>();
 
 const { showToast } = useToast();
 
@@ -56,6 +60,15 @@ const showFolderPicker = ref(false);
 const newLibLabel = ref('');
 const newLibPath = ref('');
 const newLibCat = ref('movie');
+const editingMovieLibId = ref<string | null>(null);
+const editMovieLibForm = ref({ label: '', root_path: '', category: 'movie' });
+
+// Persistent Playlist / Watch Queue
+const playlist = ref<PlaylistItem[]>([]);
+const showPlaylistModal = ref(false);
+const activeQueuePhoto = ref<PlaylistItem | null>(null);
+const autoPlayNext = ref(true);
+const organizingId = ref<number | null>(null);
 
 const categoryTabs = [
   { key: '', label: '🎬 全部' },
@@ -128,15 +141,26 @@ async function loadMovies(reset = false) {
 useInfiniteScroll(sentinelRef, () => !loading.value && hasMore.value, () => loadMovies(false));
 
 onMounted(async () => {
-  await loadLibraries();
+  await Promise.all([loadLibraries(), loadPlaylist()]);
   await loadMovies(true);
 });
 
-async function handleRescan() {
-  scanning.value = true;
-  showToast('正在扫描影视目录与解析 NFO 海报...', 'info');
+async function loadPlaylist() {
   try {
-    const res: any = await api.rescanMovies();
+    const res = await api.getPlaylist();
+    playlist.value = res.items || [];
+  } catch {}
+}
+
+async function handleRescan(background: boolean = true) {
+  scanning.value = true;
+  try {
+    const res: any = await api.rescanMovies(undefined, background);
+    if (res.queued) {
+      showToast('已加入「影视库扫描」后台任务', 'ok');
+      emit('open-tasks');
+      return;
+    }
     showToast(`影视库扫描完成：共 ${res.total_movies || 0} 部作品`, 'ok');
     await loadLibraries();
     await loadMovies(true);
@@ -144,6 +168,57 @@ async function handleRescan() {
     showToast('扫描失败: ' + err.message, 'error');
   } finally {
     scanning.value = false;
+  }
+}
+
+async function handleBatchScrapeUnscraped() {
+  try {
+    await api.scrapeBatch({ category: category.value, only_unscraped: true });
+    showToast('已发起「批量联网刮削未匹配影片」后台任务', 'ok');
+    emit('open-tasks');
+  } catch (err: any) {
+    showToast('发起批量刮削失败: ' + err.message, 'error');
+  }
+}
+
+async function handleBatchOrganizeJav() {
+  try {
+    await api.organizeJavBatch({ only_unscraped: false });
+    showToast('已发起「JAV 影片批量归档整理」后台任务', 'ok');
+    emit('open-tasks');
+  } catch (err: any) {
+    showToast('发起 JAV 批量整理失败: ' + err.message, 'error');
+  }
+}
+
+async function handleOrganizeJav(m: MovieItem) {
+  organizingId.value = m.movie_id;
+  showToast(`正在按番号整理「${m.title}」并生成双规格封面/NFO...`, 'info');
+  try {
+    const res = await api.organizeJav(m.movie_id);
+    if (res.movie) applyUpdatedMovieToLists(res.movie);
+    showToast(`整理完成：${res.organize?.code} → ${res.organize?.target_dir}`, 'ok', 4000);
+  } catch (err: any) {
+    showToast('JAV 单部整理失败: ' + err.message, 'error');
+  } finally {
+    organizingId.value = null;
+  }
+}
+
+function startEditMovieLib(l: MovieLibrary) {
+  editingMovieLibId.value = l.library_id;
+  editMovieLibForm.value = { label: l.label, root_path: l.root_path, category: l.category || 'movie' };
+}
+
+async function saveEditMovieLib(lid: string) {
+  try {
+    await api.updateMovieLibrary(lid, editMovieLibForm.value);
+    editingMovieLibId.value = null;
+    showToast('影视库配置已更新', 'ok');
+    await loadLibraries();
+    await loadMovies(true);
+  } catch (err: any) {
+    showToast('更新影视库失败: ' + err.message, 'error');
   }
 }
 
@@ -198,6 +273,105 @@ function onPlayerEnded(dur: number) {
   curPlayerTime.value = dur;
   curPlayerDur.value = dur;
   persistProgress();
+  if (!autoPlayNext.value) return;
+  if (activeMovie.value && activeEpIdx.value + 1 < activeMovie.value.videos.length) {
+    playEpisode(activeEpIdx.value + 1);
+    return;
+  }
+  if (playlist.value.length > 0) {
+    const curIdx = playlist.value.findIndex(item =>
+      activeQueuePhoto.value
+        ? item.item_id === activeQueuePhoto.value.item_id
+        : (activeMovie.value && item.media_kind === 'movie' && item.media_id === activeMovie.value.movie_id && item.episode_index === activeEpIdx.value)
+    );
+    const nextItem = curIdx >= 0 ? playlist.value[curIdx + 1] : playlist.value[0];
+    if (nextItem) playPlaylistItem(nextItem);
+  }
+}
+
+async function addMovieToQueue(m: MovieItem, epIdx: number = 0) {
+  const v = m.videos?.[epIdx];
+  try {
+    const res = await api.addToPlaylist({
+      media_kind: 'movie',
+      media_id: m.movie_id,
+      episode_index: epIdx,
+      title: m.episode_count > 1 && v ? `${m.title} · ${v.name}` : m.title,
+      subtitle: categoryLabel(m.category),
+      video_path: v?.path || '',
+      thumb_url: m.poster_url,
+    });
+    playlist.value = res.items || [];
+    showToast(`已加入待播清单`, 'ok');
+  } catch (err: any) {
+    showToast('加入待播清单失败: ' + err.message, 'error');
+  }
+}
+
+async function removePlaylistItem(itemId: string) {
+  try {
+    const res = await api.removeFromPlaylist(itemId);
+    playlist.value = res.items || [];
+    showToast('已从待播清单移除', 'info');
+  } catch (err: any) {
+    showToast('移除失败: ' + err.message, 'error');
+  }
+}
+
+async function handleClearPlaylist() {
+  if (!playlist.value.length) return;
+  await api.clearPlaylist();
+  playlist.value = [];
+  showToast('已清空待播清单', 'info');
+}
+
+async function playPlaylistItem(item: PlaylistItem) {
+  showPlaylistModal.value = false;
+  if (item.media_kind === 'photo') {
+    activeMovie.value = null;
+    activeQueuePhoto.value = item;
+    isPlaying.value = true;
+    return;
+  }
+  activeQueuePhoto.value = null;
+  let m = movies.value.find(x => x.movie_id === item.media_id);
+  if (!m) {
+    try {
+      const res = await api.getMovies({ limit: '120' });
+      m = (res.movies || []).find((x: MovieItem) => x.movie_id === item.media_id);
+    } catch {}
+  }
+  if (!m) {
+    showToast('未找到该影片，可能已被删除', 'warn');
+    return;
+  }
+  activeMovie.value = m;
+  playEpisode(item.episode_index || 0);
+}
+
+async function handleRemoveEpisode(m: MovieItem, epPath: string, epIdx: number, deleteFile: boolean) {
+  const msg = deleteFile
+    ? `⚠️ 危险操作：确认彻底删除该分集硬盘文件？\n${epPath}`
+    : `确认仅从剧集列表移除该文件条目？（保留硬盘原文件）`;
+  if (!confirm(msg)) return;
+  try {
+    const res = await api.removeMovieEpisode(m.movie_id, epPath, deleteFile);
+    if (res.movie_deleted) {
+      movies.value = movies.value.filter(x => x.movie_id !== m.movie_id);
+      activeMovie.value = null;
+      isPlaying.value = false;
+      showToast('已删除最后一条分集并移除作品', 'ok');
+    } else if (res.movie) {
+      applyUpdatedMovieToLists(res.movie);
+      if (activeEpIdx.value >= res.movie.videos.length) {
+        activeEpIdx.value = Math.max(0, res.movie.videos.length - 1);
+      }
+      showToast(deleteFile ? '已彻底删除该集硬盘文件' : '已从列表移除该分集', 'ok');
+    }
+    await loadPlaylist();
+  } catch (err: any) {
+    showToast('操作失败: ' + err.message, 'error');
+  }
 }
 
 async function persistProgress() {
@@ -418,8 +592,20 @@ onUnmounted(() => stopProgressTicker());
         🕒 观看记录
       </button>
 
-      <button class="primary" :disabled="scanning" @click="handleRescan">
-        🔄 {{ scanning ? '正在扫描 NFO...' : '扫描影视库' }}
+      <button @click="showPlaylistModal = true">
+        📺 待播清单 ({{ playlist.length }})
+      </button>
+
+      <button @click="handleBatchScrapeUnscraped" title="将未刮削作品加入后台队列逐一刮削并显示进度">
+        ✨ 批量刮削未匹配
+      </button>
+
+      <button v-if="category === 'jav' || category === ''" @click="handleBatchOrganizeJav" title="按番号整理 JAV 目录结构并生成双封面/NFO">
+        📦 整理 JAV
+      </button>
+
+      <button class="primary" :disabled="scanning" @click="handleRescan(true)">
+        🔄 {{ scanning ? '正在提交扫描...' : '后台扫描影视库' }}
       </button>
       <button @click="showLibModal = true">⚙️ 影视目录 ({{ libraries.length }})</button>
     </div>
@@ -486,6 +672,22 @@ onUnmounted(() => stopProgressTicker());
               @click.stop="handleAutoScrape(m)"
             >
               {{ scrapingId === m.movie_id ? '...' : '✨' }}
+            </button>
+            <button
+              class="card-mini-btn"
+              title="加入待播清单"
+              @click.stop="addMovieToQueue(m, 0)"
+            >
+              ➕
+            </button>
+            <button
+              v-if="m.category === 'jav'"
+              class="card-mini-btn"
+              :disabled="organizingId === m.movie_id"
+              title="整理归档该 JAV 影片并生成双封面/NFO"
+              @click.stop="handleOrganizeJav(m)"
+            >
+              📦
             </button>
             <button
               class="card-mini-btn"
@@ -566,6 +768,14 @@ onUnmounted(() => stopProgressTicker());
                   {{ scrapingId === activeMovie.movie_id ? '⏳ 刮削中...' : (activeMovie.has_nfo ? '✨ 重新单部刮削' : '✨ 立即单部刮削') }}
                 </button>
                 <button @click="openManualMatch(activeMovie)">🔍 手动网络匹配</button>
+                <button @click="addMovieToQueue(activeMovie, activeEpIdx)">➕ 加入待播清单</button>
+                <button
+                  v-if="activeMovie.category === 'jav'"
+                  :disabled="organizingId === activeMovie.movie_id"
+                  @click="handleOrganizeJav(activeMovie)"
+                >
+                  {{ organizingId === activeMovie.movie_id ? '⏳ 整理中...' : '📦 JAV 整理归档' }}
+                </button>
                 <select
                   :value="activeMovie.category || 'movie'"
                   title="手动标记该作品类型 (电影/剧集/动漫/JAV)"
@@ -597,17 +807,59 @@ onUnmounted(() => stopProgressTicker());
             {{ activeMovie.plot }}
           </p>
 
-          <div v-if="activeMovie.videos.length > 0" style="display: flex; flex-direction: column; gap: 6px;">
-            <strong style="font-size: 13px; color: #f1f5f9;">选集 / 视频文件 ({{ activeMovie.videos.length }})</strong>
-            <div style="display: flex; flex-wrap: wrap; gap: 8px;">
-              <button
+          <div v-if="activeMovie.videos.length > 0" style="display: flex; flex-direction: column; gap: 8px;">
+            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+              <strong style="font-size: 13px; color: #f1f5f9;">选集 / 视频文件 ({{ activeMovie.videos.length }})</strong>
+              <label class="chk-lbl">
+                <input v-model="autoPlayNext" type="checkbox" />
+                <span>播完自动下一集 / 下一待播</span>
+              </label>
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 6px;">
+              <div
                 v-for="(v, idx) in activeMovie.videos"
                 :key="v.path"
-                :class="['btn-sm', { active: isPlaying && activeEpIdx === idx }]"
-                @click="playEpisode(idx)"
+                class="row-card"
+                style="padding: 8px 12px; background: var(--surface2);"
+                :style="{ borderColor: isPlaying && activeEpIdx === idx ? 'var(--accent)' : '' }"
               >
-                ▶ {{ v.name }} ({{ formatBytes(v.size) }})
-              </button>
+                <div style="display: flex; align-items: center; gap: 8px; overflow: hidden; flex: 1;">
+                  <button
+                    :class="['btn-sm', isPlaying && activeEpIdx === idx ? 'primary' : '']"
+                    @click="playEpisode(idx)"
+                  >
+                    ▶ {{ v.name }}
+                  </button>
+                  <span style="font-size: 11px; color: var(--muted);">{{ formatBytes(v.size) }}</span>
+                </div>
+                <div style="display: flex; gap: 5px; flex-shrink: 0;">
+                  <button class="btn-sm" title="加入待播清单" @click="addMovieToQueue(activeMovie, idx)">➕ 待播</button>
+                  <button class="btn-sm" title="仅从作品选集列表移除（不删硬盘文件）" @click="handleRemoveEpisode(activeMovie, v.path, idx, false)">🧹 移出列表</button>
+                  <button class="danger btn-sm" title="彻底删除该分集硬盘文件" @click="handleRemoveEpisode(activeMovie, v.path, idx, true)">🗑️ 删文件</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Inline Watch Queue Strip inside Player/Detail Modal -->
+          <div v-if="playlist.length > 0" style="display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border);">
+            <div style="display: flex; align-items: center; justify-content: space-between;">
+              <strong style="font-size: 13px; color: #f1f5f9;">📺 待播清单 ({{ playlist.length }})</strong>
+              <button class="btn-sm" @click="handleClearPlaylist">清空清单</button>
+            </div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <div
+                v-for="item in playlist"
+                :key="item.item_id"
+                style="display: inline-flex; align-items: center; gap: 4px; background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 3px 6px;"
+              >
+                <button class="btn-sm" style="border: none; background: transparent;" @click="playPlaylistItem(item)">
+                  ▶ {{ item.title }}
+                </button>
+                <button class="btn-sm" style="border: none; background: transparent; color: #94a3b8;" title="仅从待播清单移除" @click="removePlaylistItem(item.item_id)">
+                  ✕
+                </button>
+              </div>
             </div>
           </div>
 
@@ -638,14 +890,88 @@ onUnmounted(() => stopProgressTicker());
         </div>
 
         <div style="display: flex; flex-direction: column; gap: 8px; max-height: 360px; overflow-y: auto;">
-          <div v-for="l in libraries" :key="l.library_id" class="row-card">
-            <div>
-              <span class="tag" style="margin-right: 8px;">{{ categoryLabel(l.category) }}</span>
-              <strong style="color: #f1f5f9;">{{ l.label }}</strong>
-              <span class="pill" style="margin-left: 8px;">{{ l.movie_count }} 部</span>
-              <div style="font-size: 12px; color: var(--muted);">{{ l.root_path }}</div>
+          <div v-for="l in libraries" :key="l.library_id" class="row-card" style="flex-direction: column; align-items: stretch; gap: 8px;">
+            <div style="display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 10px;">
+              <div>
+                <span class="tag" style="margin-right: 8px;">{{ categoryLabel(l.category) }}</span>
+                <strong style="color: #f1f5f9;">{{ l.label }}</strong>
+                <span class="pill" style="margin-left: 8px;">{{ l.movie_count }} 部</span>
+                <div style="font-size: 12px; color: var(--muted);">{{ l.root_path }}</div>
+              </div>
+              <div style="display: flex; gap: 6px;">
+                <button class="btn-sm" @click="startEditMovieLib(l)">✏️ 修改</button>
+                <button class="danger btn-sm" @click="handleDeleteMovieLib(l.library_id)">移除</button>
+              </div>
             </div>
-            <button class="danger btn-sm" @click="handleDeleteMovieLib(l.library_id)">移除</button>
+            <div v-if="editingMovieLibId === l.library_id" style="display: flex; flex-wrap: wrap; gap: 8px; padding-top: 8px; border-top: 1px solid var(--border); align-items: center;">
+              <select v-model="editMovieLibForm.category">
+                <option value="movie">🎥 电影</option>
+                <option value="series">📺 剧集</option>
+                <option value="anime">🌸 动漫</option>
+                <option value="jav">🔞 JAV</option>
+              </select>
+              <input v-model="editMovieLibForm.label" type="text" placeholder="名称" style="max-width: 140px;" />
+              <input v-model="editMovieLibForm.root_path" type="text" placeholder="目录路径" style="flex: 1;" />
+              <button class="primary btn-sm" @click="saveEditMovieLib(l.library_id)">保存</button>
+              <button class="btn-sm" @click="editingMovieLibId = null">取消</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Photo Video Playback Modal (from Watch Queue) -->
+    <div v-if="activeQueuePhoto && isPlaying" class="modal-backdrop" @click.self="activeQueuePhoto = null; isPlaying = false">
+      <div class="modal-box" style="max-width: 980px; width: 95vw; padding: 0; background: #000;">
+        <div style="position: relative;">
+          <ProVideoPlayer
+            :src="`/api/v1/photos/${activeQueuePhoto.media_id}/video`"
+            media-kind="photo"
+            :media-id="activeQueuePhoto.media_id"
+            :title="activeQueuePhoto.title"
+            :autoplay="true"
+            @ended="onPlayerEnded"
+          />
+          <button
+            class="modal-close"
+            style="position: absolute; top: 10px; right: 12px; z-index: 6; background: rgba(0,0,0,0.7); border-radius: 999px; width: 34px; height: 34px;"
+            @click="activeQueuePhoto = null; isPlaying = false"
+          >✕</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Standalone Playlist Drawer Modal -->
+    <div v-if="showPlaylistModal" class="modal-backdrop" @click.self="showPlaylistModal = false">
+      <div class="modal-box" style="max-width: 680px;">
+        <div class="modal-header">
+          <span>📺 视频待播清单 ({{ playlist.length }})</span>
+          <div style="display: flex; gap: 8px; align-items: center;">
+            <label class="chk-lbl">
+              <input v-model="autoPlayNext" type="checkbox" />
+              <span>播完自动连播</span>
+            </label>
+            <button v-if="playlist.length" class="btn-sm" @click="handleClearPlaylist">清空</button>
+            <button class="modal-close" @click="showPlaylistModal = false">✕</button>
+          </div>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 8px; max-height: 55vh; overflow-y: auto;">
+          <div v-if="!playlist.length" style="text-align: center; padding: 30px; color: var(--muted);">
+            待播清单为空。在影视卡片、剧集列表或空间相册视频上点击「➕」即可加入待播清单。
+          </div>
+          <div v-for="item in playlist" :key="item.item_id" class="row-card">
+            <div style="display: flex; align-items: center; gap: 10px; overflow: hidden;">
+              <img v-if="item.thumb_url" :src="item.thumb_url" style="width: 44px; height: 44px; object-fit: cover; border-radius: 6px;" />
+              <div style="overflow: hidden;">
+                <strong style="color: #f8fafc;">{{ item.title }}</strong>
+                <div style="font-size: 11px; color: var(--muted);">{{ item.subtitle }}</div>
+              </div>
+            </div>
+            <div style="display: flex; gap: 6px; flex-shrink: 0;">
+              <button class="primary btn-sm" @click="playPlaylistItem(item)">▶ 播放</button>
+              <button class="btn-sm" title="仅从待播清单移除，不删文件" @click="removePlaylistItem(item.item_id)">✕ 移除</button>
+            </div>
           </div>
         </div>
       </div>

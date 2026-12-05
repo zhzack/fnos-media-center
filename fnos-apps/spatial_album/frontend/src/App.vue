@@ -8,6 +8,8 @@ import Compute3DView from './components/Compute3DView.vue';
 import DuplicatesView from './components/DuplicatesView.vue';
 import TrashView from './components/TrashView.vue';
 import MountsAndDisksView from './components/MountsAndDisksView.vue';
+import SettingsView from './components/SettingsView.vue';
+import TaskCenterDrawer from './components/TaskCenterDrawer.vue';
 import HoneyviewLightbox from './components/HoneyviewLightbox.vue';
 import HelpModal from './components/HelpModal.vue';
 import ToastHost from './components/ToastHost.vue';
@@ -18,10 +20,22 @@ const activeTab = ref('photos');
 const stats = ref<Stats | null>(null);
 const dupSummary = ref<DuplicateSummary | null>(null);
 const showHelp = ref(false);
+const showTasks = ref(false);
+const runningTaskCount = ref(0);
+const taskDrawerRef = ref<InstanceType<typeof TaskCenterDrawer> | null>(null);
 
 const lightboxVisible = ref(false);
 const lightboxPhotos = ref<Photo[]>([]);
 const lightboxIndex = ref(0);
+
+function openTasksDrawer() {
+  showTasks.value = true;
+  taskDrawerRef.value?.refreshTasks();
+}
+
+function handleTasksFinished() {
+  refreshStats();
+}
 
 async function refreshStats() {
   try {
@@ -51,7 +65,9 @@ function handleOpenPhoto(photo: Photo, allPhotos: Photo[], index: number) {
       :active-tab="activeTab"
       :stats="stats"
       :dup-summary="dupSummary"
+      :running-tasks="runningTaskCount"
       @update:active-tab="activeTab = $event"
+      @open-tasks="openTasksDrawer"
     />
 
     <main>
@@ -61,10 +77,12 @@ function handleOpenPhoto(photo: Photo, allPhotos: Photo[], index: number) {
         @open-photo="handleOpenPhoto"
         @show-help="showHelp = true"
         @updated="refreshStats"
+        @open-tasks="openTasksDrawer"
       />
 
       <MoviesWallView
         v-else-if="activeTab === 'movies'"
+        @open-tasks="openTasksDrawer"
       />
 
       <MediaHubView
@@ -90,8 +108,23 @@ function handleOpenPhoto(photo: Photo, allPhotos: Photo[], index: number) {
       <MountsAndDisksView
         v-else-if="activeTab === 'storage'"
         @updated="refreshStats"
+        @open-tasks="openTasksDrawer"
+      />
+
+      <SettingsView
+        v-else-if="activeTab === 'settings'"
+        @updated="refreshStats"
+        @open-tasks="openTasksDrawer"
       />
     </main>
+
+    <TaskCenterDrawer
+      ref="taskDrawerRef"
+      :visible="showTasks"
+      @close="showTasks = false"
+      @running-count="runningTaskCount = $event"
+      @finished="handleTasksFinished"
+    />
 
     <HoneyviewLightbox
       :visible="lightboxVisible"

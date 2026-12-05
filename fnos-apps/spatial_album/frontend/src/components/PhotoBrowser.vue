@@ -5,6 +5,7 @@ import { useToast } from '../composables/useToast';
 import { useInfiniteScroll } from '../composables/useInfiniteScroll';
 import { formatDateLabel, formatDuration } from '../composables/useFormat';
 import type { Photo, Album, TimelineYear, LocationItem, LibraryItem } from '../types';
+import PhotoTransferModal from './PhotoTransferModal.vue';
 
 const props = defineProps<{
   mediaTypePreset?: 'all' | 'photo' | 'video';
@@ -14,7 +15,10 @@ const emit = defineEmits<{
   (e: 'open-photo', photo: Photo, allPhotos: Photo[], index: number): void;
   (e: 'show-help'): void;
   (e: 'updated'): void;
+  (e: 'open-tasks'): void;
 }>();
+
+const showTransferModal = ref(false);
 
 const { showToast } = useToast();
 
@@ -442,9 +446,18 @@ async function open3dViewerForPhoto(p: Photo) {
       <button class="btn-sm" @click="clearSelection">取消 (Esc)</button>
       <button class="btn-sm" @click="handleStarSelected">⭐ 收藏</button>
       <button class="btn-sm" @click="handleAddToAlbum">📂 加入相册</button>
+      <button class="primary btn-sm" @click="showTransferModal = true">📦 转移到其他盘</button>
       <button class="danger btn-sm" @click="handleDeleteSelected">
         {{ directPermanentDelete ? '🔥 彻底物理删除' : '🗑️ 移入回收站 (Del)' }}
       </button>
     </div>
+
+    <PhotoTransferModal
+      :visible="showTransferModal"
+      :photo-ids="Array.from(selectedIds)"
+      @close="showTransferModal = false"
+      @transferred="clearSelection(); refreshFilters(); loadBatch(true); emit('updated')"
+      @open-tasks="showTransferModal = false; clearSelection(); emit('open-tasks')"
+    />
   </div>
 </template>

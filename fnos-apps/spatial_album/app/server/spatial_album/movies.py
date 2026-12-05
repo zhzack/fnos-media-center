@@ -158,6 +158,18 @@ class MovieStore:
                     last_watched_at TEXT NOT NULL,
                     FOREIGN KEY (movie_id) REFERENCES movies(movie_id) ON DELETE CASCADE
                 );
+                CREATE TABLE IF NOT EXISTS playlist_items (
+                    item_id TEXT PRIMARY KEY,
+                    media_kind TEXT NOT NULL,
+                    media_id INTEGER NOT NULL,
+                    episode_index INTEGER NOT NULL DEFAULT 0,
+                    title TEXT NOT NULL,
+                    subtitle TEXT NOT NULL DEFAULT '',
+                    video_path TEXT NOT NULL DEFAULT '',
+                    thumb_url TEXT NOT NULL DEFAULT '',
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                );
                 CREATE INDEX IF NOT EXISTS idx_movies_lib ON movies(library_id, title);
                 CREATE INDEX IF NOT EXISTS idx_movies_year ON movies(year DESC, rating DESC);
                 CREATE INDEX IF NOT EXISTS idx_watch_recent ON watch_history(last_watched_at DESC);
@@ -221,7 +233,37 @@ class MovieStore:
             cur = conn.execute("DELETE FROM movie_libraries WHERE library_id = ?", (library_id,))
             return cur.rowcount > 0
 
-    def rescan(self, library_id: str | None = None) -> dict[str, Any]:
+    def update_library(
+        self,
+        library_id: str,
+        *,
+        label: str | None = None,
+        root_path: str | None = None,
+        category: str | None = None,
+    ) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM movie_libraries WHERE library_id = ?", (library_id,)).fetchone()
+            if not row:
+                return None
+            new_label = row["label"] if label is None else (label.strip() or row["label"])
+            new_path = row["root_path"]
+            if root_path is not None and root_path.strip():
+                target = Path(root_path.strip()).resolve()
+                if not target.is_dir():
+                    raise FileNotFoundError(f"影视目录不存在: {root_path}")
+                new_path = str(target)
+            new_cat = row["category"] if category is None else category.strip().lower()
+            conn.execute(
+                "UPDATE movie_libraries SET label = ?, root_path = ?, category = ? WHERE library_id = ?",
+                (new_label, new_path, new_cat, library_id),
+            )
+            updated = conn.execute(
+                "SELECT ml.*, (SELECT COUNT(*) FROM movies m WHERE m.library_id = ml.library_id) AS movie_count FROM movie_libraries ml WHERE ml.library_id = ?",
+                (library_id,),
+            ).fetchone()
+        return {**dict(updated), "exists": Path(new_path).is_dir()} if updated else None
+
+    def rescan(self, library_id: str | None = None, progress_cb: Any = None) -> dict[str, Any]:
         """Scan movie libraries, parse NFO/posters/fanarts, and sync into `movies` table."""
         with self._lock, self._connect() as conn:
             if library_id:
@@ -229,18 +271,23 @@ class MovieStore:
             else:
                 libs = conn.execute("SELECT * FROM movie_libraries").fetchall()
 
+        if progress_cb:
+            progress_cb(0, max(1, len(libs)), f"准备扫描 {len(libs)} 个影视库...")
+
         now = _utc_now()
         seen_folders: set[str] = set()
         upserted = 0
         scanned_libs: list[str] = []
 
         records: list[tuple[Any, ...]] = []
-        for lib in libs:
+        for idx_l, lib in enumerate(libs):
             lid = lib["library_id"]
             root = Path(lib["root_path"])
             if not root.is_dir():
                 continue
             scanned_libs.append(lid)
+            if progress_cb:
+                progress_cb(idx_l, len(libs), f"正在扫描影视库 [{lib['label']}] ({root})...")
             for dirpath, dirnames, filenames in os.walk(root):
                 dirnames[:] = [d for d in dirnames if d not in IGNORED_DIRS and not d.startswith(".")]
                 vids = sorted(
@@ -591,8 +638,138 @@ class MovieStore:
                             continue
 
             conn.execute("DELETE FROM watch_history WHERE movie_id = ?", (movie_id,))
+            conn.execute("DELETE FROM playlist_items WHERE media_kind = 'movie' AND media_id = ?", (movie_id,))
             conn.execute("DELETE FROM movies WHERE movie_id = ?", (movie_id,))
         return {"deleted": True, "movie_id": movie_id, "deleted_files": delete_files, "removed_paths": removed_files}
+
+    def relocate_organized_jav(
+        self,
+        movie_id: int,
+        target_dir: str,
+        video_paths: list[str],
+        meta: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        now = _utc_now()
+        vlist = []
+        total_size = 0
+        for vp in video_paths:
+            p = Path(vp)
+            if p.is_file():
+                sz = p.stat().st_size
+                total_size += sz
+                vlist.append({"name": p.name, "path": str(p), "size": sz})
+        primary_vp = vlist[0]["path"] if vlist else ""
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE movies SET
+                    folder_path = ?, title = ?, original_title = ?, year = ?, rating = ?,
+                    runtime_min = ?, plot = ?, genres_json = ?, director = ?, actors_json = ?,
+                    poster_path = COALESCE(NULLIF(?, ''), poster_path),
+                    fanart_path = COALESCE(NULLIF(?, ''), fanart_path),
+                    nfo_path = ?, video_files_json = ?, primary_video_path = ?, file_size = ?,
+                    category_override = 'jav', updated_at = ?
+                WHERE movie_id = ?
+                """,
+                (
+                    target_dir,
+                    meta.get("title", ""), meta.get("original_title", ""), meta.get("year", ""),
+                    float(meta.get("rating") or 0), int(meta.get("runtime_min") or 0),
+                    meta.get("plot", ""), json.dumps(meta.get("genres", []), ensure_ascii=False),
+                    meta.get("director", ""), json.dumps(meta.get("actors", []), ensure_ascii=False),
+                    meta.get("poster_path", ""), meta.get("fanart_path", ""),
+                    meta.get("nfo_path", ""), json.dumps(vlist, ensure_ascii=False), primary_vp,
+                    total_size, now, movie_id,
+                ),
+            )
+        return self.get_movie(movie_id)
+
+    def remove_movie_episode(
+        self,
+        movie_id: int,
+        *,
+        video_path: str,
+        delete_file: bool = False,
+    ) -> dict[str, Any]:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT m.*, ml.root_path AS lib_root FROM movies m JOIN movie_libraries ml ON ml.library_id = m.library_id WHERE m.movie_id = ?",
+                (movie_id,),
+            ).fetchone()
+            if not row:
+                raise FileNotFoundError("影片不存在")
+            videos = json.loads(row["video_files_json"] or "[]")
+            kept = [v for v in videos if v.get("path") != video_path]
+            if len(kept) == len(videos):
+                raise FileNotFoundError("未找到指定分集文件")
+
+            if delete_file:
+                vp = Path(video_path)
+                lib_root = Path(row["lib_root"]).resolve()
+                if vp.is_file() and (lib_root in vp.resolve().parents):
+                    vp.unlink()
+
+            conn.execute("DELETE FROM playlist_items WHERE media_kind = 'movie' AND media_id = ? AND video_path = ?", (movie_id, video_path))
+
+            if not kept:
+                conn.execute("DELETE FROM watch_history WHERE movie_id = ?", (movie_id,))
+                conn.execute("DELETE FROM movies WHERE movie_id = ?", (movie_id,))
+                return {"movie_deleted": True, "movie": None}
+
+            total_sz = sum(int(v.get("size") or 0) for v in kept)
+            primary_vp = kept[0]["path"]
+            now = _utc_now()
+            conn.execute(
+                "UPDATE movies SET video_files_json = ?, primary_video_path = ?, file_size = ?, updated_at = ? WHERE movie_id = ?",
+                (json.dumps(kept, ensure_ascii=False), primary_vp, total_sz, now, movie_id),
+            )
+        return {"movie_deleted": False, "movie": self.get_movie(movie_id)}
+
+    def list_playlist(self) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT * FROM playlist_items ORDER BY sort_order ASC, created_at ASC").fetchall()
+        return [dict(r) for r in rows]
+
+    def add_playlist_item(
+        self,
+        *,
+        media_kind: str,
+        media_id: int,
+        episode_index: int = 0,
+        title: str,
+        subtitle: str = "",
+        video_path: str = "",
+        thumb_url: str = "",
+    ) -> dict[str, Any]:
+        now = _utc_now()
+        with self._lock, self._connect() as conn:
+            dup = conn.execute(
+                "SELECT * FROM playlist_items WHERE media_kind = ? AND media_id = ? AND episode_index = ?",
+                (media_kind, media_id, episode_index),
+            ).fetchone()
+            if dup:
+                return dict(dup)
+            max_ord = conn.execute("SELECT COALESCE(MAX(sort_order), 0) FROM playlist_items").fetchone()[0]
+            item_id = f"pl_{uuid.uuid4().hex[:10]}"
+            conn.execute(
+                """
+                INSERT INTO playlist_items (item_id, media_kind, media_id, episode_index, title, subtitle, video_path, thumb_url, sort_order, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (item_id, media_kind, media_id, episode_index, title, subtitle, video_path, thumb_url, int(max_ord) + 1, now),
+            )
+            row = conn.execute("SELECT * FROM playlist_items WHERE item_id = ?", (item_id,)).fetchone()
+        return dict(row) if row else {}
+
+    def remove_playlist_item(self, item_id: str) -> bool:
+        with self._lock, self._connect() as conn:
+            cur = conn.execute("DELETE FROM playlist_items WHERE item_id = ?", (item_id,))
+            return cur.rowcount > 0
+
+    def clear_playlist(self) -> int:
+        with self._lock, self._connect() as conn:
+            cur = conn.execute("DELETE FROM playlist_items")
+            return cur.rowcount
 
     def save_watch_progress(
         self,
