@@ -1,57 +1,43 @@
-# Spatial 3D Lab（单图 3D 视角 & 多角度物体三维重建实验台）
+# Feiniu Media Center & Spatial 3D Lab（飞牛媒体中心 · 空间相册 · 影视墙 · 搜片下载 · 3D 算力联动）
 
-本项目整理了苹果 **Vision Pro 单图 3D 视角效果**的技术原理，以及面向 **Windows（AMD RX 9070 XT / CPU）** 与 **macOS（Mac mini M4 / MacBook M1）** 的 **6 套本地可部署三维重建方案**，并提供跨平台的环境探测、素材预处理、`.ply` 点云/高斯模型检视工具与实操脚本。
+本项目是一套完整的 **飞牛 NAS（fnOS）多媒体中枢与多机 3D 重建工作台**：将 **空间相册与自拍视频管理、专业播放器、多源影视海报墙与单部刮削、JAV 编号整理、搜片下载、飞牛综合运维（含 Clash/Mihomo 控制）** 与 **Spatial 3D Lab（Windows RX 9070 XT / macOS M4 Apple Silicon / 远程 GPU 节点一键配对）** 统一整合在一个完整仓库中。
 
-## 目录结构
+## 仓库目录结构
 
 ```text
-spatial-3d-lab/
-├── README.md
-├── pyproject.toml
-├── docs/                                   # 技术原理与 6 套方案本地部署手册
-│   ├── 01-vision-pro-architecture.md       # Vision Pro 单图 3D 视角原理与 API
-│   ├── 02-solutions-and-hardware-matrix.md # 6 套方案全景对比与硬件适配矩阵
-│   ├── 03-setup-single-image-sharp-depthpro.md # 方案 1：SHARP + Depth Pro
-│   ├── 04-setup-apple-object-capture.md    # 方案 2：Apple Object Capture (Mac M4)
-│   ├── 05-setup-colmap-and-brush-3dgs.md   # 方案 3：COLMAP + Brush 跨平台 3DGS
-│   ├── 06-setup-vggt-openmvs-hunyuan3d.md  # 方案 4/5/6：VGGT、OpenMVS、Hunyuan3D-2
-│   ├── 07-http-api-guide.md                # HTTP 上传生成接口与在线工作台说明
-│   ├── 08-nas-photos-and-history.md        # 方案产物映射、作品相册与非破坏性运镜剪辑说明
-│   └── 09-fnos-album-app-and-api.md        # 飞牛独立「空间相册」fnOS App (.fpk) 与纯 API 对接
-├── fnos-apps/                              # 飞牛私有云原生桌面应用源码
-│   └── spatial_album/                      # 「空间相册」App (RAW折叠/批删/回收站/3D产物库)
-├── platforms/                              # 按平台隔离的专有实现目录（不可共用代码拆开）
-│   ├── windows-rocm/                       # Windows 11 + AMD RX 9070 XT (ROCm) 方案 1 实现
-│   │   ├── README.md
-│   │   ├── setup_rocm.ps1
-│   │   └── run_sharp_rocm.py
-│   └── macos-m4/                           # macOS Apple Silicon (M4 MPS) 方案 1 实现
-│       ├── README.md
-│       ├── setup_macos.sh
-│       └── run_sharp_mps.py
-├── viewer/                                 # 上传生成 + 飞牛相册 + 历史映射 + WebGL2 查看器
-│   └── index.html
-├── samples/                                # 方案 1 单图测试样例（mug.jpg / koala.jpg / pier.jpg）
-├── src/spatial_lab/                        # 跨平台共用工作台核心库与 CLI
-│   ├── cli.py                              # 统一命令行入口
-│   ├── api_app.py                          # FastAPI HTTP 接口（上传/NAS/历史映射/Swagger）
-│   ├── job_manager.py                      # 后台生成队列、设备锁与产物管理
-│   ├── catalog.py                          # 源照片 -> 方案 -> 产物 SQLite 关系目录与历史库
-│   ├── album_client.py                     # 飞牛独立「空间相册」App HTTP 客户端（读图与回传产物）
-│   ├── nas_photos.py                       # 飞牛相册回退适配器（仅未配置相册 API 时启用）
-│   ├── methods.py                          # 多方案/跨节点能力探测与注册表
-│   ├── env_check.py                        # 硬件/PyTorch(ROCm/CUDA/MPS)/外部工具探测
-│   ├── dataset_prep.py                     # 视频抽帧、图片EXIF纠正与分辨率缩放预处理
-│   ├── sharp_common.py                     # SHARP 共用张量预处理与反投影逻辑
-│   ├── gaussian_preview.py                 # 纯 PyTorch 多视角视差条/深度图/动图渲染器
-│   ├── ply_inspector.py                    # ASCII / Binary .ply 文件结构与包围盒检视器
-│   └── viewer_server.py                    # .ply 模型扫描与轻量静态服务辅助
-├── scripts/                                # 辅助脚本与补丁
-│   ├── rdna4_gemm_patch.py                 # AMD RDNA4 (gfx1201) 大矩阵 FP32 分块补丁
-│   ├── run_colmap_sfm.ps1                  # Windows COLMAP 稀疏位姿提取脚本
-│   └── run_colmap_sfm.sh                   # macOS/Linux COLMAP 稀疏位姿提取脚本
+fnos-media-center/
+├── fnos-apps/
+│   ├── spatial_album/                      # 🎞️ 飞牛媒体中心主 App (:8810 · FastAPI + Vue 3)
+│   │   ├── app/server/spatial_album/       #   相册图库、影视墙、多源刮削器、字幕转码、后台任务中心、算力节点管理
+│   │   └── frontend/                       #   Vue 3 + TypeScript + Vite 前端源码
+│   └── fnos_hub/                           # 🛠️ 飞牛综合运维与 Clash 控制中枢 App (:8899 · .fpk)
+├── services/
+│   └── media-organizer/                    # 🧲 Media Hub 搜片检索下载器 & 影视/JAV 批处理 CLI (:8090)
+├── src/spatial_lab/                        # 🧊 Spatial 3D Lab 核心库与 CLI（SHARP/Brush/VGGT/PLY）
+├── platforms/                              # 跨平台本地推理脚本（Windows ROCm / macOS M4 MPS）
+├── viewer/                                 # WebGL2 3DGS 点云与视差预览器
+├── scripts/                                # COLMAP & GPU 辅助脚本
+├── docs/                                   # 技术文档与 6 套 3D 重建方案手册
 └── tests/                                  # 单元测试
 ```
+
+## 核心特性
+
+1. **空间相册 & 自拍视频管理**
+   - 独立图库来源标记（手机备份 / 相机拍摄 / 一般相册），自动屏蔽影视库与 `.nfo` / 海报壁纸防混扫；
+   - 默认折叠同名 RAW 原片，完整支持 Apple Live Photo 动态画面（可在设置页配置是否自动播放）；
+   - 支持**一键将照片/视频（含同名 RAW 与 Live 伴生文件）移动或复制到其他挂载硬盘目录**。
+2. **多分区影视墙 · 7 站并联刮削 · JAV 归档**
+   - 分区筛选（电影 / 剧集 / 动漫 / JAV / 待刮削），支持单部影片独立标记类型（电影 vs 剧集）、移除或彻底删除文件/分集；
+   - 并联聚合 **TMDB、Bangumi、TVMaze、MyAnimeList(Jikan)、Apple iTunes、豆瓣、R18.dev / DMM**，支持单部刮削、手动网络候选匹配与 JAV 单片/批量目录规整及 2:3 双封面裁切。
+3. **专业 HTML5 视频播放器 & 待播清单**
+   - 播放倍速（0.5x–3.0x）、外挂字幕（`.srt/.ass/.ssa/.vtt` 自动转 WebVTT、支持 ±0.5s 时间微调与字号切换）、旋转 0°–270°、镜像、PiP、PNG 截图、全屏与网页全屏兜底；
+   - 持久化 **视频待播清单** 与自动连播下一集/下一项，支持全局偏好与键盘快捷键完全自定义。
+4. **统一设置中心 & 后台任务中心**
+   - 将 **存储磁盘/SMB/NFS 挂载编辑、目录子文件夹归类、播放与相册偏好、快捷键绑定、网络代理与刮削配置** 集中于 `⚙️ 系统设置`；
+   - `📋 任务中心` 实时追踪扫描、批量刮削、JAV 整理与跨盘文件转移的百分比进度、日志与执行结果。
+5. **Spatial 3D Lab 多设备算力互联**
+   - 支持一键生成 Windows/Linux/macOS Worker 安装脚本或 SSH 主动推送配对远程 GPU 算力机，从相册直发 3D 重建并回传结果。
 
 ## 快速开始
 

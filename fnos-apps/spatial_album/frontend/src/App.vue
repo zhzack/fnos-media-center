@@ -7,14 +7,16 @@ import MediaHubView from './components/MediaHubView.vue';
 import Compute3DView from './components/Compute3DView.vue';
 import DuplicatesView from './components/DuplicatesView.vue';
 import TrashView from './components/TrashView.vue';
-import MountsAndDisksView from './components/MountsAndDisksView.vue';
 import SettingsView from './components/SettingsView.vue';
 import TaskCenterDrawer from './components/TaskCenterDrawer.vue';
 import HoneyviewLightbox from './components/HoneyviewLightbox.vue';
 import HelpModal from './components/HelpModal.vue';
 import ToastHost from './components/ToastHost.vue';
 import { api } from './api/client';
+import { useSettings } from './composables/useSettings';
 import type { Stats, DuplicateSummary, Photo } from './types';
+
+const { loadAppSettings } = useSettings();
 
 const activeTab = ref('photos');
 const stats = ref<Stats | null>(null);
@@ -49,6 +51,7 @@ async function refreshStats() {
 }
 
 onMounted(() => {
+  loadAppSettings();
   refreshStats();
 });
 
@@ -103,12 +106,6 @@ function handleOpenPhoto(photo: Photo, allPhotos: Photo[], index: number) {
       <TrashView
         v-else-if="activeTab === 'trash'"
         @updated="refreshStats"
-      />
-
-      <MountsAndDisksView
-        v-else-if="activeTab === 'storage'"
-        @updated="refreshStats"
-        @open-tasks="openTasksDrawer"
       />
 
       <SettingsView

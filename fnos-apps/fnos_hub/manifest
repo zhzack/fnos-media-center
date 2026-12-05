@@ -1,0 +1,11 @@
+appname               = fnos_hub
+version               = 1.1.0
+display_name          = 飞牛总控中心
+desc                  = 飞牛 NAS 统一数字中枢：集成系统服务/Docker/端口运维、Clash/Mihomo 代理控制、Media Hub 媒体检索下载、空间相册与视频管理、Spatial 3D Lab 工作台。
+platform              = all
+source                = thirdparty
+maintainer            = Antigravity
+desktop_uidir         = ui
+desktop_applaunchname = fnos_hub.Application
+service_port          = 8899
+checkport             = true

@@ -294,6 +294,14 @@ export interface AppSettings {
   album_exclude_globs: string;
   jav_organize_inplace: boolean;
   scraper_sources: string[];
+  auto_play_live_photo: boolean;
+  video_default_fullscreen: boolean;
+  video_auto_play_next: boolean;
+  video_default_speed: number;
+  video_seek_step_sec: number;
+  video_subtitle_font_size: 'sm' | 'md' | 'lg';
+  enable_video_shortcuts: boolean;
+  player_shortcuts: Record<string, string>;
 }
 
 export interface AppTask {

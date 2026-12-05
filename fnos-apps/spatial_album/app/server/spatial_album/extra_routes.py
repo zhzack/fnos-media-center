@@ -275,15 +275,15 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
     def get_movie_poster(movie_id: int) -> Response:
         p = movie_store.get_or_build_poster(movie_id, "poster")
         if p and p.is_file():
-            return FileResponse(p, headers={"Cache-Control": "public, max-age=86400"})
+            return FileResponse(p, headers={"Cache-Control": "public, max-age=60, must-revalidate"})
         svg = '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="450"><rect width="300" height="450" fill="#101724"/><text x="150" y="220" text-anchor="middle" font-size="48">🎬</text></svg>'
-        return Response(content=svg, media_type="image/svg+xml")
+        return Response(content=svg, media_type="image/svg+xml", headers={"Cache-Control": "no-cache"})
 
     @app.get("/api/v1/movies/{movie_id}/fanart")
     def get_movie_fanart(movie_id: int) -> Response:
         p = movie_store.get_or_build_poster(movie_id, "fanart")
         if p and p.is_file():
-            return FileResponse(p, headers={"Cache-Control": "public, max-age=86400"})
+            return FileResponse(p, headers={"Cache-Control": "public, max-age=60, must-revalidate"})
         return get_movie_poster(movie_id)
 
     @app.get("/api/v1/movies/{movie_id}/stream")

@@ -1,0 +1,1596 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>飞牛 NAS 影视全能中枢 - fnOS Media Hub</title>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --card-bg: rgba(23, 30, 48, 0.75);
+      --card-border: rgba(255, 255, 255, 0.08);
+      --primary: #6366f1;
+      --primary-hover: #4f46e5;
+      --accent: #06b6d4;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --success: #10b981;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background-color: var(--bg);
+      background-image: radial-gradient(at 0% 0%, rgba(99, 102, 241, 0.15) 0px, transparent 50%),
+                        radial-gradient(at 100% 100%, rgba(6, 182, 212, 0.12) 0px, transparent 50%);
+      color: var(--text-main);
+      font-family: var(--font);
+      min-height: 100vh;
+      line-height: 1.5;
+    }
+
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      backdrop-filter: blur(16px);
+      background: rgba(11, 15, 25, 0.85);
+      border-bottom: 1px solid var(--card-border);
+      padding: 0.8rem 1.5rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 1rem;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      font-size: 1.25rem;
+      font-weight: 700;
+      background: linear-gradient(135deg, #a5b4fc, #38bdf8);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .nav-tabs {
+      display: flex;
+      gap: 0.4rem;
+      background: rgba(255, 255, 255, 0.05);
+      padding: 0.3rem;
+      border-radius: 9999px;
+      border: 1px solid var(--card-border);
+    }
+
+    .nav-tab {
+      padding: 0.45rem 1.1rem;
+      border-radius: 9999px;
+      cursor: pointer;
+      font-size: 0.88rem;
+      font-weight: 500;
+      color: var(--text-muted);
+      transition: all 0.2s;
+      border: none;
+      background: none;
+    }
+
+    .nav-tab:hover { color: #fff; }
+    .nav-tab.active {
+      background: var(--primary);
+      color: #fff;
+      box-shadow: 0 4px 12px rgba(99, 102, 241, 0.35);
+    }
+
+    .header-status {
+      display: flex;
+      align-items: center;
+      gap: 0.8rem;
+      font-size: 0.85rem;
+    }
+
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.3rem 0.8rem;
+      background: rgba(16, 185, 129, 0.12);
+      color: var(--success);
+      border: 1px solid rgba(16, 185, 129, 0.25);
+      border-radius: 9999px;
+      font-weight: 600;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+      box-shadow: 0 0 8px currentColor;
+    }
+
+    main {
+      max-width: 1200px;
+      margin: 1.5rem auto;
+      padding: 0 1rem 3rem 1rem;
+    }
+
+    .tab-content { display: none; }
+    .tab-content.active { display: block; animation: fadeIn 0.3s ease; }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 1rem;
+      padding: 1.5rem;
+      backdrop-filter: blur(12px);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
+      margin-bottom: 1.5rem;
+    }
+
+    /* 搜索栏区 */
+    .search-box {
+      display: flex;
+      gap: 0.8rem;
+      flex-wrap: wrap;
+    }
+
+    .input-wrapper {
+      position: relative;
+      flex: 1;
+      min-width: 260px;
+    }
+
+    input[type="text"], select {
+      width: 100%;
+      padding: 0.85rem 1.2rem;
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 0.75rem;
+      color: #fff;
+      font-size: 1rem;
+      outline: none;
+      transition: all 0.2s;
+    }
+
+    input[type="text"]:focus, select:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.25);
+    }
+
+    .btn {
+      padding: 0.85rem 1.5rem;
+      border-radius: 0.75rem;
+      border: none;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+      transition: all 0.2s;
+      white-space: nowrap;
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, var(--primary), var(--primary-hover));
+      color: #fff;
+      box-shadow: 0 4px 14px rgba(99, 102, 241, 0.35);
+    }
+    .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 6px 20px rgba(99, 102, 241, 0.45); }
+
+    .btn-secondary {
+      background: rgba(255, 255, 255, 0.08);
+      color: #e2e8f0;
+      border: 1px solid var(--card-border);
+    }
+    .btn-secondary:hover { background: rgba(255, 255, 255, 0.14); }
+
+    .btn-success {
+      background: linear-gradient(135deg, #10b981, #059669);
+      color: #fff;
+      box-shadow: 0 4px 12px rgba(16, 185, 129, 0.3);
+    }
+    .btn-success:hover { transform: translateY(-1px); }
+
+    .btn-sm {
+      padding: 0.45rem 0.85rem;
+      font-size: 0.82rem;
+      border-radius: 0.5rem;
+    }
+
+    /* 路径配置与过滤器 */
+    .filter-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 1rem;
+      margin-top: 1.2rem;
+      padding-top: 1.2rem;
+      border-top: 1px solid var(--card-border);
+    }
+
+    .path-selector-box {
+      flex: 1;
+      min-width: 320px;
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+    }
+
+    .label-badge {
+      font-size: 0.85rem;
+      color: var(--text-muted);
+      white-space: nowrap;
+      display: flex;
+      align-items: center;
+      gap: 0.3rem;
+    }
+
+    .filter-badges {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      flex-wrap: wrap;
+    }
+
+    .chip {
+      padding: 0.4rem 0.9rem;
+      border-radius: 9999px;
+      font-size: 0.82rem;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--card-border);
+      color: var(--text-muted);
+      cursor: pointer;
+      user-select: none;
+      transition: all 0.2s;
+    }
+
+    .chip.active {
+      background: rgba(99, 102, 241, 0.2);
+      border-color: var(--primary);
+      color: #a5b4fc;
+      font-weight: 600;
+    }
+
+    /* TMDB 电影展示卡片 */
+    .movie-banner {
+      display: flex;
+      gap: 1.5rem;
+      background: linear-gradient(135deg, rgba(30, 41, 59, 0.8), rgba(15, 23, 42, 0.9));
+      border: 1px solid rgba(99, 102, 241, 0.3);
+      border-radius: 1rem;
+      padding: 1.5rem;
+      margin-bottom: 1.5rem;
+    }
+
+    .movie-poster {
+      width: 120px;
+      height: 175px;
+      border-radius: 0.6rem;
+      object-fit: cover;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+      background: #1e293b;
+      flex-shrink: 0;
+    }
+
+    .movie-info h3 {
+      font-size: 1.35rem;
+      margin-bottom: 0.3rem;
+      color: #fff;
+    }
+
+    .movie-meta {
+      display: flex;
+      align-items: center;
+      gap: 0.8rem;
+      font-size: 0.88rem;
+      margin-bottom: 0.8rem;
+      color: var(--text-muted);
+    }
+
+    .rating {
+      color: #facc15;
+      font-weight: 700;
+      background: rgba(250, 204, 21, 0.12);
+      padding: 0.15rem 0.5rem;
+      border-radius: 0.4rem;
+    }
+
+    .movie-desc {
+      font-size: 0.88rem;
+      color: #cbd5e1;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      line-height: 1.6;
+    }
+
+    /* 结果列表卡片 */
+    .result-item {
+      background: rgba(15, 23, 42, 0.6);
+      border: 1px solid var(--card-border);
+      border-radius: 0.85rem;
+      padding: 1.1rem 1.3rem;
+      margin-bottom: 0.8rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      transition: all 0.2s;
+    }
+
+    .result-item:hover {
+      background: rgba(30, 41, 59, 0.7);
+      border-color: rgba(99, 102, 241, 0.35);
+      transform: translateY(-1px);
+    }
+
+    .result-main { flex: 1; }
+    .result-title {
+      font-size: 0.98rem;
+      font-weight: 600;
+      color: #f1f5f9;
+      margin-bottom: 0.45rem;
+      word-break: break-all;
+    }
+
+    .result-tags {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+      font-size: 0.78rem;
+    }
+
+    .tag {
+      padding: 0.15rem 0.55rem;
+      border-radius: 0.35rem;
+      font-weight: 600;
+    }
+
+    .tag-4k { background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.3); }
+    .tag-1080p { background: rgba(6, 182, 212, 0.2); color: #38bdf8; border: 1px solid rgba(6, 182, 212, 0.3); }
+    .tag-zh { background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.3); }
+    .tag-feature { background: rgba(148, 163, 184, 0.15); color: #cbd5e1; }
+    .tag-seed { background: rgba(16, 185, 129, 0.18); color: #34d399; font-weight: 700; }
+    .tag-source { background: rgba(255, 255, 255, 0.05); color: #94a3b8; }
+
+    .result-actions {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      flex-shrink: 0;
+    }
+
+    /* 任务列表 */
+    .task-item {
+      background: rgba(15, 23, 42, 0.6);
+      border: 1px solid var(--card-border);
+      border-radius: 0.85rem;
+      padding: 1.2rem;
+      margin-bottom: 1rem;
+    }
+
+    .task-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      margin-bottom: 0.8rem;
+    }
+
+    .task-name {
+      font-weight: 600;
+      color: #f1f5f9;
+      font-size: 1rem;
+      max-width: 75%;
+      word-break: break-all;
+    }
+
+    .progress-bar-bg {
+      width: 100%;
+      height: 8px;
+      background: rgba(255, 255, 255, 0.08);
+      border-radius: 9999px;
+      overflow: hidden;
+      margin-bottom: 0.6rem;
+    }
+
+    .progress-bar-fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--primary), var(--accent));
+      border-radius: 9999px;
+      transition: width 0.3s ease;
+    }
+
+    .task-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.82rem;
+      color: var(--text-muted);
+    }
+
+    /* 浮动 Toast 提示 */
+    .toast {
+      position: fixed;
+      bottom: 2rem;
+      right: 2rem;
+      background: rgba(15, 23, 42, 0.95);
+      border: 1px solid var(--primary);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+      color: #fff;
+      padding: 0.85rem 1.4rem;
+      border-radius: 0.75rem;
+      font-size: 0.92rem;
+      z-index: 1000;
+      opacity: 0;
+      transform: translateY(20px);
+      transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* 空状态 */
+    .empty-state {
+      text-align: center;
+      padding: 3rem 1rem;
+      color: var(--text-muted);
+    }
+    .empty-icon { font-size: 2.8rem; margin-bottom: 0.6rem; }
+
+    /* 开关 Toggle */
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 44px;
+      height: 24px;
+      flex-shrink: 0;
+    }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background-color: rgba(255, 255, 255, 0.15);
+      transition: .3s;
+      border-radius: 24px;
+      border: 1px solid var(--card-border);
+    }
+    .slider:before {
+      position: absolute;
+      content: "";
+      height: 18px;
+      width: 18px;
+      left: 2px;
+      bottom: 2px;
+      background-color: white;
+      transition: .3s;
+      border-radius: 50%;
+    }
+    input:checked + .slider {
+      background-color: var(--primary);
+    }
+    input:checked + .slider:before {
+      transform: translateX(20px);
+    }
+
+    /* 站点设置卡片 */
+    .indexer-item {
+      background: rgba(15, 23, 42, 0.5);
+      border: 1px solid var(--card-border);
+      border-radius: 0.85rem;
+      padding: 1rem 1.2rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.8rem;
+    }
+    .indexer-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .indexer-title {
+      font-weight: 600;
+      font-size: 0.98rem;
+      color: #f1f5f9;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .indexer-desc {
+      font-size: 0.8rem;
+      color: var(--text-muted);
+    }
+    .indexer-url-row {
+      display: flex;
+      gap: 0.6rem;
+      align-items: center;
+    }
+    .indexer-url-row input {
+      flex: 1;
+      padding: 0.45rem 0.8rem;
+      font-size: 0.85rem;
+      background: rgba(0, 0, 0, 0.3);
+    }
+    .ping-badge {
+      font-size: 0.78rem;
+      padding: 0.2rem 0.6rem;
+      border-radius: 9999px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+    }
+    .ping-success { background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.3); }
+    .ping-fail { background: rgba(239, 68, 68, 0.15); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.3); }
+    .ping-loading { background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.3); }
+
+    /* 响应式调整 */
+    @media (max-width: 768px) {
+      header { flex-direction: column; align-items: stretch; }
+      .nav-tabs { justify-content: center; }
+      .result-item { flex-direction: column; align-items: stretch; }
+      .result-actions { justify-content: flex-end; }
+      .movie-banner { flex-direction: column; align-items: center; text-align: center; }
+      .movie-meta { justify-content: center; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 顶部导航 -->
+  <header>
+    <div class="brand">
+      <span>🐮</span>
+      <span>飞牛影视全能中枢</span>
+    </div>
+
+    <nav class="nav-tabs">
+      <button class="nav-tab active" onclick="switchTab('search')">🔍 磁力检索与下载</button>
+      <button class="nav-tab" onclick="switchTab('tasks')">⬇️ 下载任务管理 <span id="activeCount" style="display:none; padding: 0.1rem 0.4rem; background: var(--primary); border-radius: 9999px; font-size: 0.75rem; color: #fff;">0</span></button>
+      <button class="nav-tab" onclick="switchTab('media')">🎬 飞牛媒体库与整理</button>
+      <button class="nav-tab" onclick="switchTab('history')">📜 历史台账</button>
+      <button class="nav-tab" onclick="switchTab('settings')">⚙️ 站点与配置</button>
+    </nav>
+
+    <div class="header-status">
+      <div class="status-badge" id="aria2Status">
+        <span class="dot"></span>
+        <span id="speedDisplay">Aria2 核心就绪</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- 主内容区 -->
+  <main>
+
+    <!-- Tab 1: 磁力检索与下载 -->
+    <section id="tab-search" class="tab-content active">
+      <div class="card">
+        <h2 style="font-size: 1.25rem; margin-bottom: 1rem; color: #f8fafc;">全网影视与番号智能检索</h2>
+        <div class="search-box">
+          <div class="input-wrapper">
+            <input type="text" id="searchInput" placeholder="输入电影名、番号或网页链接 (如: 奥本海默 / CAWD-980 / 流浪地球)" onkeydown="if(event.key==='Enter') doSearch();">
+          </div>
+          <button class="btn btn-primary" id="searchBtn" onclick="doSearch()">
+            <span>🔍 开始全网检索</span>
+          </button>
+        </div>
+
+        <!-- 目标下载盘/目录选择 -->
+        <div class="filter-row">
+          <div class="path-selector-box">
+            <span class="label-badge">💾 目标存储位置:</span>
+            <select id="pathPresetSelect" onchange="onPresetChange(this.value)">
+              <option value="">正在检测飞牛 NAS 磁盘与媒体库...</option>
+            </select>
+            <input type="text" id="customPathInput" style="max-width: 280px;" placeholder="自定义保存绝对路径">
+          </div>
+
+          <!-- 筛选标签 -->
+          <div class="filter-badges">
+            <span class="chip active" id="chipZh" onclick="toggleChip(this)">🇨🇳 优先中字/国语</span>
+            <span class="chip" id="chip4k" onclick="toggleRes(this, '4k')">4K UHD</span>
+            <span class="chip" id="chip1080p" onclick="toggleRes(this, '1080p')">1080p</span>
+            <span class="chip active" id="chipSmart" onclick="toggleSort(this, 'smart')">⚡ 智能排序</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- TMDB 电影展示卡片 (动态注入) -->
+      <div id="movieBannerContainer"></div>
+
+      <!-- 搜索结果列表 -->
+      <div id="resultsContainer">
+        <div class="empty-state">
+          <div class="empty-icon">🎬</div>
+          <p>请输入想要下载的电影片名或 JAV 番号，系统将自动识别并跨源聚合！</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 2: 下载任务监控 -->
+    <section id="tab-tasks" class="tab-content">
+      <div class="card">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.2rem;">
+          <h2 style="font-size: 1.25rem;">NAS 本地下载任务监控 (Aria2c)</h2>
+          <button class="btn btn-secondary btn-sm" onclick="loadTasks()">🔄 手动刷新</button>
+        </div>
+        <div id="taskListContainer">
+          <div class="empty-state">
+            <div class="empty-icon">📥</div>
+            <p>当前暂无正在下载的任务</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 3: 飞牛媒体库与整理联动 -->
+    <section id="tab-media" class="tab-content">
+      <!-- 活跃任务实时进度与控制台日志 (动态呈现) -->
+      <div id="activeOrganizeCard" class="card" style="display: none; border-color: rgba(99, 102, 241, 0.4); background: linear-gradient(135deg, rgba(30, 41, 59, 0.7), rgba(15, 23, 42, 0.85)); margin-bottom: 1.5rem;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.8rem;">
+          <div style="display: flex; align-items: center; gap: 0.6rem;">
+            <span class="ping-badge ping-loading" style="font-size: 0.82rem;">⏳ 任务执行中</span>
+            <span id="orgTaskTitle" style="font-weight: 600; color: #f1f5f9; font-size: 1.05rem;">正在处理...</span>
+          </div>
+          <span id="orgTaskDuration" style="font-size: 0.82rem; color: var(--text-muted);">已运行: 0s</span>
+        </div>
+
+        <div style="margin-bottom: 0.6rem; font-size: 0.85rem; color: #cbd5e1;" id="orgTaskStep">
+          正在初始化...
+        </div>
+
+        <!-- 进度条 -->
+        <div class="progress-bar-bg" style="height: 10px; margin-bottom: 0.8rem;">
+          <div class="progress-bar-fill" id="orgTaskProgressFill" style="width: 5%;"></div>
+        </div>
+
+        <div style="display: flex; justify-content: space-between; font-size: 0.8rem; color: var(--text-muted); margin-bottom: 0.8rem;">
+          <span id="orgTaskDir">目录: -</span>
+          <span id="orgTaskPercent" style="font-weight: 700; color: #a5b4fc;">5%</span>
+        </div>
+
+        <!-- 实时滚动日志框 -->
+        <div style="font-size: 0.8rem; color: #94a3b8; margin-bottom: 0.4rem; display: flex; justify-content: space-between;">
+          <span>📋 实时输出控制台 (自动向下滚动):</span>
+          <span style="font-size: 0.75rem; color: #64748b;">实时捕获</span>
+        </div>
+        <div id="orgTaskLogBox" style="background: rgba(0, 0, 0, 0.5); border: 1px solid rgba(255,255,255,0.08); border-radius: 0.5rem; padding: 0.8rem; height: 160px; overflow-y: auto; font-family: Consolas, monospace; font-size: 0.78rem; line-height: 1.5; color: #cbd5e1; white-space: pre-wrap;">
+        </div>
+      </div>
+
+      <!-- 媒体库联动卡片 -->
+      <div class="card" style="margin-bottom: 1.5rem;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.8rem;">
+          <div>
+            <h2 style="font-size: 1.25rem; color: #f8fafc;">🎬 飞牛影视 (fnOS) 联动与整理</h2>
+            <p style="color: var(--text-muted); font-size: 0.88rem; margin-top: 0.2rem;">
+              自动读取 <code>trimmedia.db</code> 媒体库配置，支持一键规范化影片目录、下载中文海报及 NFO，并秒级通知飞牛影视刷新！
+            </p>
+          </div>
+          <button class="btn btn-primary" onclick="triggerRefreshFeiniu()">
+            <span>🔄 立即刷新飞牛影视媒体库</span>
+          </button>
+        </div>
+
+        <div id="feiniuLibsContainer">
+          <!-- 动态加载媒体库列表 -->
+        </div>
+      </div>
+
+      <!-- 整理与刮削历史台账 -->
+      <div class="card">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+          <h3 style="font-size: 1.15rem; color: #f8fafc;">📜 整理与刮削任务历史台账</h3>
+          <button class="btn btn-secondary btn-sm" onclick="loadOrganizeTasks()">🔄 刷新任务历史</button>
+        </div>
+        <div id="organizeHistoryContainer">
+          <div class="empty-state">
+            <div class="empty-icon">📁</div>
+            <p>正在读取整理与刮削任务历史...</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 4: 历史台账 -->
+    <section id="tab-history" class="tab-content">
+      <div class="card">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+          <h2 style="font-size: 1.25rem;">历史检索与下载台账</h2>
+          <button class="btn btn-secondary btn-sm" onclick="loadHistory()">🔄 刷新台账</button>
+        </div>
+        <div id="historyContainer">
+          <div class="empty-state">
+            <div class="empty-icon">📜</div>
+            <p>正在加载历史记录...</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 5: 站点与配置 -->
+    <section id="tab-settings" class="tab-content">
+      <div class="card" style="margin-bottom: 1.5rem;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.8rem;">
+          <div>
+            <h2 style="font-size: 1.25rem; color: #f8fafc;">⚙️ 磁力检索源与 API 镜像配置</h2>
+            <p style="color: var(--text-muted); font-size: 0.88rem; margin-top: 0.2rem;">
+              自由开关检索站点、修改 API 镜像地址、测试连通性延时，并支持接入自建 Jackett / Prowlarr 聚合器。
+            </p>
+          </div>
+          <button class="btn btn-primary" onclick="saveSettings()">💾 保存所有配置</button>
+        </div>
+
+        <div id="indexersList" style="display: flex; flex-direction: column; gap: 1rem;">
+          <div class="empty-state"><p>正在加载站点配置...</p></div>
+        </div>
+      </div>
+
+      <!-- 网络与全局设置 -->
+      <div class="card" style="margin-bottom: 1.5rem;">
+        <h3 style="font-size: 1.1rem; margin-bottom: 0.8rem; color: #f8fafc;">🌐 网络代理与搜索参数</h3>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1.2rem;">
+          <div>
+            <label style="font-size: 0.85rem; color: var(--text-muted); display: block; margin-bottom: 0.4rem;">HTTP / SOCKS5 代理地址 (可选):</label>
+            <input type="text" id="settingProxy" placeholder="例如: http://192.168.68.1:7890 (留空为直连)">
+          </div>
+          <div>
+            <label style="font-size: 0.85rem; color: var(--text-muted); display: block; margin-bottom: 0.4rem;">搜索请求超时时间 (秒):</label>
+            <input type="number" id="settingTimeout" min="3" max="60" value="10">
+          </div>
+          <div>
+            <label style="font-size: 0.85rem; color: var(--text-muted); display: block; margin-bottom: 0.4rem;">最低做种人数限制 (Min Seeds):</label>
+            <input type="number" id="settingMinSeeds" min="0" max="10" value="1">
+          </div>
+        </div>
+      </div>
+
+      <!-- 番号与网页文本智能嗅探工具 -->
+      <div class="card">
+        <h3 style="font-size: 1.1rem; margin-bottom: 0.4rem; color: #f8fafc;">✂️ 网页文本 / 番号快捷嗅探提取工具</h3>
+        <p style="color: var(--text-muted); font-size: 0.85rem; margin-bottom: 0.8rem;">
+          在任意视频网站（如 Jable、MissAV、JavBus 等）按 Ctrl+A 全选并复制网页文本，或者直接粘贴网页源代码，粘贴在下方即可一秒嗅探出所有规整番号，点击即可直接全网检索！
+        </p>
+        <textarea id="parseInputText" style="width: 100%; height: 90px; background: rgba(0,0,0,0.25); border: 1px solid var(--card-border); border-radius: 0.6rem; color: #f8fafc; padding: 0.8rem; font-size: 0.9rem; font-family: inherit; resize: vertical;" placeholder="在此粘贴包含番号的任意文本、网页源码或番号列表..."></textarea>
+        <div style="display: flex; gap: 0.8rem; margin-top: 0.8rem; align-items: center; flex-wrap: wrap;">
+          <button class="btn btn-secondary btn-sm" onclick="doParseCodes()">🔍 一键智能提取番号</button>
+          <span id="parseResultTip" style="font-size: 0.85rem; color: var(--text-muted);"></span>
+        </div>
+        <div id="parsedCodesBox" style="margin-top: 1rem; display: none;"></div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- 任务详情与日志弹窗 -->
+  <div id="taskLogModal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); z-index: 2000; align-items: center; justify-content: center; backdrop-filter: blur(4px);">
+    <div style="background: #0f172a; border: 1px solid var(--primary); border-radius: 1rem; width: 92%; max-width: 820px; max-height: 85vh; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.7);">
+      <div style="padding: 1rem 1.4rem; border-bottom: 1px solid var(--card-border); display: flex; justify-content: space-between; align-items: center;">
+        <h3 id="modalTaskTitle" style="font-size: 1.1rem; color: #fff; margin: 0;">📜 任务执行日志与台账明细</h3>
+        <button style="background: none; border: none; color: #94a3b8; font-size: 1.5rem; cursor: pointer; line-height: 1;" onclick="closeTaskModal()">&times;</button>
+      </div>
+      <div style="padding: 1.2rem 1.4rem; overflow-y: auto; flex: 1;">
+        <div id="modalTaskMeta" style="font-size: 0.88rem; color: #cbd5e1; margin-bottom: 0.8rem; background: rgba(255,255,255,0.03); padding: 0.8rem 1rem; border-radius: 0.5rem; border: 1px solid var(--card-border);"></div>
+        <pre id="modalTaskLogs" style="background: rgba(0,0,0,0.55); padding: 1rem; border-radius: 0.5rem; font-family: Consolas, monospace; font-size: 0.82rem; color: #e2e8f0; line-height: 1.6; white-space: pre-wrap; word-break: break-all; max-height: 52vh; overflow-y: auto; border: 1px solid rgba(255,255,255,0.08);"></pre>
+      </div>
+      <div style="padding: 0.8rem 1.4rem; border-top: 1px solid var(--card-border); display: flex; justify-content: flex-end;">
+        <button class="btn btn-secondary btn-sm" onclick="closeTaskModal()">关闭窗口</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 浮动通知 -->
+  <div class="toast" id="toast">
+    <span id="toastIcon">✓</span>
+    <span id="toastMsg">操作成功</span>
+  </div>
+
+  <script>
+    let currentResFilter = null;
+    let currentSortMode = 'smart';
+    let detectedPaths = [];
+    let taskPollTimer = null;
+
+    // 初始化
+    window.addEventListener('DOMContentLoaded', () => {
+      loadStoragePaths();
+      startTaskPolling();
+      // 读取上次存储的保存路径
+      const savedPath = localStorage.getItem('last_download_path');
+      if (savedPath) {
+        document.getElementById('customPathInput').value = savedPath;
+      }
+    });
+
+    function showToast(msg, isSuccess = true) {
+      const toast = document.getElementById('toast');
+      const icon = document.getElementById('toastIcon');
+      const text = document.getElementById('toastMsg');
+      icon.innerText = isSuccess ? '✓' : '⚠️';
+      text.innerText = msg;
+      toast.style.borderColor = isSuccess ? 'var(--success)' : 'var(--danger)';
+      toast.classList.add('show');
+      setTimeout(() => toast.classList.remove('show'), 3500);
+    }
+
+    function switchTab(tabId) {
+      document.querySelectorAll('.nav-tab').forEach(t => t.classList.remove('active'));
+      document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+
+      event.target.classList.add('active');
+      document.getElementById(`tab-${tabId}`).classList.add('active');
+
+      if (tabId === 'tasks') {
+        loadTasks();
+      } else if (tabId === 'history') {
+        loadHistory();
+      } else if (tabId === 'media') {
+        loadOrganizeTasks();
+      } else if (tabId === 'settings') {
+        loadSettings();
+      }
+    }
+
+    // 读取飞牛存储路径
+    async function loadStoragePaths() {
+      try {
+        const res = await fetch('/api/paths');
+        const data = await res.json();
+        if (data.success && data.paths) {
+          detectedPaths = data.paths;
+          const select = document.getElementById('pathPresetSelect');
+          select.innerHTML = '';
+
+          data.paths.forEach((p, idx) => {
+            const opt = document.createElement('option');
+            opt.value = p.path;
+            opt.innerText = `${p.name} (${p.path})`;
+            select.appendChild(opt);
+          });
+
+          // 如果未指定过路径，默认使用第一个
+          const customInput = document.getElementById('customPathInput');
+          if (!customInput.value && data.paths.length > 0) {
+            customInput.value = data.paths[0].path;
+          }
+
+          renderMediaLibsCard(data.paths);
+        }
+      } catch (e) {
+        console.error("加载路径失败:", e);
+      }
+    }
+
+    function onPresetChange(val) {
+      if (val) {
+        document.getElementById('customPathInput').value = val;
+        localStorage.setItem('last_download_path', val);
+      }
+    }
+
+    function toggleChip(el) {
+      el.classList.toggle('active');
+    }
+
+    function toggleRes(el, res) {
+      if (currentResFilter === res) {
+        currentResFilter = null;
+        el.classList.remove('active');
+      } else {
+        document.getElementById('chip4k').classList.remove('active');
+        document.getElementById('chip1080p').classList.remove('active');
+        el.classList.add('active');
+        currentResFilter = res;
+      }
+    }
+
+    function toggleSort(el, sort) {
+      el.classList.toggle('active');
+      currentSortMode = el.classList.contains('active') ? 'smart' : 'seeds';
+    }
+
+    // 执行检索
+    async function doSearch() {
+      const q = document.getElementById('searchInput').value.trim();
+      if (!q) {
+        showToast("请输入想要搜索的片名或番号！", false);
+        return;
+      }
+
+      const btn = document.getElementById('searchBtn');
+      btn.disabled = true;
+      btn.innerHTML = '<span>⏳ 全网深度检索中...</span>';
+
+      const resultsDiv = document.getElementById('resultsContainer');
+      const movieDiv = document.getElementById('movieBannerContainer');
+      movieDiv.innerHTML = '';
+      resultsDiv.innerHTML = '<div class="empty-state"><div class="empty-icon">📡</div><p>正在全网多源检索 (SolidTorrents + ThePirateBay + Nyaa + TMDB)...</p></div>';
+
+      const payload = {
+        query: q,
+        type: 'auto',
+        chinese: document.getElementById('chipZh').classList.contains('active'),
+        res: currentResFilter,
+        sort: currentSortMode
+      };
+
+      try {
+        const res = await fetch('/api/search', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        btn.disabled = false;
+        btn.innerHTML = '<span>🔍 开始全网检索</span>';
+
+        if (!data.success) {
+          showToast(data.error || "检索失败", false);
+          return;
+        }
+
+        renderSearchResults(data);
+      } catch (e) {
+        btn.disabled = false;
+        btn.innerHTML = '<span>🔍 开始全网检索</span>';
+        showToast("网络请求异常: " + e.message, false);
+      }
+    }
+
+    function renderSearchResults(data) {
+      const movieDiv = document.getElementById('movieBannerContainer');
+      const resultsDiv = document.getElementById('resultsContainer');
+
+      // 渲染 TMDB 电影横幅
+      if (data.type === 'movie' && data.meta) {
+        const m = data.meta;
+        movieDiv.innerHTML = `
+          <div class="movie-banner">
+            <img class="movie-poster" src="https://image.tmdb.org/t/p/w300${m.poster || ''}" onerror="this.src='data:image/svg+xml;utf8,<svg xmlns=\\'http://www.w3.org/2000/svg\\' width=\\'120\\' height=\\'175\\'><rect width=\\'100%\\' height=\\'100%\\' fill=\\'%231e293b\\'/><text x=\\'50%\\' y=\\'50%\\' fill=\\'%2364748b\\' dominant-baseline=\\'middle\\' text-anchor=\\'middle\\'>无海报</text></svg>'" alt="${m.title}">
+            <div class="movie-info">
+              <h3>${m.title} <span style="font-size:0.95rem; font-weight:normal; color:#94a3b8;">(${m.original_title || ''})</span></h3>
+              <div class="movie-meta">
+                <span>📅 ${m.year || '未知'}</span>
+                <span class="rating">★ ${m.rating ? m.rating.toFixed(1) : '暂无'}</span>
+                <span>🎬 TMDB 官方影视库</span>
+              </div>
+              <div class="movie-desc">${m.overview || '暂无剧情简介。'}</div>
+            </div>
+          </div>
+        `;
+      } else {
+        movieDiv.innerHTML = '';
+      }
+
+      // 渲染磁力列表
+      if (!data.results || data.results.length === 0) {
+        resultsDiv.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-icon">🔍</div>
+            <p>未找到匹配资源，请尝试更换关键词或原名检索。</p>
+          </div>
+        `;
+        return;
+      }
+
+      let html = '';
+      if (data.type === 'movie' && data.prefer_chinese && !data.has_chinese && data.results.length > 0) {
+        html += `
+          <div style="background: rgba(245, 158, 11, 0.15); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 0.75rem; padding: 0.8rem 1.2rem; margin-bottom: 1rem; font-size: 0.88rem; color: #fde68a; display: flex; align-items: center; gap: 0.6rem;">
+            <span style="font-size: 1.2rem;">💡</span>
+            <span><b>提示：</b>当前影片全网未找到内嵌中文字幕压制版，已自动为您优选展现<b>全网最高清晰度、做种数最多</b>的原声资源（可搭配播放器外挂字幕使用）！</span>
+          </div>
+        `;
+      }
+      html += `<div style="margin-bottom:0.8rem; font-size:0.9rem; color:#94a3b8;">共筛选出 <b style="color:#fff;">${data.results.length}</b> 条高质量磁力资源:</div>`;
+
+      data.results.forEach((it, idx) => {
+        let resTag = `<span class="tag tag-feature">${it.resolution}</span>`;
+        if (it.resolution === '4K') resTag = `<span class="tag tag-4k">4K UHD</span>`;
+        else if (it.resolution === '1080p') resTag = `<span class="tag tag-1080p">1080p</span>`;
+
+        let tagsHtml = '';
+        if (it.tags) {
+          it.tags.forEach(t => {
+            if (t.includes('中字') || t.includes('国语')) {
+              tagsHtml += `<span class="tag tag-zh">${t}</span>`;
+            } else {
+              tagsHtml += `<span class="tag tag-feature">${t}</span>`;
+            }
+          });
+        }
+
+        html += `
+          <div class="result-item">
+            <div class="result-main">
+              <div class="result-title">${escapeHtml(it.title)}</div>
+              <div class="result-tags">
+                ${resTag}
+                <span class="tag tag-seed">🟢 做种: ${it.seeders}</span>
+                <span class="tag tag-feature">💾 ${it.size}</span>
+                ${tagsHtml}
+                <span class="tag tag-source">${it.source}</span>
+              </div>
+            </div>
+            <div class="result-actions">
+              <button class="btn btn-success btn-sm" onclick="startDownload('${encodeURIComponent(it.magnet)}', '${encodeURIComponent(it.title)}')">
+                <span>🚀 下载到所选盘</span>
+              </button>
+              <button class="btn btn-secondary btn-sm" onclick="copyMagnet('${encodeURIComponent(it.magnet)}')">
+                <span>📋 复制</span>
+              </button>
+            </div>
+          </div>
+        `;
+      });
+
+      resultsDiv.innerHTML = html;
+    }
+
+    // 触发下载
+    async function startDownload(encodedMagnet, encodedTitle) {
+      const magnet = decodeURIComponent(encodedMagnet);
+      const title = decodeURIComponent(encodedTitle);
+      const targetDir = document.getElementById('customPathInput').value.trim();
+
+      if (!targetDir) {
+        showToast("请指定目标保存路径！", false);
+        return;
+      }
+
+      localStorage.setItem('last_download_path', targetDir);
+
+      try {
+        const res = await fetch('/api/download', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ magnet, title, dir: targetDir })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(`已成功投递到 NAS 本地下载任务！\n保存路径: ${targetDir}`);
+          loadTasks();
+        } else {
+          showToast(data.error || "下载任务创建失败", false);
+        }
+      } catch (e) {
+        showToast("投递任务失败: " + e.message, false);
+      }
+    }
+
+    function copyMagnet(encodedMagnet) {
+      const mag = decodeURIComponent(encodedMagnet);
+      navigator.clipboard.writeText(mag).then(() => {
+        showToast("已成功复制磁力链接到剪贴板！");
+      });
+    }
+
+    // 轮询下载任务与整理任务
+    function startTaskPolling() {
+      taskPollTimer = setInterval(() => {
+        loadTasks();
+        const mediaTab = document.getElementById('tab-media');
+        if (mediaTab && (mediaTab.classList.contains('active') || hasActiveOrganizeTask)) {
+          loadOrganizeTasks();
+        }
+      }, 2000);
+    }
+
+    async function loadTasks() {
+      try {
+        const res = await fetch('/api/tasks');
+        const data = await res.json();
+
+        if (data.success) {
+          const speedEl = document.getElementById('speedDisplay');
+          const badge = document.getElementById('activeCount');
+          const activeList = data.active || [];
+
+          if (speedEl) speedEl.innerText = `下行: ${data.global_speed || '0 B/s'}`;
+          if (activeList.length > 0) {
+            badge.style.display = 'inline-block';
+            badge.innerText = activeList.length;
+          } else {
+            badge.style.display = 'none';
+          }
+
+          renderTasksList(data);
+        }
+      } catch (e) {
+        // silent
+      }
+    }
+
+    function renderTasksList(data) {
+      const container = document.getElementById('taskListContainer');
+      const allTasks = [...(data.active || []), ...(data.waiting || []), ...(data.stopped || [])];
+
+      if (allTasks.length === 0) {
+        container.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-icon">📥</div>
+            <p>当前暂无活跃下载任务</p>
+          </div>
+        `;
+        return;
+      }
+
+      let html = '';
+      allTasks.forEach(t => {
+        let statusBadge = `<span class="tag tag-seed">下载中</span>`;
+        if (t.status === 'paused') statusBadge = `<span class="tag tag-feature">已暂停</span>`;
+        else if (t.status === 'complete') statusBadge = `<span class="tag tag-seed" style="background:rgba(16,185,129,0.3);">已完成</span>`;
+        else if (t.status === 'error') statusBadge = `<span class="tag tag-zh">出错</span>`;
+
+        html += `
+          <div class="task-item">
+            <div class="task-header">
+              <div class="task-name">${escapeHtml(t.name)}</div>
+              <div>${statusBadge}</div>
+            </div>
+            <div class="progress-bar-bg">
+              <div class="progress-bar-fill" style="width: ${t.progress}%;"></div>
+            </div>
+            <div class="task-meta">
+              <span>进度: <b>${t.progress}%</b> (${t.size_done} / ${t.size_total})</span>
+              <span>⚡ 速度: <b>${t.speed_str}</b> | 节点: ${t.seeds}人</span>
+              <span style="max-width: 30%; overflow:hidden; text-overflow:ellipsis;">📁 ${t.dir}</span>
+              <div>
+                ${t.status === 'active' ? `<button class="btn btn-secondary btn-sm" onclick="taskAction('pause', '${t.gid}')">暂停</button>` : ''}
+                ${t.status === 'paused' ? `<button class="btn btn-secondary btn-sm" onclick="taskAction('unpause', '${t.gid}')">继续</button>` : ''}
+                <button class="btn btn-secondary btn-sm" style="color:var(--danger);" onclick="taskAction('remove', '${t.gid}')">删除</button>
+              </div>
+            </div>
+          </div>
+        `;
+      });
+
+      container.innerHTML = html;
+    }
+
+    async function taskAction(action, gid) {
+      try {
+        await fetch('/api/task_action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action, gid })
+        });
+        showToast("操作已执行");
+        loadTasks();
+      } catch (e) {
+        showToast("操作失败: " + e.message, false);
+      }
+    }
+
+    let hasActiveOrganizeTask = false;
+
+    // 飞牛媒体库渲染
+    function renderMediaLibsCard(paths) {
+      const container = document.getElementById('feiniuLibsContainer');
+      let html = '<h3 style="font-size: 1.05rem; margin-bottom: 0.8rem; color: #f8fafc;">已绑定的飞牛媒体库与存储盘：</h3>';
+      paths.forEach(p => {
+        const isJav = (p.name && (p.name.includes('🔞') || p.name.toLowerCase().includes('jav'))) || (p.path && p.path.toLowerCase().includes('jav'));
+        const cat = isJav ? 'jav' : 'movie';
+        html += `
+          <div style="background: rgba(15, 23, 42, 0.5); padding: 1rem 1.2rem; border-radius: 0.6rem; border: 1px solid var(--card-border); margin-bottom: 0.8rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.8rem;">
+            <div>
+              <div style="font-weight: 600; color: #f1f5f9; display: flex; align-items: center; gap: 0.4rem;">
+                <span>${p.name}</span>
+                <span class="tag tag-feature" style="font-size: 0.72rem;">${isJav ? '🔞 番号' : '🎬 电影'}</span>
+              </div>
+              <div style="font-size: 0.82rem; color: #94a3b8; margin-top: 0.2rem;">${p.path}</div>
+            </div>
+            <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+              <button class="btn btn-primary btn-sm" onclick="triggerOrganize('${p.path}', '${cat}', 'all')">🚀 整理并刮削</button>
+              <button class="btn btn-secondary btn-sm" onclick="triggerOrganize('${p.path}', '${cat}', 'organize')">📁 仅整理规范</button>
+              <button class="btn btn-secondary btn-sm" onclick="triggerOrganize('${p.path}', '${cat}', 'scrape')">🎨 仅抓取海报</button>
+            </div>
+          </div>
+        `;
+      });
+      container.innerHTML = html;
+    }
+
+    async function triggerRefreshFeiniu() {
+      try {
+        const res = await fetch('/api/refresh_feiniu', { method: 'POST' });
+        const d = await res.json();
+        showToast(d.message || "刷新指令已发送！");
+      } catch (e) {
+        showToast("刷新指令失败: " + e.message, false);
+      }
+    }
+
+    async function triggerOrganize(dir, cat, action = 'all') {
+      try {
+        const res = await fetch('/api/organize_and_scrape', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dir, category: cat, action })
+        });
+        const d = await res.json();
+        if (d.success) {
+          showToast(d.message || "任务已在后台启动！");
+          hasActiveOrganizeTask = true;
+          loadOrganizeTasks();
+        } else {
+          showToast("启动失败: " + (d.error || "未知原因"), false);
+        }
+      } catch (e) {
+        showToast("启动异常: " + e.message, false);
+      }
+    }
+
+    async function loadOrganizeTasks() {
+      try {
+        const res = await fetch('/api/organize_tasks');
+        const data = await res.json();
+        if (!data.success) return;
+
+        // 1. 处理活跃任务卡片
+        const activeCard = document.getElementById('activeOrganizeCard');
+        if (data.active_task) {
+          hasActiveOrganizeTask = true;
+          const t = data.active_task;
+          if (activeCard) {
+            activeCard.style.display = 'block';
+            document.getElementById('orgTaskTitle').innerText = `${t.category_desc} · ${t.action_desc}`;
+            document.getElementById('orgTaskDir').innerText = `📁 目标目录: ${t.target_dir}`;
+            document.getElementById('orgTaskStep').innerText = `⚡ ${t.step || '正在处理中...'}`;
+            document.getElementById('orgTaskPercent').innerText = `${t.progress}%`;
+            document.getElementById('orgTaskProgressFill').style.width = `${t.progress}%`;
+            document.getElementById('orgTaskDuration').innerText = `已运行: ${t.duration_sec || 0}s`;
+
+            const logBox = document.getElementById('orgTaskLogBox');
+            if (logBox && t.logs && t.logs.length > 0) {
+              logBox.innerText = t.logs.join('\n');
+              logBox.scrollTop = logBox.scrollHeight;
+            }
+          }
+        } else {
+          hasActiveOrganizeTask = false;
+          if (activeCard) activeCard.style.display = 'none';
+        }
+
+        // 2. 渲染历史记录列表
+        const histContainer = document.getElementById('organizeHistoryContainer');
+        if (histContainer) {
+          const hist = data.history || [];
+          if (hist.length === 0) {
+            histContainer.innerHTML = '<div class="empty-state"><div class="empty-icon">📁</div><p>暂无整理与刮削任务记录</p></div>';
+            return;
+          }
+
+          let html = '';
+          hist.forEach(h => {
+            let statusBadge = `<span class="tag tag-seed">✓ 成功完成</span>`;
+            if (h.status === 'running') statusBadge = `<span class="tag tag-feature">⏳ 正在执行</span>`;
+            else if (h.status === 'failed') statusBadge = `<span class="tag tag-zh">✗ 异常失败</span>`;
+
+            html += `
+              <div class="result-item" style="padding: 0.85rem 1.1rem; margin-bottom: 0.6rem;">
+                <div class="result-main">
+                  <div style="font-weight: 600; font-size: 0.95rem; color: #f1f5f9; display: flex; align-items: center; gap: 0.5rem;">
+                    <span>${h.category_desc} · ${h.action_desc}</span>
+                    ${statusBadge}
+                  </div>
+                  <div style="font-size: 0.8rem; color: #94a3b8; margin: 0.25rem 0;">
+                    📁 路径: <code>${escapeHtml(h.target_dir)}</code>
+                  </div>
+                  <div style="font-size: 0.78rem; color: #64748b;">
+                    🕒 启动时间: ${h.start_time} ${h.end_time ? `| 结束: ${h.end_time}` : ''} | 耗时: <b>${h.duration_sec || 0}</b> 秒
+                  </div>
+                </div>
+                <div class="result-actions">
+                  <button class="btn btn-secondary btn-sm" onclick="showTaskLogs('${h.task_id}')">
+                    <span>📜 查看执行日志</span>
+                  </button>
+                </div>
+              </div>
+            `;
+          });
+          histContainer.innerHTML = html;
+        }
+      } catch (e) {
+        // silent
+      }
+    }
+
+    async function showTaskLogs(taskId) {
+      try {
+        const res = await fetch(`/api/organize_tasks/logs?task_id=${encodeURIComponent(taskId)}`);
+        const data = await res.json();
+        if (data.success && data.task) {
+          const t = data.task;
+          document.getElementById('modalTaskTitle').innerText = `📜 任务运行日志: ${t.category_desc} - ${t.action_desc}`;
+          document.getElementById('modalTaskMeta').innerHTML = `
+            <div><b>任务编号:</b> ${t.task_id} &nbsp;|&nbsp; <b>状态:</b> ${t.status === 'completed' ? '🟢 已完成' : (t.status === 'failed' ? '🔴 失败' : '⏳ 运行中')}</div>
+            <div style="margin-top:0.3rem;"><b>目标目录:</b> <code>${escapeHtml(t.target_dir)}</code></div>
+            <div style="margin-top:0.3rem;"><b>开始时间:</b> ${t.start_time} &nbsp;|&nbsp; <b>耗时:</b> ${t.duration_sec || 0}秒</div>
+          `;
+          document.getElementById('modalTaskLogs').innerText = (t.logs || []).join('\n') || '该任务暂无详细日志。';
+          const modal = document.getElementById('taskLogModal');
+          modal.style.display = 'flex';
+        } else {
+          showToast("未找到该任务日志", false);
+        }
+      } catch (e) {
+        showToast("获取任务日志失败: " + e.message, false);
+      }
+    }
+
+    function closeTaskModal() {
+      document.getElementById('taskLogModal').style.display = 'none';
+    }
+
+    let currentConfig = null;
+
+    async function loadSettings() {
+      const container = document.getElementById('indexersList');
+      try {
+        const res = await fetch('/api/config');
+        const data = await res.json();
+        if (!data.success || !data.config) {
+          container.innerHTML = '<div class="empty-state"><p>加载配置失败</p></div>';
+          return;
+        }
+
+        currentConfig = data.config;
+        const idxs = data.config.indexers || {};
+
+        let html = '';
+        for (const [key, item] of Object.entries(idxs)) {
+          const isTorznab = key === 'torznab';
+          html += `
+            <div class="indexer-item" id="card-${key}">
+              <div class="indexer-header">
+                <div>
+                  <div class="indexer-title">
+                    <span>${item.name}</span>
+                    <span id="badge-${key}"></span>
+                  </div>
+                  <div class="indexer-desc">${item.description || ''}</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="switch-${key}" ${item.enabled ? 'checked' : ''}>
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="indexer-url-row">
+                <input type="text" id="url-${key}" value="${escapeHtml(item.url || '')}" placeholder="API 或 RSS 地址">
+                <button class="btn btn-secondary btn-sm" onclick="testIndexer('${key}')">⚡ 测试连通</button>
+              </div>
+              ${isTorznab ? `
+                <div style="margin-top: 0.3rem;">
+                  <input type="text" id="apikey-torznab" value="${escapeHtml(item.api_key || '')}" placeholder="Jackett / Prowlarr API Key (若无需密钥可留空)" style="width: 100%; padding: 0.45rem 0.8rem; font-size: 0.85rem; background: rgba(0, 0, 0, 0.3);">
+                </div>
+              ` : ''}
+            </div>
+          `;
+        }
+
+        container.innerHTML = html;
+
+        // 设置全局参数
+        const searchCfg = data.config.search || {};
+        document.getElementById('settingProxy').value = searchCfg.proxy || '';
+        document.getElementById('settingTimeout').value = searchCfg.timeout || 10;
+        document.getElementById('settingMinSeeds').value = searchCfg.min_seeders || 1;
+
+      } catch (e) {
+        container.innerHTML = `<div class="empty-state"><p>请求异常: ${e.message}</p></div>`;
+      }
+    }
+
+    async function testIndexer(key) {
+      const badge = document.getElementById(`badge-${key}`);
+      const urlInput = document.getElementById(`url-${key}`);
+      const proxyInput = document.getElementById('settingProxy');
+      const targetUrl = urlInput ? urlInput.value.trim() : '';
+
+      badge.innerHTML = `<span class="ping-badge ping-loading">⏳ 测试中...</span>`;
+
+      try {
+        const res = await fetch('/api/config/test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            indexer: key,
+            url: targetUrl,
+            proxy: proxyInput ? proxyInput.value.trim() : ''
+          })
+        });
+        const data = await res.json();
+        if (data.reachable) {
+          badge.innerHTML = `<span class="ping-badge ping-success">🟢 ${data.latency}ms 正常</span>`;
+          showToast(`${key} 连接成功: ${data.msg} (${data.latency}ms)`);
+        } else {
+          badge.innerHTML = `<span class="ping-badge ping-fail">🔴 ${data.msg}</span>`;
+          showToast(`${key} 无法连接: ${data.msg}`, false);
+        }
+      } catch (e) {
+        badge.innerHTML = `<span class="ping-badge ping-fail">🔴 错误</span>`;
+        showToast(`测试请求失败: ${e.message}`, false);
+      }
+    }
+
+    async function saveSettings() {
+      if (!currentConfig) currentConfig = { indexers: {}, search: {} };
+
+      // 读取站点
+      const keys = ['apibay', 'solidtorrents', 'nyaa', 'sukebei', 'torznab'];
+      keys.forEach(k => {
+        const sw = document.getElementById(`switch-${k}`);
+        const urlInput = document.getElementById(`url-${k}`);
+        if (!currentConfig.indexers[k]) currentConfig.indexers[k] = {};
+        if (sw) currentConfig.indexers[k].enabled = sw.checked;
+        if (urlInput) currentConfig.indexers[k].url = urlInput.value.trim();
+        if (k === 'torznab') {
+          const keyInput = document.getElementById('apikey-torznab');
+          if (keyInput) currentConfig.indexers[k].api_key = keyInput.value.trim();
+        }
+      });
+
+      // 读取全局网络
+      if (!currentConfig.search) currentConfig.search = {};
+      currentConfig.search.proxy = document.getElementById('settingProxy').value.trim();
+      currentConfig.search.timeout = parseInt(document.getElementById('settingTimeout').value) || 10;
+      currentConfig.search.min_seeders = parseInt(document.getElementById('settingMinSeeds').value) || 1;
+
+      try {
+        const res = await fetch('/api/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ config: currentConfig })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast("✅ 所有检索站点与网络配置已成功保存并立即生效！");
+        } else {
+          showToast("保存失败: " + (data.error || "未知原因"), false);
+        }
+      } catch (e) {
+        showToast("保存异常: " + e.message, false);
+      }
+    }
+
+    async function doParseCodes() {
+      const text = document.getElementById('parseInputText').value.trim();
+      const tip = document.getElementById('parseResultTip');
+      const box = document.getElementById('parsedCodesBox');
+
+      if (!text) {
+        showToast("请先在文本框中粘贴内容！", false);
+        return;
+      }
+
+      tip.innerText = "⏳ 正在智能嗅探提取...";
+      try {
+        const res = await fetch('/api/parse_codes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: text })
+        });
+        const data = await res.json();
+        if (data.success && data.codes) {
+          tip.innerText = `✓ 成功提取出 ${data.count} 个规整番号！`;
+          if (data.codes.length > 0) {
+            box.style.display = 'block';
+            let chips = data.codes.map(c => `
+              <span class="chip" style="margin: 0.2rem; display: inline-flex; align-items: center; gap: 0.3rem;" onclick="searchSingleCode('${c}')">
+                <span>${c}</span>
+                <span style="font-size: 0.75rem; color: #a5b4fc;">🔍</span>
+              </span>
+            `).join('');
+            box.innerHTML = `
+              <div style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 0.5rem;">点击下方任意番号直接进入检索:</div>
+              <div style="display: flex; flex-wrap: wrap; gap: 0.4rem;">${chips}</div>
+            `;
+          } else {
+            box.style.display = 'none';
+          }
+        } else {
+          tip.innerText = "未在文本中检测到标准番号。";
+        }
+      } catch (e) {
+        tip.innerText = "提取失败: " + e.message;
+      }
+    }
+
+    function searchSingleCode(code) {
+      document.getElementById('searchInput').value = code;
+      switchTab('search');
+      doSearch();
+    }
+
+    async function loadHistory() {
+      const container = document.getElementById('historyContainer');
+      try {
+        const res = await fetch('/api/history');
+        const d = await res.json();
+        let html = '';
+
+        if (d.movies && d.movies.length > 0) {
+          html += '<h3 style="margin-bottom:0.6rem; color:#a5b4fc;">🎬 最近电影搜索与下载记录</h3>';
+          d.movies.slice(0, 15).forEach(m => {
+            html += `
+              <div class="result-item" style="padding: 0.7rem 1rem;">
+                <div class="result-main">
+                  <div style="font-weight:600; font-size:0.92rem;">${escapeHtml(m['电影标题'] || m['标题'] || '')}</div>
+                  <div style="font-size:0.78rem; color:#94a3b8;">${m['检索时间']} | ${m['分辨率']} | ${m['体积']} | 做种: ${m['做种数']}</div>
+                </div>
+                <button class="btn btn-secondary btn-sm" onclick="copyMagnet('${encodeURIComponent(m['磁力链接'])}')">复制磁力</button>
+              </div>
+            `;
+          });
+        }
+
+        if (d.javs && d.javs.length > 0) {
+          html += '<h3 style="margin:1.5rem 0 0.6rem 0; color:#38bdf8;">🔞 最近番号搜索与下载记录</h3>';
+          d.javs.slice(0, 15).forEach(j => {
+            html += `
+              <div class="result-item" style="padding: 0.7rem 1rem;">
+                <div class="result-main">
+                  <div style="font-weight:600; font-size:0.92rem;">[${j['番号']}] ${escapeHtml(j['标题'] || '')}</div>
+                  <div style="font-size:0.78rem; color:#94a3b8;">${j['检索时间']} | ${j['大小']} | 做种: ${j['做种数']}</div>
+                </div>
+                <button class="btn btn-secondary btn-sm" onclick="copyMagnet('${encodeURIComponent(j['磁力链接'])}')">复制磁力</button>
+              </div>
+            `;
+          });
+        }
+
+        if (d.organize_tasks && d.organize_tasks.length > 0) {
+          html += '<h3 style="margin:1.5rem 0 0.6rem 0; color:#34d399;">📂 媒体库整理与刮削任务记录</h3>';
+          d.organize_tasks.slice(0, 15).forEach(h => {
+            let statusBadge = `<span class="tag tag-seed">✓ 完成</span>`;
+            if (h.status === 'failed') statusBadge = `<span class="tag tag-zh">失败</span>`;
+            else if (h.status === 'running') statusBadge = `<span class="tag tag-feature">运行中</span>`;
+
+            html += `
+              <div class="result-item" style="padding: 0.7rem 1rem;">
+                <div class="result-main">
+                  <div style="font-weight:600; font-size:0.92rem; display:flex; align-items:center; gap:0.5rem;">
+                    <span>${h.category_desc} · ${h.action_desc}</span>
+                    ${statusBadge}
+                  </div>
+                  <div style="font-size:0.78rem; color:#94a3b8; margin:0.2rem 0;">📁 ${escapeHtml(h.target_dir)}</div>
+                  <div style="font-size:0.75rem; color:#64748b;">${h.start_time} | 耗时: ${h.duration_sec || 0}秒</div>
+                </div>
+                <button class="btn btn-secondary btn-sm" onclick="showTaskLogs('${h.task_id}')">查看日志</button>
+              </div>
+            `;
+          });
+        }
+
+        container.innerHTML = html || '<div class="empty-state"><p>暂无历史记录</p></div>';
+      } catch (e) {
+        container.innerHTML = '<div class="empty-state"><p>加载历史失败</p></div>';
+      }
+    }
+
+    function escapeHtml(str) {
+      if (!str) return '';
+      return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+  </script>
+</body>
+</html>

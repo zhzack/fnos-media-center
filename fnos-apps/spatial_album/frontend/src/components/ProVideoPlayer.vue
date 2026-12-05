@@ -3,8 +3,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api } from '../api/client';
 import type { SubtitleTrack } from '../types';
 import { useToast } from '../composables/useToast';
+import { useSettings } from '../composables/useSettings';
 
 const { showToast } = useToast();
+const { appSettings } = useSettings();
 
 const props = withDefaults(
   defineProps<{
@@ -41,19 +43,19 @@ const duration = ref(0);
 const volume = ref(1);
 const muted = ref(false);
 const loopEnabled = ref(false);
-const playbackRate = ref(1.0);
+const playbackRate = ref(appSettings.value.video_default_speed || 1.0);
 const fitMode = ref<'contain' | 'cover' | 'fill'>('contain');
 const rotationDeg = ref(0);
 const mirrorH = ref(false);
 const isFullscreen = ref(false);
-const isWebFullscreen = ref(false);
+const isWebFullscreen = ref(Boolean(appSettings.value.video_default_fullscreen));
 const showShortcuts = ref(false);
 
 const subtitles = ref<SubtitleTrack[]>([]);
 const selectedSubPath = ref<string>('');
 const lastSubPath = ref<string>('');
 const subOffsetSec = ref(0);
-const subSize = ref<'sm' | 'md' | 'lg'>('md');
+const subSize = ref<'sm' | 'md' | 'lg'>(appSettings.value.video_subtitle_font_size || 'md');
 
 const osdMsg = ref('');
 let osdTimer: number | null = null;
@@ -388,6 +390,13 @@ function handleFullscreenChange() {
   isFullscreen.value = Boolean(document.fullscreenElement || (document as any).webkitFullscreenElement);
 }
 
+function matchesShortcut(evKey: string, binding: string | undefined): boolean {
+  if (!binding) return false;
+  const normEv = evKey === ' ' ? 'space' : evKey.toLowerCase();
+  const normBind = binding === ' ' ? 'space' : binding.toLowerCase();
+  return normEv === normBind;
+}
+
 function onGlobalKeyDown(ev: KeyboardEvent) {
   const target = ev.target as HTMLElement | null;
   if (target) {
@@ -403,40 +412,44 @@ function onGlobalKeyDown(ev: KeyboardEvent) {
     return;
   }
 
+  if (!appSettings.value.enable_video_shortcuts) return;
+
+  const sc = appSettings.value.player_shortcuts || {};
+  const step = Number(appSettings.value.video_seek_step_sec) || 5;
   const key = ev.key;
   let handled = true;
 
-  if (key === ' ' || key === 'k' || key === 'K') {
+  if (matchesShortcut(key, sc.play_pause) || key === 'k' || key === 'K') {
     togglePlay();
-  } else if (key === 'ArrowLeft' && !ev.altKey) {
-    seekRelative(ev.shiftKey ? -30 : -5);
-  } else if (key === 'ArrowRight' && !ev.altKey) {
-    seekRelative(ev.shiftKey ? 30 : 5);
+  } else if (matchesShortcut(key, sc.seek_back) && !ev.altKey) {
+    seekRelative(ev.shiftKey ? -Math.max(30, step * 3) : -step);
+  } else if (matchesShortcut(key, sc.seek_fwd) && !ev.altKey) {
+    seekRelative(ev.shiftKey ? Math.max(30, step * 3) : step);
   } else if (key === 'j' || key === 'J') {
     seekRelative(-10);
   } else if (key === 'l' || key === 'L') {
     seekRelative(10);
-  } else if (key === 'ArrowUp') {
+  } else if (matchesShortcut(key, sc.vol_up)) {
     setVolumeVal(volume.value + 0.1);
-  } else if (key === 'ArrowDown') {
+  } else if (matchesShortcut(key, sc.vol_down)) {
     setVolumeVal(volume.value - 0.1);
-  } else if (key === 'm' || key === 'M') {
+  } else if (matchesShortcut(key, sc.mute)) {
     toggleMute();
-  } else if (key === 'f' || key === 'F') {
+  } else if (matchesShortcut(key, sc.fullscreen)) {
     toggleFullscreen();
-  } else if (key === '[') {
+  } else if (matchesShortcut(key, sc.speed_down)) {
     stepSpeed(-1);
-  } else if (key === ']') {
+  } else if (matchesShortcut(key, sc.speed_up)) {
     stepSpeed(1);
-  } else if (key === 'c' || key === 'C') {
+  } else if (matchesShortcut(key, sc.toggle_sub)) {
     toggleSubtitles();
-  } else if (key === ',') {
+  } else if (matchesShortcut(key, sc.sub_earlier)) {
     if (selectedSubPath.value) adjustSubOffset(-0.5);
-  } else if (key === '.') {
+  } else if (matchesShortcut(key, sc.sub_later)) {
     if (selectedSubPath.value) adjustSubOffset(0.5);
-  } else if (key === 'r' || key === 'R') {
+  } else if (matchesShortcut(key, sc.rotate)) {
     rotateStep();
-  } else if (key === 's' || key === 'S') {
+  } else if (matchesShortcut(key, sc.screenshot)) {
     captureFrame();
   } else {
     handled = false;
@@ -448,10 +461,22 @@ function onGlobalKeyDown(ev: KeyboardEvent) {
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
   window.addEventListener('keydown', onGlobalKeyDown, { capture: true });
   document.addEventListener('fullscreenchange', handleFullscreenChange);
   document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+  if (appSettings.value.video_default_fullscreen) {
+    await nextTick();
+    const el = wrapRef.value as any;
+    try {
+      if (el?.requestFullscreen) {
+        await el.requestFullscreen();
+        isWebFullscreen.value = false;
+      }
+    } catch {
+      isWebFullscreen.value = true;
+    }
+  }
 });
 
 onBeforeUnmount(() => {
@@ -508,17 +533,20 @@ onBeforeUnmount(() => {
     <div class="pvp-controls" @click.stop @mousedown.stop>
       <!-- Shortcut Help Strip -->
       <div v-if="showShortcuts" class="pvp-shortcuts">
-        <span><b>Space / K</b> 播放暂停</span>
-        <span><b>← / →</b> ±5秒 (Shift ±30秒)</span>
-        <span><b>J / L</b> ±10秒</span>
-        <span><b>↑ / ↓</b> 音量±10%</span>
-        <span><b>M</b> 静音</span>
-        <span><b>F</b> 全屏</span>
-        <span><b>[ / ]</b> 倍速</span>
-        <span><b>C</b> 开关字幕</span>
-        <span><b>, / .</b> 字幕±0.5s</span>
-        <span><b>R</b> 旋转</span>
-        <span><b>S</b> 截图</span>
+        <span v-if="!appSettings.enable_video_shortcuts" style="color: #fbbf24;">⚠️ 当前已在系统设置中关闭播放器快捷键</span>
+        <template v-else>
+          <span><b>{{ appSettings.player_shortcuts.play_pause }} / K</b> 播放暂停</span>
+          <span><b>{{ appSettings.player_shortcuts.seek_back }} / {{ appSettings.player_shortcuts.seek_fwd }}</b> ±{{ appSettings.video_seek_step_sec }}秒</span>
+          <span><b>J / L</b> ±10秒</span>
+          <span><b>{{ appSettings.player_shortcuts.vol_up }} / {{ appSettings.player_shortcuts.vol_down }}</b> 音量±10%</span>
+          <span><b>{{ appSettings.player_shortcuts.mute }}</b> 静音</span>
+          <span><b>{{ appSettings.player_shortcuts.fullscreen }}</b> 全屏</span>
+          <span><b>{{ appSettings.player_shortcuts.speed_down }} / {{ appSettings.player_shortcuts.speed_up }}</b> 倍速</span>
+          <span><b>{{ appSettings.player_shortcuts.toggle_sub }}</b> 开关字幕</span>
+          <span><b>{{ appSettings.player_shortcuts.sub_earlier }} / {{ appSettings.player_shortcuts.sub_later }}</b> 字幕±0.5s</span>
+          <span><b>{{ appSettings.player_shortcuts.rotate }}</b> 旋转</span>
+          <span><b>{{ appSettings.player_shortcuts.screenshot }}</b> 截图</span>
+        </template>
       </div>
 
       <!-- Progress bar -->

@@ -488,16 +488,47 @@ class AlbumStore:
         "album_exclude_globs": "",
         "jav_organize_inplace": True,
         "scraper_sources": ["tmdb", "bangumi", "tvmaze", "jikan", "itunes", "douban", "jav"],
+        "auto_play_live_photo": True,
+        "video_default_fullscreen": False,
+        "video_auto_play_next": True,
+        "video_default_speed": 1.0,
+        "video_seek_step_sec": 5,
+        "video_subtitle_font_size": "md",
+        "enable_video_shortcuts": True,
+        "player_shortcuts": {
+            "play_pause": "Space",
+            "seek_back": "ArrowLeft",
+            "seek_fwd": "ArrowRight",
+            "vol_up": "ArrowUp",
+            "vol_down": "ArrowDown",
+            "mute": "m",
+            "fullscreen": "f",
+            "speed_down": "[",
+            "speed_up": "]",
+            "toggle_sub": "c",
+            "sub_earlier": ",",
+            "sub_later": ".",
+            "rotate": "r",
+            "screenshot": "s",
+        },
     }
 
     def get_settings(self) -> dict[str, Any]:
         raw = self.get_meta("unified_settings")
-        merged = dict(self.DEFAULT_SETTINGS)
+        merged = {
+            **self.DEFAULT_SETTINGS,
+            "player_shortcuts": dict(self.DEFAULT_SETTINGS["player_shortcuts"]),
+        }
         if raw:
             try:
                 loaded = json.loads(raw)
                 if isinstance(loaded, dict):
+                    ps = loaded.get("player_shortcuts")
                     merged.update(loaded)
+                    if isinstance(ps, dict):
+                        merged["player_shortcuts"] = {**self.DEFAULT_SETTINGS["player_shortcuts"], **ps}
+                    else:
+                        merged["player_shortcuts"] = dict(self.DEFAULT_SETTINGS["player_shortcuts"])
             except json.JSONDecodeError:
                 pass
         return merged

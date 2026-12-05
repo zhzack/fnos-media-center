@@ -53,10 +53,6 @@ const emit = defineEmits<{
         🗑️ 回收站{{ stats && stats.trashed_photos > 0 ? ` (${stats.trashed_photos})` : '' }}
       </button>
 
-      <button :class="{ active: activeTab === 'storage' }" @click="emit('update:activeTab', 'storage')">
-        💾 存储挂载
-      </button>
-
       <button :class="{ active: activeTab === 'settings' }" @click="emit('update:activeTab', 'settings')">
         ⚙️ 系统设置
       </button>

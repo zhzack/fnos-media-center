@@ -12,6 +12,7 @@ import shutil
 import sqlite3
 import subprocess
 import threading
+from urllib.parse import quote
 import uuid
 from typing import Any
 import xml.etree.ElementTree as ET
@@ -336,9 +337,11 @@ class MovieStore:
                 p_stem = Path(primary["name"]).stem
                 nfo_path = dpath / "movie.nfo"
                 if not nfo_path.is_file():
-                    alt_nfo = dpath / f"{p_stem}.nfo"
-                    if alt_nfo.is_file():
-                        nfo_path = alt_nfo
+                    for alt_name in (f"{p_stem}.nfo", "tvshow.nfo"):
+                        alt_nfo = dpath / alt_name
+                        if alt_nfo.is_file():
+                            nfo_path = alt_nfo
+                            break
                 meta = _parse_nfo(nfo_path) if nfo_path.is_file() else {}
                 poster = _find_sidecar(dpath, p_stem, POSTER_NAMES, "poster")
                 fanart = _find_sidecar(dpath, p_stem, FANART_NAMES, "fanart")
@@ -380,7 +383,14 @@ class MovieStore:
                         video_files_json = excluded.video_files_json,
                         primary_video_path = excluded.primary_video_path,
                         file_size = excluded.file_size,
-                        updated_at = excluded.updated_at
+                        updated_at = CASE
+                            WHEN movies.nfo_path != excluded.nfo_path
+                              OR movies.poster_path != excluded.poster_path
+                              OR movies.fanart_path != excluded.fanart_path
+                              OR movies.title != excluded.title
+                            THEN excluded.updated_at
+                            ELSE movies.updated_at
+                        END
                     """,
                     records,
                 )
@@ -410,6 +420,7 @@ class MovieStore:
             if ("category_override" in r.keys() and r["category_override"])
             else (r["lib_category"] if "lib_category" in r.keys() else "movie")
         )
+        ver = quote(str(r["updated_at"] or ""), safe="")
         return {
             "movie_id": mid,
             "library_id": r["library_id"],
@@ -425,8 +436,8 @@ class MovieStore:
             "director": r["director"],
             "actors": json.loads(r["actors_json"] or "[]"),
             "has_nfo": bool(r["nfo_path"]),
-            "poster_url": f"/api/v1/movies/{mid}/poster",
-            "fanart_url": f"/api/v1/movies/{mid}/fanart" if r["fanart_path"] else f"/api/v1/movies/{mid}/poster",
+            "poster_url": f"/api/v1/movies/{mid}/poster?v={ver}",
+            "fanart_url": f"/api/v1/movies/{mid}/fanart?v={ver}" if r["fanart_path"] else f"/api/v1/movies/{mid}/poster?v={ver}",
             "videos": videos,
             "episode_count": len(videos),
             "file_size": int(r["file_size"] or 0),

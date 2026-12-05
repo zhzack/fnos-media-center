@@ -4,6 +4,7 @@ import type { Photo } from '../types';
 import { formatBytes, formatDuration } from '../composables/useFormat';
 import { api } from '../api/client';
 import { useToast } from '../composables/useToast';
+import { useSettings } from '../composables/useSettings';
 import ProVideoPlayer from './ProVideoPlayer.vue';
 import PhotoTransferModal from './PhotoTransferModal.vue';
 
@@ -21,6 +22,7 @@ const emit = defineEmits<{
 }>();
 
 const { showToast } = useToast();
+const { appSettings } = useSettings();
 
 const scale = ref(1);
 const tx = ref(0);
@@ -28,7 +30,8 @@ const ty = ref(1);
 const rot = ref(0);
 const fit1to1 = ref(false);
 const wheelMode = ref<'nav' | 'zoom'>('nav');
-const autoLive = ref(true);
+const autoLive = ref(appSettings.value.auto_play_live_photo);
+watch(() => appSettings.value.auto_play_live_photo, (v) => { autoLive.value = v; });
 const exifHudOpen = ref(true);
 const showTransferModal = ref(false);
 

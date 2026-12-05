@@ -1,0 +1,81 @@
+#!/bin/bash
+
+APP_ROOT="${TRIM_APPDEST:-/vol1/@appcenter/fnos_hub}"
+DATA_DIR="${TRIM_PKGVAR:-/vol1/@appdata/fnos_hub}"
+LOG_FILE="${DATA_DIR}/info.log"
+PID_FILE="${DATA_DIR}/app.pid"
+
+mkdir -p "${DATA_DIR}"
+
+log_msg() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "${LOG_FILE}"
+}
+
+check_process() {
+    kill -0 "$1" 2>/dev/null
+}
+
+status() {
+    if [ -f "${PID_FILE}" ]; then
+        pid=$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')
+        if [ -n "${pid}" ] && check_process "${pid}"; then
+            return 0
+        fi
+        rm -f "${PID_FILE}"
+    fi
+    return 1
+}
+
+start_process() {
+    if status; then
+        return 0
+    fi
+    log_msg "Starting fnOS Hub on port 8899..."
+    FNOS_HUB_DATA_DIR="${DATA_DIR}"     FNOS_HUB_HOST="0.0.0.0"     FNOS_HUB_PORT="8899"     nohup python3 "${APP_ROOT}/server/app.py" >> "${LOG_FILE}" 2>&1 &
+    printf "%s" "$!" > "${PID_FILE}"
+    for i in $(seq 1 20); do
+        if ! status; then
+            return 1
+        fi
+        if python3 -c "import socket; s=socket.socket(); s.settimeout(0.3); s.connect(('127.0.0.1', 8899)); s.close()" 2>/dev/null; then
+            break
+        fi
+        sleep 0.3
+    done
+    return 0
+}
+
+stop_process() {
+    log_msg "Stopping fnOS Hub..."
+    if [ -r "${PID_FILE}" ]; then
+        pid=$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')
+        if [ -n "${pid}" ] && check_process "${pid}"; then
+            kill -TERM "${pid}" >> "${LOG_FILE}" 2>&1
+            count=0
+            while check_process "${pid}" && [ $count -lt 10 ]; do
+                sleep 1
+                count=$((count + 1))
+            done
+            if check_process "${pid}"; then
+                kill -KILL "${pid}" >> "${LOG_FILE}" 2>&1
+            fi
+        fi
+        rm -f "${PID_FILE}"
+    fi
+    return 0
+}
+
+case $1 in
+start)
+    start_process
+    ;;
+stop)
+    stop_process
+    ;;
+status)
+    if status; then exit 0; else exit 3; fi
+    ;;
+*)
+    exit 1
+    ;;
+esac

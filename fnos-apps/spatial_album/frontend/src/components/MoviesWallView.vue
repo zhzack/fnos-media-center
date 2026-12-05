@@ -3,6 +3,7 @@ import { ref, onMounted, onUnmounted } from 'vue';
 import { api } from '../api/client';
 import { formatBytes, formatDuration } from '../composables/useFormat';
 import { useToast } from '../composables/useToast';
+import { useSettings } from '../composables/useSettings';
 import { useInfiniteScroll } from '../composables/useInfiniteScroll';
 import FolderPickerModal from './FolderPickerModal.vue';
 import ProVideoPlayer from './ProVideoPlayer.vue';
@@ -13,6 +14,7 @@ const emit = defineEmits<{
 }>();
 
 const { showToast } = useToast();
+const { appSettings } = useSettings();
 
 const libraries = ref<MovieLibrary[]>([]);
 const movies = ref<MovieItem[]>([]);
@@ -67,7 +69,7 @@ const editMovieLibForm = ref({ label: '', root_path: '', category: 'movie' });
 const playlist = ref<PlaylistItem[]>([]);
 const showPlaylistModal = ref(false);
 const activeQueuePhoto = ref<PlaylistItem | null>(null);
-const autoPlayNext = ref(true);
+const autoPlayNext = ref(appSettings.value.video_auto_play_next);
 const organizingId = ref<number | null>(null);
 
 const categoryTabs = [

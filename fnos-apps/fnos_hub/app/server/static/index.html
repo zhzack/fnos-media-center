@@ -1,0 +1,788 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>飞牛数字中枢 · fnOS Hub</title>
+  <style>
+    :root {
+      --bg: #090e1a;
+      --panel: rgba(16, 24, 44, 0.92);
+      --card: rgba(22, 33, 58, 0.88);
+      --border: rgba(120, 150, 220, 0.18);
+      --text: #e8eefc;
+      --muted: #93a3c7;
+      --accent: #4f8cff;
+      --accent-2: #22d3ee;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --bad: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: radial-gradient(circle at top right, #142242 0%, var(--bg) 55%);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    header {
+      flex-shrink: 0;
+      z-index: 30;
+      backdrop-filter: blur(12px);
+      background: rgba(9, 14, 26, 0.92);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .logo {
+      width: 34px; height: 34px; border-radius: 9px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      display: grid; place-items: center; font-weight: 800; color: #071020; font-size: 13px;
+    }
+    .brand h1 { margin: 0; font-size: 16px; }
+    .brand small { color: var(--muted); font-size: 11px; display: block; }
+
+    .app-nav { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .nav-btn {
+      padding: 7px 13px; border-radius: 9px;
+      border: 1px solid var(--border); background: var(--card); color: var(--muted);
+      cursor: pointer; font: inherit; font-size: 13px; font-weight: 500; transition: 0.15s;
+    }
+    .nav-btn:hover { color: var(--text); border-color: var(--accent); }
+    .nav-btn.active {
+      background: linear-gradient(135deg, rgba(79,140,255,0.28), rgba(34,211,238,0.18));
+      border-color: var(--accent-2); color: #fff; font-weight: 600;
+    }
+
+    .toolbar { display: flex; gap: 8px; align-items: center; }
+    input, button, select {
+      font: inherit; font-size: 13px;
+      border-radius: 8px; border: 1px solid var(--border);
+      background: var(--card); color: var(--text); padding: 6px 11px;
+    }
+    input::placeholder { color: var(--muted); }
+    button { cursor: pointer; transition: 0.15s ease; }
+    button:hover { border-color: var(--accent); background: rgba(79, 140, 255, 0.16); }
+    button.primary { background: linear-gradient(135deg, var(--accent), #3b82f6); border-color: transparent; font-weight: 600; color: #fff; }
+    button.danger:hover { border-color: var(--bad); background: rgba(239, 68, 68, 0.16); }
+    button.active { background: rgba(79, 140, 255, 0.24); border-color: var(--accent-2); color: #fff; }
+
+    .workspace { flex: 1; position: relative; overflow: hidden; display: flex; flex-direction: column; }
+    .scroll-pane { flex: 1; overflow-y: auto; padding: 18px 24px 48px; }
+    .container { max-width: 1400px; margin: 0 auto; }
+
+    .embed-pane { display: none; flex: 1; flex-direction: column; height: 100%; }
+    .embed-pane.active { display: flex; }
+    .embed-bar {
+      padding: 6px 16px; background: rgba(14, 21, 38, 0.95);
+      border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted);
+    }
+    .embed-bar a { color: var(--accent-2); text-decoration: none; }
+    .embed-frame { flex: 1; width: 100%; border: none; background: #090d14; }
+
+    .stats {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 12px; margin-bottom: 18px;
+    }
+    .stat-card {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 13px; padding: 13px 15px;
+    }
+    .stat-label { font-size: 12px; color: var(--muted); margin-bottom: 5px; }
+    .stat-val { font-size: 19px; font-weight: 700; }
+    .stat-sub { font-size: 12px; color: var(--muted); margin-top: 5px; }
+    .bar { height: 6px; border-radius: 99px; background: rgba(255,255,255,0.08); margin-top: 8px; overflow: hidden; }
+    .bar > span { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+
+    .subtabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+    .subtab {
+      padding: 7px 13px; border-radius: 999px;
+      border: 1px solid var(--border); background: var(--panel); color: var(--muted); font-size: 13px;
+    }
+    .subtab.active { background: rgba(79, 140, 255, 0.2); color: var(--text); border-color: var(--accent); }
+
+    section { margin-bottom: 26px; }
+    .sec-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 11px; gap: 10px; flex-wrap: wrap; }
+    .sec-head h2 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 8px; }
+    .count-pill { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: rgba(79,140,255,0.16); color: var(--accent-2); }
+
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 13px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 13px;
+      padding: 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 11px;
+    }
+    .card-top { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+    .card-title { font-weight: 650; font-size: 14px; }
+    .card-id { font-size: 12px; color: var(--muted); font-family: ui-monospace, Consolas, monospace; margin-top: 2px; }
+    .card-desc { font-size: 12.5px; color: #c7d2ea; line-height: 1.45; }
+
+    .badge {
+      font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 999px; white-space: nowrap;
+      border: 1px solid transparent;
+    }
+    .badge.ok { background: rgba(34, 197, 94, 0.14); color: #86efac; border-color: rgba(34, 197, 94, 0.3); }
+    .badge.off { background: rgba(148, 163, 184, 0.14); color: #cbd5e1; border-color: rgba(148, 163, 184, 0.25); }
+    .badge.warn { background: rgba(245, 158, 11, 0.14); color: #fcd34d; border-color: rgba(245, 158, 11, 0.3); }
+
+    .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .actions button, .actions a {
+      font-size: 12px; padding: 5px 10px; border-radius: 7px; text-decoration: none;
+    }
+    .actions a.open-btn, .open-btn {
+      background: rgba(34, 211, 238, 0.14);
+      border: 1px solid rgba(34, 211, 238, 0.32);
+      color: #67e8f9;
+    }
+    .actions a.open-btn:hover, .open-btn:hover { background: rgba(34, 211, 238, 0.24); }
+
+    /* Clash UI */
+    .clash-group {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 14px; padding: 14px 16px; margin-bottom: 14px;
+    }
+    .clash-nodes {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+      gap: 8px; margin-top: 10px;
+    }
+    .node-btn {
+      text-align: left; padding: 8px 10px; border-radius: 9px;
+      background: var(--card); border: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center; gap: 6px;
+      font-size: 12px;
+    }
+    .node-btn.selected {
+      background: rgba(79, 140, 255, 0.22);
+      border-color: var(--accent-2);
+      box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.35);
+    }
+    .node-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+    .delay { font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+    .delay.fast { color: #4ade80; }
+    .delay.mid { color: #fbbf24; }
+    .delay.slow { color: #f87171; }
+
+    table { width: 100%; border-collapse: collapse; background: var(--panel); border-radius: 12px; overflow: hidden; border: 1px solid var(--border); }
+    th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); font-size: 12.5px; }
+    th { color: var(--muted); font-weight: 600; background: rgba(255,255,255,0.03); }
+    code { font-family: ui-monospace, Consolas, monospace; color: var(--accent-2); }
+    pre {
+      background: #060913; border: 1px solid var(--border); border-radius: 10px;
+      padding: 14px; overflow: auto; font-size: 12px; line-height: 1.5; max-height: 62vh; white-space: pre-wrap;
+    }
+
+    dialog {
+      width: min(900px, 94vw); background: #0f172a; color: var(--text);
+      border: 1px solid var(--border); border-radius: 16px; padding: 18px;
+    }
+    dialog::backdrop { background: rgba(3, 6, 15, 0.72); backdrop-filter: blur(4px); }
+    .toast {
+      position: fixed; right: 20px; bottom: 20px; z-index: 60;
+      padding: 10px 16px; border-radius: 10px;
+      background: #16233f; border: 1px solid var(--accent); color: var(--text);
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="logo">FN</div>
+      <div>
+        <h1>飞牛数字中枢 <small id="hostLabel">fnOS Hub</small></h1>
+      </div>
+    </div>
+
+    <nav class="app-nav">
+      <button class="nav-btn active" data-app="ops" onclick="switchWorkspace('ops', this)">📊 总控台</button>
+      <button class="nav-btn" data-app="clash" onclick="switchWorkspace('clash', this)">🚀 Clash 代理</button>
+      <button class="nav-btn" data-app="album" onclick="switchWorkspace('album', this)">🎞️ 飞牛媒体中心</button>
+    </nav>
+
+    <div class="toolbar">
+      <input id="searchBox" type="search" placeholder="过滤服务 / 节点 / 端口..." />
+      <button onclick="openBookmarkModal()">+ 入口</button>
+      <button class="primary" onclick="refreshCurrent()">刷新</button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <!-- 1. System & Services Ops -->
+    <div id="pane-ops" class="scroll-pane">
+      <div class="container">
+        <div class="stats" id="statsRow"></div>
+        <div class="subtabs">
+          <button class="subtab active" data-sub="all" onclick="setSubTab('all', this)">全部概览</button>
+          <button class="subtab" data-sub="services" onclick="setSubTab('services', this)">自研与核心服务</button>
+          <button class="subtab" data-sub="docker" onclick="setSubTab('docker', this)">Docker 容器</button>
+          <button class="subtab" data-sub="apps" onclick="setSubTab('apps', this)">飞牛应用中心</button>
+          <button class="subtab" data-sub="ports" onclick="setSubTab('ports', this)">端口台账</button>
+          <button class="subtab" data-sub="esp" onclick="setSubTab('esp', this)">ESP-IDF 编译</button>
+        </div>
+        <div id="opsArea"></div>
+      </div>
+    </div>
+
+    <!-- 2. Native Clash / Mihomo Manager -->
+    <div id="pane-clash" class="scroll-pane" style="display:none;">
+      <div class="container" id="clashArea">加载 Clash / Mihomo 状态中...</div>
+    </div>
+
+    <!-- 3. Embedded Unified Workspaces (Same-origin Reverse Proxied) -->
+    <div id="pane-media" class="embed-pane">
+      <div class="embed-bar">
+        <span>🎬 Media Hub（媒体检索 · 磁力精选 · Aria2 下载 · 刮削整理）</span>
+        <a id="ext-media" href="#" target="_blank">↗ 独立窗口打开 (:8090)</a>
+      </div>
+      <iframe id="frame-media" class="embed-frame"></iframe>
+    </div>
+
+    <div id="pane-album" class="embed-pane">
+      <div class="embed-bar">
+        <span>🎞️ 飞牛媒体中心（空间相册 · 自拍视频 · 影视墙 · 搜片下载 · 3D与算力节点）</span>
+        <a id="ext-album" href="#" target="_blank">↗ 独立窗口打开 (:8810)</a>
+      </div>
+      <iframe id="frame-album" class="embed-frame"></iframe>
+    </div>
+
+    <div id="pane-3d" class="embed-pane">
+      <div class="embed-bar">
+        <span>🧊 Spatial 3D Lab 工作台（单图 3D 高斯重建 · 贝塞尔运镜 · Mac mini 协同）</span>
+        <a id="ext-3d" href="#" target="_blank">↗ 独立窗口打开 (:8765)</a>
+      </div>
+      <iframe id="frame-3d" class="embed-frame"></iframe>
+    </div>
+  </div>
+
+  <dialog id="logModal">
+    <div class="sec-head">
+      <h2 id="logTitle">日志详情</h2>
+      <button onclick="document.getElementById('logModal').close()">关闭</button>
+    </div>
+    <pre id="logContent">加载中...</pre>
+  </dialog>
+
+  <dialog id="bmModal">
+    <div class="sec-head">
+      <h2>添加自定义快捷入口</h2>
+      <button onclick="document.getElementById('bmModal').close()">关闭</button>
+    </div>
+    <div style="display:grid;gap:10px;">
+      <input id="bmTitle" placeholder="名称（如：Home Assistant）" />
+      <input id="bmPort" type="number" placeholder="端口（如：8123）" />
+      <input id="bmPath" placeholder="路径（默认 /）" value="/" />
+      <input id="bmDesc" placeholder="描述（可选）" />
+      <button class="primary" onclick="saveBookmark()">保存入口</button>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    let STATE = null;
+    let ACTIVE_WS = "ops";
+    let SUB_TAB = "all";
+    const LOADED_FRAMES = new Set();
+
+    const host = window.location.hostname || "192.168.68.146";
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const urlFor = (port, path = "/") => port ? `http://${host}:${port}${path || "/"}` : "";
+    const fmtBytes = (b) => {
+      if (!b) return "0 B";
+      const u = ["B", "KB", "MB", "GB", "TB"];
+      const i = Math.min(u.length - 1, Math.floor(Math.log(b) / Math.log(1024)));
+      return `${(b / Math.pow(1024, i)).toFixed(i >= 2 ? 2 : 0)} ${u[i]}`;
+    };
+
+    document.getElementById("ext-media").href = urlFor(8090, "/");
+    document.getElementById("ext-album").href = urlFor(8810, "/");
+    document.getElementById("ext-3d").href = urlFor(8765, "/");
+
+    function toast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.style.display = "block";
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => { el.style.display = "none"; }, 3200);
+    }
+
+    function switchWorkspace(ws, btn) {
+      ACTIVE_WS = ws;
+      document.querySelectorAll(".nav-btn").forEach(b => b.classList.toggle("active", b.dataset.app === ws));
+      document.getElementById("pane-ops").style.display = ws === "ops" ? "block" : "none";
+      document.getElementById("pane-clash").style.display = ws === "clash" ? "block" : "none";
+      ["media", "album", "3d"].forEach(k => {
+        const el = document.getElementById(`pane-${k}`);
+        el.classList.toggle("active", ws === k);
+      });
+      if (["media", "album", "3d"].includes(ws) && !LOADED_FRAMES.has(ws)) {
+        document.getElementById(`frame-${ws}`).src = `/p/${ws}/`;
+        LOADED_FRAMES.add(ws);
+      }
+      if (ws === "clash") renderClash();
+    }
+
+    function setSubTab(tab, btn) {
+      SUB_TAB = tab;
+      document.querySelectorAll(".subtab").forEach(t => t.classList.remove("active"));
+      btn.classList.add("active");
+      renderOps();
+    }
+
+    function badgeFor(status) {
+      const s = String(status || "").toLowerCase();
+      if (["active", "running"].includes(s)) return `<span class="badge ok">${esc(status)}</span>`;
+      if (["start", "nostart", "restarting"].includes(s)) return `<span class="badge warn">${esc(status)}</span>`;
+      return `<span class="badge off">${esc(status || "stopped")}</span>`;
+    }
+
+    async function doAction(kind, target, action) {
+      toast(`正在执行 ${target} -> ${action}...`);
+      const res = await fetch("/api/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind, target, action })
+      });
+      const data = await res.json();
+      toast(data.ok ? (data.message || "执行成功") : `失败: ${data.message || data.error}`);
+      setTimeout(loadOverview, 900);
+    }
+
+    async function showLogs(kind, target) {
+      const modal = document.getElementById("logModal");
+      document.getElementById("logTitle").textContent = `${target} 最近日志`;
+      document.getElementById("logContent").textContent = "加载中...";
+      modal.showModal();
+      const res = await fetch(`/api/logs?kind=${encodeURIComponent(kind)}&target=${encodeURIComponent(target)}&lines=140`);
+      const data = await res.json();
+      document.getElementById("logContent").textContent = data.logs || data.error || "无日志";
+    }
+
+    function openBookmarkModal() { document.getElementById("bmModal").showModal(); }
+
+    async function saveBookmark() {
+      const title = document.getElementById("bmTitle").value.trim();
+      const port = document.getElementById("bmPort").value.trim();
+      const path = document.getElementById("bmPath").value.trim() || "/";
+      const desc = document.getElementById("bmDesc").value.trim();
+      const res = await fetch("/api/bookmarks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ op: "add", title, port, path, desc })
+      });
+      const data = await res.json();
+      if (!data.ok) return toast(data.error || "保存失败");
+      document.getElementById("bmModal").close();
+      toast("已添加快捷入口");
+      loadOverview();
+    }
+
+    async function deleteBookmark(id) {
+      await fetch("/api/bookmarks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ op: "delete", id })
+      });
+      loadOverview();
+    }
+
+    function matchQuery(text) {
+      const q = document.getElementById("searchBox").value.trim().toLowerCase();
+      return !q || String(text || "").toLowerCase().includes(q);
+    }
+
+    function renderStats(sys) {
+      const disksHtml = (sys.disks || []).map(d => `
+        <div class="stat-card">
+          <div class="stat-label">${esc(d.label)}</div>
+          <div class="stat-val">${d.used_gb} / ${d.total_gb} GiB</div>
+          <div class="stat-sub">剩余 ${d.free_gb} GiB (${d.percent}%)</div>
+          <div class="bar"><span style="width:${d.percent}%"></span></div>
+        </div>
+      `).join("");
+      const clash = STATE.clash || {};
+      const clashStat = clash.online
+        ? `<div class="stat-card" style="cursor:pointer;" onclick="switchWorkspace('clash')">
+             <div class="stat-label">Clash / Mihomo · ${esc(clash.mode)}</div>
+             <div class="stat-val">${clash.connections_count} 连接</div>
+             <div class="stat-sub">↓ ${fmtBytes(clash.download_total)} · ↑ ${fmtBytes(clash.upload_total)}</div>
+           </div>`
+        : `<div class="stat-card"><div class="stat-label">Clash / Mihomo</div><div class="stat-val">离线</div></div>`;
+      document.getElementById("statsRow").innerHTML = `
+        <div class="stat-card">
+          <div class="stat-label">负载 · 运行 ${sys.uptime_hours}h</div>
+          <div class="stat-val">${sys.load.join(" / ")}</div>
+          <div class="stat-sub">${esc(sys.hostname)} · ${sys.timestamp}</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">内存占用</div>
+          <div class="stat-val">${(sys.mem_used_mb/1024).toFixed(1)} / ${(sys.mem_total_mb/1024).toFixed(1)} GiB</div>
+          <div class="stat-sub">${sys.mem_percent}% 已使用</div>
+          <div class="bar"><span style="width:${sys.mem_percent}%"></span></div>
+        </div>
+        ${disksHtml}
+        ${clashStat}
+      `;
+    }
+
+    function openActionBtn(item) {
+      if (item.tab) {
+        return `<button class="open-btn" onclick="switchWorkspace('${esc(item.tab)}')">进入工作区</button>`;
+      }
+      const port = item.port || item.web_port;
+      const ppath = item.path || item.web_path || "/";
+      if (port && port !== 1883 && port !== 6800) {
+        return `<a class="open-btn" href="${urlFor(port, ppath)}" target="_blank">打开 :${port}</a>`;
+      }
+      return "";
+    }
+
+    function renderOps() {
+      if (!STATE) return;
+      const sections = [];
+      const show = (t) => SUB_TAB === "all" || SUB_TAB === t;
+
+      if (show("services")) {
+        const svcs = STATE.services.filter(s => matchQuery(`${s.unit} ${s.title} ${s.desc} ${s.port || ""}`));
+        const bms = (STATE.bookmarks || []).filter(b => matchQuery(`${b.title} ${b.desc} ${b.port}`));
+        const bmCards = bms.map(b => `
+          <div class="card">
+            <div>
+              <div class="card-top">
+                <div><div class="card-title">${esc(b.title)}</div><div class="card-id">:${b.port}${esc(b.path)}</div></div>
+                <span class="badge ok">快捷入口</span>
+              </div>
+              <div class="card-desc" style="margin-top:8px;">${esc(b.desc || "自定义入口")}</div>
+            </div>
+            <div class="actions">
+              <a class="open-btn" href="${urlFor(b.port, b.path)}" target="_blank">打开</a>
+              <button class="danger" onclick="deleteBookmark('${esc(b.id)}')">移除</button>
+            </div>
+          </div>
+        `).join("");
+        const svcCards = svcs.map(s => `
+          <div class="card">
+            <div>
+              <div class="card-top">
+                <div><div class="card-title">${esc(s.title)}</div><div class="card-id">${esc(s.unit)}${s.port ? " · :" + s.port : ""}</div></div>
+                ${badgeFor(s.state)}
+              </div>
+              <div class="card-desc" style="margin-top:8px;">${esc(s.desc)}</div>
+            </div>
+            <div class="actions">
+              ${openActionBtn(s)}
+              ${!s.protected ? `
+                <button onclick="doAction('systemd','${esc(s.unit)}','restart')">重启</button>
+                <button class="danger" onclick="doAction('systemd','${esc(s.unit)}','${s.state === 'active' ? 'stop' : 'start'}')">${s.state === 'active' ? '停止' : '启动'}</button>
+              ` : ""}
+              ${s.unit !== "aria2c" ? `<button onclick="showLogs('systemd','${esc(s.unit)}')">日志</button>` : ""}
+            </div>
+          </div>
+        `).join("");
+        sections.push(`<section><div class="sec-head"><h2>自研与核心服务 <span class="count-pill">${svcs.length + bms.length}</span></h2></div><div class="grid">${svcCards}${bmCards}</div></section>`);
+      }
+
+      if (show("docker")) {
+        const list = STATE.docker.filter(c => matchQuery(`${c.name} ${c.image} ${c.ports} ${c.desc}`));
+        sections.push(`
+          <section>
+            <div class="sec-head"><h2>Docker 容器 <span class="count-pill">${list.length}</span></h2></div>
+            <div class="grid">
+              ${list.map(c => `
+                <div class="card">
+                  <div>
+                    <div class="card-top">
+                      <div><div class="card-title">${esc(c.name)}</div><div class="card-id">${esc(c.image)}</div></div>
+                      ${badgeFor(c.state)}
+                    </div>
+                    <div class="card-desc" style="margin-top:8px;">${esc(c.desc || c.status)}</div>
+                  </div>
+                  <div class="actions">
+                    ${openActionBtn(c)}
+                    <button onclick="doAction('docker','${esc(c.name)}','restart')">重启</button>
+                    <button class="danger" onclick="doAction('docker','${esc(c.name)}','${c.state === 'running' ? 'stop' : 'start'}')">${c.state === 'running' ? '停止' : '启动'}</button>
+                    <button onclick="showLogs('docker','${esc(c.name)}')">日志</button>
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          </section>
+        `);
+      }
+
+      if (show("apps")) {
+        const apps = STATE.apps.filter(a => matchQuery(`${a.name} ${a.display_name} ${a.desc}`));
+        sections.push(`
+          <section>
+            <div class="sec-head"><h2>飞牛应用中心套件 <span class="count-pill">${apps.length}</span></h2></div>
+            <div class="grid">
+              ${apps.map(a => `
+                <div class="card">
+                  <div>
+                    <div class="card-top">
+                      <div><div class="card-title">${esc(a.display_name)}</div><div class="card-id">${esc(a.name)} · v${esc(a.version)}</div></div>
+                      ${badgeFor(a.status)}
+                    </div>
+                    <div class="card-desc" style="margin-top:8px;">${esc(a.desc || "fnOS 应用中心已安装组件")}</div>
+                  </div>
+                  <div class="actions">
+                    ${openActionBtn(a)}
+                    ${!a.protected ? `
+                      <button onclick="doAction('app','${esc(a.name)}','${a.status === 'running' ? 'restart' : 'start'}')">${a.status === 'running' ? '重启' : '启动'}</button>
+                      ${a.status === 'running' ? `<button class="danger" onclick="doAction('app','${esc(a.name)}','stop')">停止</button>` : ""}
+                    ` : ""}
+                    <button onclick="showLogs('app','${esc(a.name)}')">日志</button>
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          </section>
+        `);
+      }
+
+      if (show("ports")) {
+        const ports = STATE.ports.filter(p => matchQuery(`${p.port} ${p.process} ${p.addr}`));
+        sections.push(`
+          <section>
+            <div class="sec-head"><h2>当前监听端口台账 <span class="count-pill">${ports.length}</span></h2></div>
+            <table>
+              <thead><tr><th>端口</th><th>监听地址</th><th>进程</th><th>PID</th></tr></thead>
+              <tbody>
+                ${ports.map(p => `<tr><td><code>${p.port}</code></td><td>${esc(p.addr)}</td><td>${esc(p.process)}</td><td>${esc(p.pid)}</td></tr>`).join("")}
+              </tbody>
+            </table>
+          </section>
+        `);
+      }
+
+      if (show("esp")) {
+        const esp = STATE.esp || { idf_ready: false, projects: [], ccache: "" };
+        sections.push(`
+          <section>
+            <div class="sec-head"><h2>ESP-IDF 远程编译中枢 <span class="count-pill">${esp.idf_ready ? "v5.4.1 就绪" : "未检测到"}</span></h2></div>
+            <table>
+              <thead><tr><th>远程缓存工程 (/vol1/esp/projects)</th><th>占用空间</th><th>最后更新</th></tr></thead>
+              <tbody>
+                ${esp.projects.map(p => `<tr><td><code>${esc(p.name)}</code></td><td>${esc(p.size)}</td><td>${esc(p.updated)}</td></tr>`).join("")}
+              </tbody>
+            </table>
+            ${esp.ccache ? `<pre style="margin-top:12px;">${esc(esp.ccache)}</pre>` : ""}
+          </section>
+        `);
+      }
+
+      document.getElementById("opsArea").innerHTML = sections.join("");
+    }
+
+    function delayClass(d) {
+      if (d == null || d <= 0) return "delay slow";
+      if (d < 150) return "delay fast";
+      if (d < 400) return "delay mid";
+      return "delay slow";
+    }
+
+    async function clashSetMode(mode) {
+      const res = await fetch("/api/clash/mode", {
+        method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ mode })
+      });
+      const data = await res.json();
+      toast(data.ok ? `已切换为 ${mode} 模式` : `切换失败: ${data.result}`);
+      await refreshClashOnly();
+    }
+
+    async function clashSelectNode(group, node) {
+      const res = await fetch("/api/clash/select", {
+        method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ group, node })
+      });
+      const data = await res.json();
+      toast(data.ok ? `${group} → ${node}` : `切换失败: ${data.result}`);
+      await refreshClashOnly();
+    }
+
+    async function clashTestGroup(groupIdx) {
+      const c = STATE?.clash;
+      if (!c || !c.groups || !c.groups[groupIdx]) return;
+      const g = c.groups[groupIdx];
+      toast(`正在并发测速 ${g.name} (${g.nodes.length} 节点)...`);
+      const res = await fetch("/api/clash/delay", {
+        method: "POST",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({ nodes: g.nodes.map(n => n.name) })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        g.nodes.forEach(n => {
+          if (Object.prototype.hasOwnProperty.call(data.delays, n.name)) {
+            n.delay = data.delays[n.name];
+          }
+        });
+        renderClash();
+        toast(`${g.name} 测速完成`);
+      }
+    }
+
+    async function clashCloseConn(id = "") {
+      await fetch("/api/clash/connections/close", {
+        method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ id })
+      });
+      toast(id ? "已断开连接" : "已清空全部活跃连接");
+      await refreshClashOnly();
+    }
+
+    async function clashReload() {
+      const res = await fetch("/api/clash/reload", { method: "POST", headers: {"Content-Type":"application/json"}, body: "{}" });
+      const data = await res.json();
+      toast(data.ok ? "Mihomo 配置已重载" : `重载失败: ${data.result}`);
+      await refreshClashOnly();
+    }
+
+    async function refreshClashOnly() {
+      const res = await fetch("/api/clash/summary");
+      const clash = await res.json();
+      if (STATE) STATE.clash = clash;
+      renderClash();
+    }
+
+    function renderClash() {
+      const el = document.getElementById("clashArea");
+      const c = STATE?.clash;
+      if (!c) { el.innerHTML = "<p>正在加载 Clash 状态...</p>"; return; }
+      if (!c.online) {
+        el.innerHTML = `
+          <div class="clash-group">
+            <h2>Clash / Mihomo 当前离线</h2>
+            <p style="color:var(--muted);">${esc(c.error || "无法连接 127.0.0.1:9090")}</p>
+            <div class="actions">
+              <button class="primary" onclick="doAction('docker','mihomo','start')">启动 mihomo 容器</button>
+              <button onclick="showLogs('docker','mihomo')">查看容器日志</button>
+            </div>
+          </div>`;
+        return;
+      }
+
+      const modes = ["rule", "global", "direct"].map(m =>
+        `<button class="${c.mode === m ? 'active' : ''}" onclick="clashSetMode('${m}')">${m.toUpperCase()}</button>`
+      ).join("");
+
+      const groupsHtml = (c.groups || []).map((g, gi) => {
+        const nodes = g.nodes.filter(n => matchQuery(`${g.name} ${n.name}`));
+        if (!nodes.length) return "";
+        return `
+          <div class="clash-group">
+            <div class="sec-head" style="margin-bottom:4px;">
+              <div>
+                <strong>${esc(g.name)}</strong>
+                <span class="badge ok" style="margin-left:6px;">${esc(g.type)}</span>
+                <span style="font-size:12px;color:var(--accent-2);margin-left:8px;">当前: ${esc(g.now)}</span>
+              </div>
+              <button onclick="clashTestGroup(${gi})">⚡ 测速 (${g.nodes.length})</button>
+            </div>
+            <div class="clash-nodes">
+              ${nodes.map(n => `
+                <button class="node-btn ${n.name === g.now ? 'selected' : ''}" onclick="clashSelectNode('${esc(g.name)}','${esc(n.name)}')">
+                  <span class="node-name" title="${esc(n.name)}">${esc(n.name)}</span>
+                  <span class="${delayClass(n.delay)}">${n.delay ? n.delay + "ms" : "-"}</span>
+                </button>
+              `).join("")}
+            </div>
+          </div>`;
+      }).join("");
+
+      const conns = (c.connections || []).filter(cn => {
+        const m = cn.metadata || {};
+        return matchQuery(`${m.host} ${m.destinationIP} ${cn.rule} ${(cn.chains || []).join(" ")}`);
+      });
+
+      el.innerHTML = `
+        <div class="stats">
+          <div class="stat-card">
+            <div class="stat-label">运行模式</div>
+            <div class="actions" style="margin-top:6px;">${modes}</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">代理端口与状态</div>
+            <div class="stat-val">:${c.mixed_port} ${c.tun_enable ? "· TUN" : ""}</div>
+            <div class="stat-sub">内存 ${c.memory_mb} MiB · 规则 ${c.rules_count} 条</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">累计流量 (${c.connections_count} 活跃连接)</div>
+            <div class="stat-val">↓ ${fmtBytes(c.download_total)}</div>
+            <div class="stat-sub">↑ ${fmtBytes(c.upload_total)}</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">容器与配置运维</div>
+            <div class="actions" style="margin-top:6px;">
+              <button onclick="clashReload()">重载配置</button>
+              <button onclick="doAction('docker','mihomo','restart')">重启容器</button>
+              <button onclick="showLogs('docker','mihomo')">日志</button>
+              <a class="open-btn" href="${urlFor(9090, '/ui')}" target="_blank">原面板</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="sec-head"><h2>策略组与节点切换</h2></div>
+        ${groupsHtml || "<p style='color:var(--muted);'>无匹配策略组</p>"}
+
+        <div class="sec-head" style="margin-top:20px;">
+          <h2>活跃连接（最近 ${conns.length} 条）</h2>
+          <button class="danger" onclick="clashCloseConn('')">断开全部连接</button>
+        </div>
+        <table>
+          <thead><tr><th>目标主机</th><th>匹配规则</th><th>代理链</th><th>下载 / 上传</th><th>操作</th></tr></thead>
+          <tbody>
+            ${conns.slice(0, 40).map(cn => {
+              const m = cn.metadata || {};
+              const dst = m.host ? `${m.host}:${m.destinationPort}` : `${m.destinationIP}:${m.destinationPort}`;
+              return `<tr>
+                <td><code>${esc(dst)}</code></td>
+                <td>${esc(cn.rule)} ${esc(cn.rulePayload || "")}</td>
+                <td>${esc((cn.chains || []).slice().reverse().join(" → "))}</td>
+                <td>↓${fmtBytes(cn.download)} / ↑${fmtBytes(cn.upload)}</td>
+                <td><button class="danger" onclick="clashCloseConn('${esc(cn.id)}')">断开</button></td>
+              </tr>`;
+            }).join("")}
+          </tbody>
+        </table>
+      `;
+    }
+
+    async function loadOverview() {
+      try {
+        const res = await fetch("/api/overview");
+        STATE = await res.json();
+        document.getElementById("hostLabel").textContent = `${STATE.system.hostname} (${host})`;
+        renderStats(STATE.system);
+        renderOps();
+        if (ACTIVE_WS === "clash") renderClash();
+      } catch (e) {
+        toast("刷新失败: " + e);
+      }
+    }
+
+    function refreshCurrent() {
+      if (ACTIVE_WS === "clash") return refreshClashOnly();
+      if (["media", "album", "3d"].includes(ACTIVE_WS)) {
+        const f = document.getElementById(`frame-${ACTIVE_WS}`);
+        f.src = f.src;
+        return;
+      }
+      loadOverview();
+    }
+
+    document.getElementById("searchBox").addEventListener("input", () => {
+      if (ACTIVE_WS === "ops") renderOps();
+      else if (ACTIVE_WS === "clash") renderClash();
+    });
+    loadOverview();
+    setInterval(() => { if (ACTIVE_WS === "ops" || ACTIVE_WS === "clash") loadOverview(); }, 25000);
+  </script>
+</body>
+</html>

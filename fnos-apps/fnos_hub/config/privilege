@@ -1,0 +1,7 @@
+{
+    "defaults": {
+        "run-as": "root"
+    },
+    "username": "fnos_hub",
+    "groupname": "fnos_hub"
+}
