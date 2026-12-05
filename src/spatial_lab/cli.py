@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 from typing import Sequence
 
@@ -84,12 +85,12 @@ def build_parser() -> argparse.ArgumentParser:
     prev_p.add_argument("--max-edge", type=int, default=720, help="Preview image max edge (default: 720).")
 
     srv_p = sub.add_parser("serve", help="Start unified FastAPI upload API + WebGL2 3DGS viewer.")
-    srv_p.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1).")
-    srv_p.add_argument("--port", type=int, default=8765, help="Port (default: 8765).")
+    srv_p.add_argument("--host", default=os.environ.get("SPATIAL_LAB_HOST", "0.0.0.0"), help="Bind address (default: 0.0.0.0).")
+    srv_p.add_argument("--port", type=int, default=int(os.environ.get("SPATIAL_LAB_PORT", "8765")), help="Port (default: 8765).")
 
     api_p = sub.add_parser("api", help="Alias for `serve`: start FastAPI 3D generation API + Web UI.")
-    api_p.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1).")
-    api_p.add_argument("--port", type=int, default=8765, help="Port (default: 8765).")
+    api_p.add_argument("--host", default=os.environ.get("SPATIAL_LAB_HOST", "0.0.0.0"), help="Bind address (default: 0.0.0.0).")
+    api_p.add_argument("--port", type=int, default=int(os.environ.get("SPATIAL_LAB_PORT", "8765")), help="Port (default: 8765).")
 
     return parser
 

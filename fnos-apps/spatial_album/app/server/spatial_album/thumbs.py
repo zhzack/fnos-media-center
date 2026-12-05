@@ -20,6 +20,13 @@ from typing import Any
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".heic", ".heif"}
 RAW_EXTS = {".orf", ".dng", ".arw", ".cr2", ".cr3", ".nef", ".raf", ".rw2", ".pef"}
 LIVE_VIDEO_EXTS = {".mov", ".mp4"}
+VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".ts", ".mts", ".m2ts", ".flv", ".wmv"}
+WEB_NATIVE_VIDEO_MIMES = {
+    ".mp4": "video/mp4",
+    ".m4v": "video/mp4",
+    ".mov": "video/mp4",
+    ".webm": "video/webm",
+}
 
 _LIVE_LOCKS_GUARD = threading.Lock()
 _LIVE_LOCKS: dict[str, threading.Lock] = {}
@@ -300,6 +307,84 @@ def probe_image_exif_summary(src_path: Path) -> dict[str, Any]:
         return {}
 
 
+def probe_video_summary(src_path: Path) -> dict[str, Any]:
+    """Extract dimensions, duration_sec, and creation_time for a video file via ffprobe."""
+    if not src_path.is_file() or src_path.stat().st_size == 0:
+        return {}
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return {}
+    try:
+        import json as _json
+
+        proc = subprocess.run(
+            [ffprobe, "-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", str(src_path)],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=False,
+        )
+        if proc.returncode != 0 or not proc.stdout.strip().startswith("{"):
+            return {}
+        data = _json.loads(proc.stdout)
+        vstream = next((s for s in data.get("streams", []) if s.get("codec_type") == "video"), {})
+        fmt = data.get("format", {})
+        dur_raw = fmt.get("duration") or vstream.get("duration")
+        dur_val = round(float(dur_raw), 2) if dur_raw else 0.0
+        tags = {**(fmt.get("tags") or {}), **(vstream.get("tags") or {})}
+        ctime = str(tags.get("creation_time") or tags.get("com.apple.quicktime.creationdate") or "").strip()
+        if "T" in ctime:
+            ctime = ctime.split(".")[0].split("+")[0].rstrip("Z").replace("T", " ").replace("-", ":")
+        return {
+            "width": int(vstream["width"]) if vstream.get("width") else None,
+            "height": int(vstream["height"]) if vstream.get("height") else None,
+            "duration_sec": dur_val,
+            "date_time": ctime,
+        }
+    except Exception:
+        return {}
+
+
+def _extract_video_thumb_jpeg(src_path: Path, max_edge: int) -> bytes | None:
+    """Grab a representative video frame as JPEG bytes via ffmpeg."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return None
+    for seek in ("1", "0"):
+        try:
+            proc = subprocess.run(
+                [
+                    ffmpeg,
+                    "-y",
+                    "-v",
+                    "error",
+                    "-ss",
+                    seek,
+                    "-i",
+                    str(src_path),
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    f"scale='min({max_edge},iw)':'min({max_edge},ih)':force_original_aspect_ratio=decrease",
+                    "-f",
+                    "image2pipe",
+                    "-vcodec",
+                    "mjpeg",
+                    "-q:v",
+                    "4",
+                    "-",
+                ],
+                capture_output=True,
+                timeout=15,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout.startswith(b"\xff\xd8"):
+                return proc.stdout
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return None
+
+
 def get_or_build_thumbnail(src_path: Path, cache_dir: Path, max_edge: int = 384) -> Path:
     """Generate and cache a clean RGB JPEG thumbnail under `cache_dir`."""
     from PIL import Image
@@ -318,9 +403,16 @@ def get_or_build_thumbnail(src_path: Path, cache_dir: Path, max_edge: int = 384)
     with lock:
         if out_path.is_file():
             return out_path
+        tmp = cache_dir / f".tmp_{uuid.uuid4().hex[:6]}_{key}.jpg"
+        if src_path.suffix.lower() in VIDEO_EXTS:
+            jpg = _extract_video_thumb_jpeg(src_path, max_edge)
+            if not jpg:
+                raise RuntimeError(f"Could not extract video thumbnail for {src_path.name}")
+            tmp.write_bytes(jpg)
+            tmp.replace(out_path)
+            return out_path
         oriented, exif_bytes = decode_image_rgb_with_exif(src_path)
         oriented.thumbnail((max_edge, max_edge), Image.Resampling.BILINEAR)
-        tmp = cache_dir / f".tmp_{uuid.uuid4().hex[:6]}_{key}.jpg"
         save_kw: dict[str, Any] = {"format": "JPEG", "quality": 82}
         if exif_bytes:
             save_kw["exif"] = exif_bytes
@@ -440,3 +532,15 @@ def get_or_build_live_mp4(mov_path: Path, cache_dir: Path) -> tuple[Path, str]:
 
     ext = mov_path.suffix.lower()
     return mov_path, ("video/quicktime" if ext == ".mov" else "video/mp4")
+
+
+def get_or_build_video_stream(src_path: Path, cache_dir: Path) -> tuple[Path, str]:
+    """Return browser-playable video path and MIME type, transcoding small non-MP4 clips if needed."""
+    if not src_path.is_file():
+        raise FileNotFoundError(f"Video not found: {src_path}")
+    ext = src_path.suffix.lower()
+    if ext in WEB_NATIVE_VIDEO_MIMES:
+        return src_path, WEB_NATIVE_VIDEO_MIMES[ext]
+    if src_path.stat().st_size <= 150 * 1024 * 1024:
+        return get_or_build_live_mp4(src_path, cache_dir)
+    return src_path, "application/octet-stream"

@@ -20,6 +20,7 @@ from typing import Any, Callable
 from spatial_lab.album_client import RemoteAlbumClient
 from spatial_lab.catalog import CatalogStore
 from spatial_lab.dataset_prep import SUPPORTED_IMAGE_EXTENSIONS, prepare_image_folder
+from spatial_lab.env_check import detect_torch
 from spatial_lab.gaussian_preview import (
     CameraScript,
     generate_parallax_previews,
@@ -364,8 +365,13 @@ class JobManager:
             tags=tags,
         )
 
-        queue_key = "remote_mac" if (resolved_method == "sharp-mac-m4" and platform.system() != "Darwin") else (
-            "cpu" if resolved_method == "ply-preview" else "local_gpu"
+        queue_key = (
+            "remote_mac"
+            if (
+                (resolved_method == "sharp-mac-m4" and platform.system() != "Darwin")
+                or (resolved_method == "ply-preview" and not self._can_render_locally())
+            )
+            else ("cpu" if resolved_method == "ply-preview" else "local_gpu")
         )
         self._executors[queue_key].submit(self._run_job_wrapper, job_id, resolved_method, input_dir, output_dir)
         return record
@@ -455,7 +461,8 @@ class JobManager:
             tags=["camera-script", script.output_format],
         )
 
-        self._executors["local_gpu"].submit(
+        queue_key = "local_gpu" if self._can_render_locally() else "remote_mac"
+        self._executors[queue_key].submit(
             self._run_job_wrapper, job_id, "ply-script-render", input_dir, output_dir
         )
         return record
@@ -586,6 +593,73 @@ class JobManager:
         files["all_files"] = all_files
         return files
 
+    @staticmethod
+    def _can_render_locally() -> bool:
+        """Return True when local Python runtime can run PyTorch + plyfile Gaussian rendering."""
+        if not detect_torch().installed:
+            return False
+        try:
+            import plyfile  # noqa: F401
+        except ImportError:
+            return False
+        return True
+
+    @staticmethod
+    def _run_mac_ssh_task(
+        job_id: str,
+        upload_files: list[Path],
+        build_remote_cmd: Callable[[str, str, str], str],
+        output_dir: Path,
+        timeout: int = 300,
+    ) -> None:
+        """Upload input files to LAN Mac mini M4, execute an MPS command, and pull outputs back."""
+        mac_host = os.environ.get("SPATIAL_LAB_MAC_HOST", "mac").strip()
+        mac_dir = os.environ.get("SPATIAL_LAB_MAC_DIR", "~/spatial-3d-lab").strip()
+        remote_tmp = f"{mac_dir}/.api_tmp/{job_id}"
+        remote_in_dir = f"{remote_tmp}/in"
+        remote_out = f"{remote_tmp}/out"
+
+        try:
+            subprocess.run(
+                ["ssh", mac_host, f"mkdir -p {remote_in_dir} {remote_out}"],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            for local_file in upload_files:
+                subprocess.run(
+                    ["scp", str(local_file), f"{mac_host}:{remote_in_dir}/{local_file.name}"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                )
+            run_cmd = build_remote_cmd(mac_dir, remote_in_dir, remote_out)
+            proc = subprocess.run(
+                ["ssh", mac_host, run_cmd],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+            if proc.returncode != 0:
+                raise RuntimeError(proc.stderr.strip() or proc.stdout.strip() or f"Mac SSH exit {proc.returncode}")
+
+            subprocess.run(
+                ["scp", "-r", f"{mac_host}:{remote_out}/.", str(output_dir)],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
+        finally:
+            subprocess.run(
+                ["ssh", "-o", "ConnectTimeout=5", mac_host, f"rm -rf {remote_tmp}"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+
     def _execute_method(
         self,
         record: JobRecord,
@@ -601,39 +675,57 @@ class JobManager:
             script = CameraScript.from_dict(record.options.get("camera_script") or {})
             device = str(record.options.get("device") or "auto")
             stem = f"{src_ply.stem}_script"
-            render_res = render_camera_script(
-                src_ply,
-                output_dir,
-                script,
-                stem=stem,
-                device=device,
-            )
-            outputs: dict[str, Any] = {}
-            if "video_mp4" in render_res:
-                outputs["video_url"] = self._file_url(Path(render_res["video_mp4"]))
-            if "export_gif" in render_res:
-                outputs["gif_url"] = self._file_url(Path(render_res["export_gif"]))
-            if "script_json" in render_res:
-                outputs["script_url"] = self._file_url(Path(render_res["script_json"]))
-            if "poster_png" in render_res:
-                outputs["poster_url"] = self._file_url(Path(render_res["poster_png"]))
 
+            if self._can_render_locally():
+                render_res = render_camera_script(
+                    src_ply,
+                    output_dir,
+                    script,
+                    stem=stem,
+                    device=device,
+                )
+                metrics: dict[str, Any] = {
+                    "platform": f"script-render ({render_res.get('device', 'auto')})",
+                    "render_sec": render_res.get("render_sec"),
+                    "frame_count": render_res.get("frame_count"),
+                    "fps": render_res.get("fps"),
+                    "width": render_res.get("width"),
+                    "height": render_res.get("height"),
+                    "source_ply_rel": rel_ply,
+                }
+            else:
+                req_json = input_dir / f"{stem}_script_req.json"
+                req_json.write_text(json.dumps(script.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+                self._run_mac_ssh_task(
+                    record.job_id,
+                    [src_ply, req_json],
+                    lambda mac_dir, r_in, r_out: (
+                        f"cd {mac_dir} && {mac_dir}/.venv/bin/python ./platforms/macos-m4/run_preview_mps.py "
+                        f"script -i {r_in}/{src_ply.name} -s {r_in}/{req_json.name} -o {r_out} --stem {stem}"
+                    ),
+                    output_dir,
+                    timeout=360,
+                )
+                metrics_path = output_dir / f"{stem}_metrics.json"
+                metrics = json.loads(metrics_path.read_text(encoding="utf-8")) if metrics_path.is_file() else {}
+                metrics["source_ply_rel"] = rel_ply
+
+            outputs: dict[str, Any] = {}
             all_files = []
             for p in sorted(output_dir.iterdir()):
-                if p.is_file():
-                    all_files.append(
-                        {"name": p.name, "url": self._file_url(p), "size_bytes": p.stat().st_size}
-                    )
+                if not p.is_file():
+                    continue
+                url = self._file_url(p)
+                all_files.append({"name": p.name, "url": url, "size_bytes": p.stat().st_size})
+                if p.name.endswith(".mp4"):
+                    outputs["video_url"] = url
+                elif p.name.endswith(".gif"):
+                    outputs["gif_url"] = url
+                elif p.name.endswith("_script.json"):
+                    outputs["script_url"] = url
+                elif p.name.endswith("_poster.png"):
+                    outputs["poster_url"] = url
             outputs["all_files"] = all_files
-            metrics = {
-                "platform": f"script-render ({render_res.get('device', 'auto')})",
-                "render_sec": render_res.get("render_sec"),
-                "frame_count": render_res.get("frame_count"),
-                "fps": render_res.get("fps"),
-                "width": render_res.get("width"),
-                "height": render_res.get("height"),
-                "source_ply_rel": rel_ply,
-            }
             (output_dir / f"{stem}_metrics.json").write_text(
                 json.dumps(metrics, ensure_ascii=False, indent=2),
                 encoding="utf-8",
@@ -672,55 +764,17 @@ class JobManager:
                 metrics = json.loads((output_dir / f"{stem}_metrics.json").read_text(encoding="utf-8"))
                 return {"outputs": self._collect_output_urls(output_dir, stem), "metrics": metrics}
 
-            mac_host = os.environ.get("SPATIAL_LAB_MAC_HOST", "mac").strip()
-            mac_dir = os.environ.get("SPATIAL_LAB_MAC_DIR", "~/spatial-3d-lab").strip()
-            remote_tmp = f"{mac_dir}/.api_tmp/{record.job_id}"
-            remote_in = f"{remote_tmp}/in/{input_path.name}"
-            remote_out = f"{remote_tmp}/out"
             no_prev_flag = "" if render_preview else " --no-preview"
-
-            try:
-                subprocess.run(
-                    ["ssh", mac_host, f"mkdir -p {remote_tmp}/in {remote_out}"],
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                    timeout=15,
-                )
-                subprocess.run(
-                    ["scp", str(input_path), f"{mac_host}:{remote_in}"],
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                    timeout=60,
-                )
-                run_cmd = (
+            self._run_mac_ssh_task(
+                record.job_id,
+                [input_path],
+                lambda mac_dir, r_in, r_out: (
                     f"cd {mac_dir} && {mac_dir}/.venv/bin/python ./platforms/macos-m4/run_sharp_mps.py "
-                    f"-i {remote_in} -o {remote_out} -c ./models/sharp_2572gikvuh.pt{no_prev_flag}"
-                )
-                proc = subprocess.run(
-                    ["ssh", mac_host, run_cmd],
-                    capture_output=True,
-                    text=True,
-                    timeout=300,
-                )
-                if proc.returncode != 0:
-                    raise RuntimeError(proc.stderr.strip() or proc.stdout.strip() or f"Mac SSH exit {proc.returncode}")
-
-                subprocess.run(
-                    ["scp", "-r", f"{mac_host}:{remote_out}/.", str(output_dir)],
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                    timeout=120,
-                )
-            finally:
-                subprocess.run(
-                    ["ssh", "-o", "ConnectTimeout=5", mac_host, f"rm -rf {remote_tmp}"],
-                    capture_output=True,
-                    text=True,
-                    timeout=15,
-                )
+                    f"-i {r_in}/{input_path.name} -o {r_out} -c ./models/sharp_2572gikvuh.pt{no_prev_flag}"
+                ),
+                output_dir,
+                timeout=300,
+            )
 
             metrics_path = output_dir / f"{stem}_metrics.json"
             metrics = json.loads(metrics_path.read_text(encoding="utf-8")) if metrics_path.is_file() else {}
@@ -729,20 +783,35 @@ class JobManager:
         if resolved_method == "ply-preview":
             target_ply = output_dir / input_path.name
             shutil.copy2(input_path, target_ply)
-            ply_report = inspect_ply(target_ply).to_dict()
-            if render_preview:
-                generate_parallax_previews(
-                    target_ply,
-                    output_dir,
-                    stem=stem,
-                    device="auto",
-                    preview_max_edge=preview_max_edge,
+            if self._can_render_locally():
+                ply_report = inspect_ply(target_ply).to_dict()
+                if render_preview:
+                    generate_parallax_previews(
+                        target_ply,
+                        output_dir,
+                        stem=stem,
+                        device="auto",
+                        preview_max_edge=preview_max_edge,
+                    )
+                metrics = {"platform": "local-preview", "ply_report": ply_report}
+                (output_dir / f"{stem}_metrics.json").write_text(
+                    json.dumps(metrics, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
                 )
-            metrics = {"platform": "local-preview", "ply_report": ply_report}
-            (output_dir / f"{stem}_metrics.json").write_text(
-                json.dumps(metrics, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
+            else:
+                no_prev_flag = "" if render_preview else " --no-preview"
+                self._run_mac_ssh_task(
+                    record.job_id,
+                    [target_ply],
+                    lambda mac_dir, r_in, r_out: (
+                        f"cd {mac_dir} && {mac_dir}/.venv/bin/python ./platforms/macos-m4/run_preview_mps.py "
+                        f"preview -i {r_in}/{target_ply.name} -o {r_out} --stem {stem} --max-edge {preview_max_edge}{no_prev_flag}"
+                    ),
+                    output_dir,
+                    timeout=180,
+                )
+                metrics_path = output_dir / f"{stem}_metrics.json"
+                metrics = json.loads(metrics_path.read_text(encoding="utf-8")) if metrics_path.is_file() else {}
             return {"outputs": self._collect_output_urls(output_dir, stem), "metrics": metrics}
 
         if resolved_method == "colmap-brush-3dgs":

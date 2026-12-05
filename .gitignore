@@ -9,6 +9,9 @@ __pycache__/
 venv/
 dist/
 build/
+node_modules/
+*.fpk
+*.tsbuildinfo
 
 # Datasets, raw captures & heavy 3D outputs
 datasets/

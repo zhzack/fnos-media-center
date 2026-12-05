@@ -71,7 +71,11 @@ def probe_remote_mac_sharp(force_refresh: bool = False) -> tuple[bool, str]:
         if proc.returncode == 0:
             res = (True, f"局域网节点 {mac_host} 就绪（MPS 极速模式）")
         else:
-            res = (False, f"局域网节点 {mac_host} 缺少 .venv / 脚本或模型权重")
+            err_detail = (proc.stderr or proc.stdout or "").strip()
+            if err_detail:
+                res = (False, f"SSH 连接节点 {mac_host} 失败: {err_detail.splitlines()[-1]}")
+            else:
+                res = (False, f"局域网节点 {mac_host} 缺少 .venv / 脚本或模型权重")
     except (OSError, subprocess.SubprocessError) as exc:
         res = (False, f"无法连接局域网节点 {mac_host}: {exc}")
 
@@ -81,6 +85,15 @@ def probe_remote_mac_sharp(force_refresh: bool = False) -> tuple[bool, str]:
 
 def _local_sharp_deps_ready() -> tuple[bool, str | None]:
     for mod in ("timm", "plyfile", "pillow_heif", "scipy"):
+        try:
+            __import__(mod)
+        except ImportError:
+            return False, f"缺少 Python 依赖: {mod}"
+    return True, None
+
+
+def _local_render_deps_ready() -> tuple[bool, str | None]:
+    for mod in ("plyfile", "numpy", "PIL"):
         try:
             __import__(mod)
         except ImportError:
@@ -126,6 +139,16 @@ def list_available_methods(project_root: Path, force_refresh: bool = False) -> l
 
     auto_ok = mac_ok or win_rocm_ok
     auto_target = "Mac mini M4 (MPS)" if mac_ok else ("Windows RX 9070 XT (ROCm)" if win_rocm_ok else "无可用加速节点")
+
+    render_deps_ok, render_deps_err = _local_render_deps_ready()
+    local_render_ok = torch_info.installed and render_deps_ok
+    render_ok = local_render_ok or mac_ok
+    render_target = (
+        f"本机 ({torch_info.backend.upper()})"
+        if local_render_ok
+        else ("Mac mini M4 (MPS 远程渲染)" if mac_ok else "需要本机 PyTorch 或 Mac M4")
+    )
+    render_reason = None if render_ok else (render_deps_err or "需要本机 PyTorch 或局域网 Mac mini M4")
 
     # External multi-view tool checks
     has_colmap = bool(shutil.which("colmap"))
@@ -185,12 +208,12 @@ def list_available_methods(project_root: Path, force_refresh: bool = False) -> l
             input_kind="ply",
             min_files=1,
             max_files=1,
-            available=torch_info.installed and deps_ok,
-            platform_target=f"本机 ({torch_info.backend.upper()})",
+            available=render_ok,
+            platform_target=render_target,
             estimated_time="~2～8 秒",
             output_formats=[".png", ".gif", ".json"],
             description="上传已有 .ply 文件，直接检视高斯统计信息并渲染左右视差条、深度图与动图。",
-            unavailable_reason=None if (torch_info.installed and deps_ok) else (deps_err or "需要 PyTorch"),
+            unavailable_reason=render_reason,
         ),
         MethodSpec(
             id="ply-script-render",
@@ -199,12 +222,12 @@ def list_available_methods(project_root: Path, force_refresh: bool = False) -> l
             input_kind="ply",
             min_files=1,
             max_files=1,
-            available=torch_info.installed and deps_ok,
-            platform_target=f"本机 ({torch_info.backend.upper()})",
+            available=render_ok,
+            platform_target=render_target,
             estimated_time="~3～18 秒",
             output_formats=[".mp4", ".gif", ".json"],
             description="基于已有 .ply 只读渲染自定义视角与放大倍率关键帧脚本，不修改原产物。",
-            unavailable_reason=None if (torch_info.installed and deps_ok) else (deps_err or "需要 PyTorch"),
+            unavailable_reason=render_reason,
         ),
         MethodSpec(
             id="colmap-brush-3dgs",

@@ -16,9 +16,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from spatial_album.thumbs import IMAGE_EXTS, LIVE_VIDEO_EXTS, RAW_EXTS, probe_image_exif_summary
+from spatial_album.thumbs import IMAGE_EXTS, LIVE_VIDEO_EXTS, RAW_EXTS, VIDEO_EXTS, probe_image_exif_summary, probe_video_summary
 
-ALL_MEDIA_EXTS = IMAGE_EXTS | RAW_EXTS
+ALL_MEDIA_EXTS = IMAGE_EXTS | RAW_EXTS | VIDEO_EXTS
 IGNORED_DIR_NAMES = {
     "@eaDir",
     "#recycle",
@@ -171,6 +171,7 @@ class AlbumStore:
         self.live_cache_dir = self.data_dir / "live_cache"
         self.artifacts_dir = self.data_dir / "artifacts"
         self.default_trash_dir = self.data_dir / "trash"
+        self.mounts_dir = self.data_dir / "mounts"
         self.trim_photos_db = trim_photos_db
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.thumbs_dir.mkdir(parents=True, exist_ok=True)
@@ -178,8 +179,10 @@ class AlbumStore:
         self.live_cache_dir.mkdir(parents=True, exist_ok=True)
         self.artifacts_dir.mkdir(parents=True, exist_ok=True)
         self.default_trash_dir.mkdir(parents=True, exist_ok=True)
+        self.mounts_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._init_db()
+        self._remount_saved_mounts()
         if default_roots:
             self._seed_default_libraries(default_roots)
 
@@ -276,6 +279,21 @@ class AlbumStore:
                     reason TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS mounts (
+                    mount_id TEXT PRIMARY KEY,
+                    label TEXT NOT NULL,
+                    mount_type TEXT NOT NULL,
+                    remote_target TEXT NOT NULL,
+                    mount_point TEXT NOT NULL,
+                    username TEXT NOT NULL DEFAULT '',
+                    password TEXT NOT NULL DEFAULT '',
+                    options TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'unmounted',
+                    error_msg TEXT NOT NULL DEFAULT '',
+                    auto_mount INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 CREATE INDEX IF NOT EXISTS idx_alb_photos_active ON photos(trashed, has_paired_primary, sort_key DESC, photo_id DESC);
                 CREATE INDEX IF NOT EXISTS idx_alb_photos_ym ON photos(trashed, has_paired_primary, year_month, sort_key DESC);
                 CREATE INDEX IF NOT EXISTS idx_alb_photos_pair ON photos(file_dir, stem, trashed);
@@ -284,6 +302,11 @@ class AlbumStore:
                 """
             )
             p_cols = {r["name"] for r in conn.execute("PRAGMA table_info(photos)").fetchall()}
+            l_cols = {r["name"] for r in conn.execute("PRAGMA table_info(libraries)").fetchall()}
+            if "source_kind" not in l_cols:
+                conn.execute("ALTER TABLE libraries ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'album'")
+                conn.execute("UPDATE libraries SET source_kind = 'phone' WHERE LOWER(root_path) LIKE '%phone%' OR LOWER(label) LIKE '%手机%'")
+                conn.execute("UPDATE libraries SET source_kind = 'camera' WHERE (LOWER(root_path) LIKE '%photo%' AND source_kind = 'album') OR LOWER(label) LIKE '%相机%'")
             migrations = [
                 ("has_live_photo", "INTEGER NOT NULL DEFAULT 0"),
                 ("trash_reason", "TEXT NOT NULL DEFAULT ''"),
@@ -297,6 +320,7 @@ class AlbumStore:
                 ("latitude", "TEXT NOT NULL DEFAULT ''"),
                 ("longitude", "TEXT NOT NULL DEFAULT ''"),
                 ("content_hash", "TEXT NOT NULL DEFAULT ''"),
+                ("duration_sec", "REAL NOT NULL DEFAULT 0"),
             ]
             for col_name, col_def in migrations:
                 if col_name not in p_cols:
@@ -345,8 +369,10 @@ class AlbumStore:
             trashed = conn.execute("SELECT COUNT(*) FROM photos WHERE trashed = 1 AND has_paired_primary = 0").fetchone()[0]
             models = conn.execute("SELECT COUNT(*) FROM artifacts WHERE artifact_kind = 'model_3d'").fetchone()[0]
             videos = conn.execute("SELECT COUNT(*) FROM artifacts WHERE artifact_kind = 'video_export'").fetchone()[0]
+            video_count = conn.execute("SELECT COUNT(*) FROM photos WHERE trashed = 0 AND media_kind = 'video'").fetchone()[0]
         return {
             "active_photos": int(active),
+            "video_count": int(video_count),
             "total_raw": int(total_raw),
             "paired_raw_hidden": int(hidden_raw),
             "live_photo_count": int(live_cnt),
@@ -393,20 +419,21 @@ class AlbumStore:
             out.append(d)
         return out
 
-    def add_library(self, *, label: str, root_path: str, library_id: str | None = None) -> dict[str, Any]:
+    def add_library(self, *, label: str, root_path: str, library_id: str | None = None, source_kind: str = "album") -> dict[str, Any]:
         target = Path(root_path).resolve()
         if not target.is_dir():
             raise FileNotFoundError(f"目录不存在或不可访问: {root_path}")
         lid = (library_id or f"lib_{uuid.uuid4().hex[:8]}").strip()
+        sk = source_kind if source_kind in ("album", "phone", "camera") else "album"
         now = _utc_now_iso()
         with self._lock, self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO libraries (library_id, label, root_path, enabled, created_at)
-                VALUES (?, ?, ?, 1, ?)
-                ON CONFLICT(root_path) DO UPDATE SET label = excluded.label, enabled = 1
+                INSERT INTO libraries (library_id, label, root_path, enabled, source_kind, created_at)
+                VALUES (?, ?, ?, 1, ?, ?)
+                ON CONFLICT(root_path) DO UPDATE SET label = excluded.label, source_kind = excluded.source_kind, enabled = 1
                 """,
-                (lid, label.strip() or target.name, str(target), now),
+                (lid, label.strip() or target.name, str(target), sk, now),
             )
             row = conn.execute("SELECT * FROM libraries WHERE root_path = ?", (str(target),)).fetchone()
             return dict(row)
@@ -419,6 +446,349 @@ class AlbumStore:
             conn.execute("DELETE FROM photos WHERE library_id = ? AND trashed = 0", (library_id,))
             conn.execute("DELETE FROM libraries WHERE library_id = ?", (library_id,))
             return True
+
+    def list_system_disks(self) -> list[dict[str, Any]]:
+        """List real mounted physical and volume disks on the host."""
+        disks: list[dict[str, Any]] = []
+        seen_mounts: set[str] = set()
+
+        proc_mounts = Path("/proc/mounts")
+        if proc_mounts.is_file():
+            try:
+                lines = proc_mounts.read_text(encoding="utf-8", errors="replace").splitlines()
+                for line in lines:
+                    parts = line.split()
+                    if len(parts) >= 3:
+                        dev = parts[0]
+                        mnt = parts[1].replace("\\040", " ")
+                        fstype = parts[2]
+                        if fstype in (
+                            "proc", "sysfs", "devpts", "tmpfs", "securityfs", "cgroup",
+                            "cgroup2", "pstore", "bpf", "autofs", "mqueue", "tracefs",
+                            "hugetlbfs", "configfs", "overlay", "squashfs",
+                        ):
+                            continue
+                        if mnt in seen_mounts:
+                            continue
+                        if not (
+                            mnt.startswith("/vol")
+                            or mnt.startswith("/media")
+                            or mnt.startswith("/mnt")
+                            or mnt == "/"
+                            or mnt.startswith("/fs")
+                        ):
+                            continue
+                        p = Path(mnt)
+                        if not p.is_dir():
+                            continue
+                        try:
+                            du = shutil.disk_usage(mnt)
+                            seen_mounts.add(mnt)
+                            model = p.name if mnt.startswith("/vol00/") else mnt.lstrip("/")
+                            disks.append({
+                                "device": dev,
+                                "mount_point": mnt,
+                                "fs_type": fstype,
+                                "label": model or "系统根卷 (/)",
+                                "total_bytes": du.total,
+                                "used_bytes": du.used,
+                                "free_bytes": du.free,
+                                "percent_used": round((du.used / du.total) * 100, 1) if du.total > 0 else 0,
+                                "writable": os.access(mnt, os.W_OK),
+                            })
+                        except OSError:
+                            continue
+            except Exception:
+                pass
+        else:
+            for letter in "CDEFG":
+                root = f"{letter}:\\"
+                p = Path(root)
+                if p.is_dir():
+                    try:
+                        du = shutil.disk_usage(root)
+                        disks.append({
+                            "device": root,
+                            "mount_point": root,
+                            "fs_type": "NTFS",
+                            "label": f"本地磁盘 ({letter}:)",
+                            "total_bytes": du.total,
+                            "used_bytes": du.used,
+                            "free_bytes": du.free,
+                            "percent_used": round((du.used / du.total) * 100, 1) if du.total > 0 else 0,
+                            "writable": True,
+                        })
+                    except OSError:
+                        pass
+        return disks
+
+    def browse_directory(self, target_path: str | None = None) -> dict[str, Any]:
+        """List subdirectories of target_path for visual folder picker."""
+        if not target_path:
+            disks = self.list_system_disks()
+            items = []
+            for d in disks:
+                items.append({
+                    "name": d["label"],
+                    "path": d["mount_point"],
+                    "is_dir": True,
+                    "has_children": True,
+                    "writable": d.get("writable", True),
+                    "is_disk_root": True,
+                })
+            return {"current_path": "", "parent_path": "", "folders": items}
+
+        p = Path(target_path).resolve()
+        if not p.is_dir():
+            raise FileNotFoundError(f"目录不存在或无访问权限: {target_path}")
+
+        parent_path = str(p.parent) if p.parent != p else ""
+        folders = []
+        try:
+            for child in sorted(p.iterdir(), key=lambda x: x.name.lower()):
+                if not child.is_dir():
+                    continue
+                cname = child.name
+                if cname.startswith(".") or cname in IGNORED_DIR_NAMES:
+                    continue
+                has_sub = False
+                try:
+                    for sub in child.iterdir():
+                        if sub.is_dir() and not sub.name.startswith("."):
+                            has_sub = True
+                            break
+                except OSError:
+                    pass
+                folders.append({
+                    "name": cname,
+                    "path": str(child),
+                    "is_dir": True,
+                    "has_children": has_sub,
+                    "writable": os.access(str(child), os.W_OK),
+                    "is_disk_root": False,
+                })
+        except OSError as exc:
+            raise PermissionError(f"读取目录失败: {exc}") from exc
+
+        return {
+            "current_path": str(p),
+            "parent_path": parent_path,
+            "folders": folders,
+            "writable": os.access(str(p), os.W_OK),
+        }
+
+    def list_mounts(self) -> list[dict[str, Any]]:
+        """List all configured network and disk mounts with active status."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT * FROM mounts ORDER BY created_at DESC").fetchall()
+        mounts = []
+        for r in rows:
+            d = dict(r)
+            mp = Path(d["mount_point"])
+            is_mounted = mp.is_dir() and os.path.ismount(str(mp))
+            du_info = {}
+            if is_mounted:
+                try:
+                    du = shutil.disk_usage(str(mp))
+                    du_info = {
+                        "total_bytes": du.total,
+                        "used_bytes": du.used,
+                        "free_bytes": du.free,
+                        "percent_used": round((du.used / du.total) * 100, 1) if du.total > 0 else 0,
+                    }
+                except OSError:
+                    pass
+            d["is_mounted"] = is_mounted
+            d["disk_usage"] = du_info
+            if d.get("password"):
+                d["password"] = "******"
+            mounts.append(d)
+        return mounts
+
+    def get_mount(self, mount_id: str) -> dict[str, Any] | None:
+        mounts = [m for m in self.list_mounts() if m["mount_id"] == mount_id]
+        return mounts[0] if mounts else None
+
+    def create_mount(
+        self,
+        *,
+        label: str,
+        mount_type: str,
+        remote_target: str,
+        username: str = "",
+        password: str = "",
+        options: str = "",
+        auto_mount: bool = True,
+        perform_mount_now: bool = True,
+    ) -> dict[str, Any]:
+        mount_id = f"mnt_{uuid.uuid4().hex[:8]}"
+        mount_point = self.mounts_dir / mount_id
+        mount_point.mkdir(parents=True, exist_ok=True)
+        now = _utc_now_iso()
+
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO mounts (
+                    mount_id, label, mount_type, remote_target, mount_point,
+                    username, password, options, status, error_msg, auto_mount,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'unmounted', '', ?, ?, ?)
+                """,
+                (
+                    mount_id, label.strip() or mount_id, mount_type.strip().lower(),
+                    remote_target.strip(), str(mount_point),
+                    username.strip(), password, options.strip(),
+                    1 if auto_mount else 0, now, now,
+                ),
+            )
+
+        if perform_mount_now:
+            try:
+                return self.mount_target(mount_id)
+            except Exception:
+                pass
+
+        return self.get_mount(mount_id) or {"mount_id": mount_id}
+
+    def mount_target(self, mount_id: str) -> dict[str, Any]:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM mounts WHERE mount_id = ?", (mount_id,)).fetchone()
+            if not row:
+                raise ValueError(f"未找到挂载配置: {mount_id}")
+            m = dict(row)
+
+        mp = Path(m["mount_point"])
+        mp.mkdir(parents=True, exist_ok=True)
+        if os.path.ismount(str(mp)):
+            with self._lock, self._connect() as conn:
+                conn.execute(
+                    "UPDATE mounts SET status = 'mounted', error_msg = '', updated_at = ? WHERE mount_id = ?",
+                    (_utc_now_iso(), mount_id),
+                )
+            return self.get_mount(mount_id) or m
+
+        mtype = m["mount_type"].lower()
+        target = m["remote_target"].strip()
+        opts = m.get("options", "").strip()
+
+        cmd: list[str] = []
+        if mtype == "smb":
+            if target.startswith("smb://"):
+                target = "//" + target[len("smb://"):]
+            opt_list = ["iocharset=utf8"]
+            if m.get("username"):
+                opt_list.append(f"username={m['username']}")
+            else:
+                opt_list.append("guest")
+            if m.get("password"):
+                opt_list.append(f"password={m['password']}")
+            if opts:
+                opt_list.append(opts)
+            cmd = ["mount", "-t", "cifs", target, str(mp), "-o", ",".join(opt_list)]
+        elif mtype == "nfs":
+            opt_list = ["nolock"]
+            if opts:
+                opt_list.append(opts)
+            cmd = ["mount", "-t", "nfs", target, str(mp), "-o", ",".join(opt_list)]
+        elif mtype == "local_bind":
+            cmd = ["mount", "--bind", target, str(mp)]
+        else:
+            raise ValueError(f"不支持的挂载类型: {mtype}")
+
+        status = "unmounted"
+        error_msg = ""
+        try:
+            full_cmd = ["sudo"] + cmd if os.name != "nt" else cmd
+            res = subprocess.run(full_cmd, capture_output=True, text=True, timeout=15)
+            if res.returncode == 0 and os.path.ismount(str(mp)):
+                status = "mounted"
+                error_msg = ""
+            else:
+                status = "error"
+                error_msg = (res.stderr or res.stdout or f"挂载退出码 {res.returncode}").strip()
+        except Exception as exc:
+            status = "error"
+            error_msg = str(exc)
+
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE mounts SET status = ?, error_msg = ?, updated_at = ? WHERE mount_id = ?",
+                (status, error_msg, _utc_now_iso(), mount_id),
+            )
+
+        if status == "error":
+            raise RuntimeError(f"挂载失败: {error_msg}")
+
+        return self.get_mount(mount_id) or m
+
+    def unmount_target(self, mount_id: str) -> dict[str, Any]:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM mounts WHERE mount_id = ?", (mount_id,)).fetchone()
+            if not row:
+                raise ValueError(f"未找到挂载配置: {mount_id}")
+            m = dict(row)
+
+        mp = Path(m["mount_point"])
+        error_msg = ""
+        if os.path.ismount(str(mp)):
+            cmd = ["sudo", "umount", "-l", str(mp)] if os.name != "nt" else ["umount", str(mp)]
+            try:
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+                if res.returncode != 0:
+                    error_msg = (res.stderr or res.stdout).strip()
+            except Exception as exc:
+                error_msg = str(exc)
+
+        status = "error" if error_msg else "unmounted"
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE mounts SET status = ?, error_msg = ?, updated_at = ? WHERE mount_id = ?",
+                (status, error_msg, _utc_now_iso(), mount_id),
+            )
+
+        if status == "error":
+            raise RuntimeError(f"卸载失败: {error_msg}")
+
+        return self.get_mount(mount_id) or m
+
+    def delete_mount(self, mount_id: str) -> bool:
+        try:
+            self.unmount_target(mount_id)
+        except Exception:
+            pass
+
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT mount_point FROM mounts WHERE mount_id = ?", (mount_id,)).fetchone()
+            if row:
+                mp = Path(row["mount_point"])
+                try:
+                    if mp.is_dir() and not os.path.ismount(str(mp)):
+                        mp.rmdir()
+                except OSError:
+                    pass
+            cur = conn.execute("DELETE FROM mounts WHERE mount_id = ?", (mount_id,))
+            return cur.rowcount > 0
+
+    def add_mount_as_library(self, mount_id: str, label: str | None = None) -> dict[str, Any]:
+        m = self.get_mount(mount_id)
+        if not m:
+            raise ValueError(f"未找到挂载配置: {mount_id}")
+        lib_label = label or m["label"]
+        return self.add_library(label=lib_label, root_path=m["mount_point"])
+
+    def _remount_saved_mounts(self) -> None:
+        """On startup, attempt to remount active auto_mount mounts."""
+        try:
+            with self._lock, self._connect() as conn:
+                rows = conn.execute("SELECT mount_id FROM mounts WHERE auto_mount = 1").fetchall()
+                for r in rows:
+                    try:
+                        self.mount_target(str(r["mount_id"]))
+                    except Exception:
+                        pass
+        except Exception:
+            pass
 
     def _load_trim_metadata_lookup(self) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]], list[tuple[int, str]]]:
         """Optionally load read-only EXIF/GPS/location metadata & albums from fnOS trim.photos photo.db."""
@@ -541,6 +911,18 @@ class AlbumStore:
         to_update: list[tuple[Any, ...]] = []
         now = _utc_now_iso()
 
+        movie_roots: list[str] = []
+        with self._lock, self._connect() as conn:
+            try:
+                movie_roots = [
+                    str(Path(r["root_path"]).resolve())
+                    for r in conn.execute("SELECT root_path FROM movie_libraries").fetchall()
+                ]
+            except sqlite3.Error:
+                movie_roots = []
+
+        SCRAPED_ART_NAMES = {"poster.jpg", "poster.jpeg", "poster.png", "fanart.jpg", "fanart.jpeg", "fanart.png", "landscape.jpg", "landscape.png", "folder.jpg", "cover.jpg"}
+
         for lib in libs:
             lid = lib["library_id"]
             root_dir = Path(lib["root_path"])
@@ -549,6 +931,13 @@ class AlbumStore:
                     d for d in dirnames
                     if d not in IGNORED_DIR_NAMES and not d.startswith(".")
                 ]
+                # Skip directories registered as movie libraries or containing movie.nfo
+                if any(dirpath == mr or dirpath.startswith(mr.rstrip("/") + "/") for mr in movie_roots):
+                    dirnames[:] = []
+                    continue
+                has_nfo_here = any(fn.lower().endswith(".nfo") for fn in filenames)
+                if has_nfo_here:
+                    continue
                 image_stems = {
                     Path(fn).stem.lower()
                     for fn in filenames
@@ -556,6 +945,8 @@ class AlbumStore:
                 }
                 for fname in filenames:
                     if fname.startswith("."):
+                        continue
+                    if fname.lower() in SCRAPED_ART_NAMES or fname.lower().endswith(("-poster.jpg", "-fanart.jpg", "-poster.png", "-fanart.png")):
                         continue
                     p = Path(dirpath) / fname
                     ext = p.suffix.lower()
@@ -565,10 +956,16 @@ class AlbumStore:
                         continue
                     fpath_str = str(p)
                     seen_paths.add(fpath_str)
-                    media_kind = "live_video" if is_live_comp else ("raw" if ext in RAW_EXTS else "image")
+                    media_kind = (
+                        "live_video"
+                        if is_live_comp
+                        else ("raw" if ext in RAW_EXTS else ("video" if ext in VIDEO_EXTS else "image"))
+                    )
                     try:
                         st = p.stat()
                     except OSError:
+                        continue
+                    if st.st_size <= 0:
                         continue
                     prev = existing_rows.get(fpath_str)
                     if fpath_str in pending_ro_paths:
@@ -582,6 +979,7 @@ class AlbumStore:
                     dt_raw = str(tmeta.get("date_time") or "")
                     width = tmeta.get("width")
                     height = tmeta.get("height")
+                    duration_sec = float(tmeta.get("duration_sec") or 0.0)
                     make = str(tmeta.get("make") or "")
                     cam = str(tmeta.get("model") or "")
                     lens = ""
@@ -613,20 +1011,26 @@ class AlbumStore:
                         focal = focal or exif_sum.get("focal_length") or ""
                         lat_s = lat_s or exif_sum.get("latitude") or ""
                         lon_s = lon_s or exif_sum.get("longitude") or ""
+                    elif probe_exif_for_new and media_kind == "video":
+                        vsum = probe_video_summary(p)
+                        dt_raw = dt_raw or vsum.get("date_time") or ""
+                        width = width or vsum.get("width")
+                        height = height or vsum.get("height")
+                        duration_sec = duration_sec or float(vsum.get("duration_sec") or 0.0)
 
                     ym, pday, skey = normalize_photo_date(dt_raw, fpath_str, fname, mtime_epoch=st.st_mtime)
                     if prev is None:
                         to_insert.append(
                             (
                                 lid, fpath_str, str(Path(dirpath)), fname, p.stem.lower(), ext, media_kind,
-                                st.st_size, st.st_mtime_ns, width, height, dt_raw, ym, pday, skey,
+                                st.st_size, st.st_mtime_ns, width, height, duration_sec, dt_raw, ym, pday, skey,
                                 make, cam, lens, f_num, exp_t, iso_s, focal, cc, city, geo_t, lat_s, lon_s, now,
                             )
                         )
                     else:
                         to_update.append(
                             (
-                                lid, st.st_size, st.st_mtime_ns, width, height, dt_raw, ym, pday, skey,
+                                lid, st.st_size, st.st_mtime_ns, width, height, duration_sec, dt_raw, ym, pday, skey,
                                 make, cam, f_num, exp_t, iso_s, focal, cc, city, geo_t, lat_s, lon_s, now, fpath_str,
                             )
                         )
@@ -644,10 +1048,10 @@ class AlbumStore:
                     """
                     INSERT OR IGNORE INTO photos (
                         library_id, file_path, file_dir, file_name, stem, ext, media_kind,
-                        file_size, mtime_ns, width, height, date_time, year_month, photo_day, sort_key,
+                        file_size, mtime_ns, width, height, duration_sec, date_time, year_month, photo_day, sort_key,
                         camera_make, camera_model, lens_model, f_number, exposure_time, iso, focal_length,
                         country_code, city, geo_text, latitude, longitude, trashed, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
                     """,
                     to_insert,
                 )
@@ -656,7 +1060,7 @@ class AlbumStore:
                     """
                     UPDATE photos SET
                         library_id = ?, file_size = ?, mtime_ns = ?, width = COALESCE(?, width),
-                        height = COALESCE(?, height), date_time = ?, year_month = ?, photo_day = ?,
+                        height = COALESCE(?, height), duration_sec = COALESCE(NULLIF(?, 0), duration_sec), date_time = ?, year_month = ?, photo_day = ?,
                         sort_key = ?, camera_make = COALESCE(NULLIF(?, ''), camera_make),
                         camera_model = COALESCE(NULLIF(?, ''), camera_model),
                         f_number = COALESCE(NULLIF(?, ''), f_number),
@@ -913,10 +1317,16 @@ class AlbumStore:
         trashed: bool = False,
         only_with_3d: bool = False,
         only_live: bool = False,
+        media_type: str = "all",
+        library_id: str | None = None,
     ) -> tuple[str, str, list[Any]]:
         clauses = [f"p.trashed = {1 if trashed else 0}"]
         params: list[Any] = []
         join_sql = ""
+
+        if library_id and library_id != "all":
+            clauses.append("p.library_id = ?")
+            params.append(library_id)
 
         aid_str = str(album_id or "").strip()
         if aid_str == "starred":
@@ -930,11 +1340,14 @@ class AlbumStore:
             clauses.append("ap.album_id = ?")
             params.append(aid_int)
 
+        q_clean = query.strip()
+        explicit_album_id_lookup = q_clean.startswith("album:") and q_clean[6:].strip().isdigit()
+
         if trashed:
             clauses.append("p.media_kind != 'live_video'")
         else:
             clauses.append("p.media_kind != 'live_video'")
-            if hide_paired_raw:
+            if hide_paired_raw and not explicit_album_id_lookup:
                 clauses.append("p.has_paired_primary = 0")
         if year_month:
             ym = year_month.strip()
@@ -971,6 +1384,11 @@ class AlbumStore:
             clauses.append("EXISTS (SELECT 1 FROM artifacts art WHERE art.source_photo_id = p.photo_id)")
         if only_live:
             clauses.append("p.has_live_photo = 1")
+        mt = (media_type or "all").strip().lower()
+        if mt == "video":
+            clauses.append("p.media_kind = 'video'")
+        elif mt == "photo":
+            clauses.append("p.media_kind IN ('image', 'raw')")
 
         return join_sql, "WHERE " + " AND ".join(clauses), params
 
@@ -981,6 +1399,8 @@ class AlbumStore:
         hide_paired_raw: bool = True,
         only_with_3d: bool = False,
         only_live: bool = False,
+        media_type: str = "all",
+        library_id: str | None = None,
     ) -> dict[str, Any]:
         join_sql, where_sql, params = self._build_photo_where(
             album_id=album_id,
@@ -988,6 +1408,8 @@ class AlbumStore:
             trashed=False,
             only_with_3d=only_with_3d,
             only_live=only_live,
+            media_type=media_type,
+            library_id=library_id,
         )
         with self._lock, self._connect() as conn:
             rows = conn.execute(
@@ -1036,6 +1458,8 @@ class AlbumStore:
         hide_paired_raw: bool = True,
         only_with_3d: bool = False,
         only_live: bool = False,
+        media_type: str = "all",
+        library_id: str | None = None,
     ) -> dict[str, Any]:
         join_sql, where_sql, params = self._build_photo_where(
             album_id=album_id,
@@ -1045,6 +1469,8 @@ class AlbumStore:
             trashed=False,
             only_with_3d=only_with_3d,
             only_live=only_live,
+            media_type=media_type,
+            library_id=library_id,
         )
         with self._lock, self._connect() as conn:
             rows = conn.execute(
@@ -1098,6 +1524,8 @@ class AlbumStore:
         trashed: bool = False,
         only_with_3d: bool = False,
         only_live: bool = False,
+        media_type: str = "all",
+        library_id: str | None = None,
         offset: int = 0,
         limit: int = 48,
     ) -> dict[str, Any]:
@@ -1111,6 +1539,8 @@ class AlbumStore:
             trashed=trashed,
             only_with_3d=only_with_3d,
             only_live=only_live,
+            media_type=media_type,
+            library_id=library_id,
         )
         clean_limit = max(1, min(limit, 200))
         clean_offset = max(0, offset)
@@ -1150,6 +1580,8 @@ class AlbumStore:
                     "paired_raw_count": int(r["paired_raw_count"] or 0),
                     "has_live_photo": is_live,
                     "live_video_url": f"/api/v1/photos/{pid}/live" if is_live else None,
+                    "duration_sec": float(r["duration_sec"] or 0) if "duration_sec" in r.keys() else 0.0,
+                    "video_url": f"/api/v1/photos/{pid}/video" if r["media_kind"] == "video" else None,
                     "file_size": int(r["file_size"] or 0),
                     "width": r["width"],
                     "height": r["height"],
@@ -1301,6 +1733,8 @@ class AlbumStore:
             "paired_raw_count": int(r["paired_raw_count"] or 0),
             "has_live_photo": is_live,
             "live_video_url": f"/api/v1/photos/{pid}/live" if is_live else None,
+            "duration_sec": float(r["duration_sec"] or 0) if "duration_sec" in r.keys() else 0.0,
+            "video_url": f"/api/v1/photos/{pid}/video" if r["media_kind"] == "video" else None,
             "file_size": int(r["file_size"] or 0),
             "width": r["width"],
             "height": r["height"],

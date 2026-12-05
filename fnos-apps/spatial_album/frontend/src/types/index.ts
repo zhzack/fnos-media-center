@@ -1,0 +1,286 @@
+export interface Photo {
+  photo_id: number;
+  library_id: string;
+  file_name: string;
+  file_path: string;
+  file_dir: string;
+  stem?: string;
+  ext?: string;
+  media_kind: string;
+  has_paired_primary: boolean;
+  paired_raw_count: number;
+  has_live_photo: boolean;
+  live_video_url?: string | null;
+  duration_sec?: number;
+  video_url?: string | null;
+  file_size: number;
+  width?: number | null;
+  height?: number | null;
+  date_time?: string;
+  year_month?: string;
+  photo_day?: string;
+  date_label?: string;
+  camera_make?: string;
+  camera_model?: string;
+  lens_model?: string;
+  f_number?: string;
+  exposure_time?: string;
+  iso?: string;
+  focal_length?: string;
+  country_code?: string;
+  city?: string;
+  geo_text?: string;
+  latitude?: string;
+  longitude?: string;
+  starred: boolean;
+  trashed: boolean;
+  trash_reason?: string;
+  artifact_count?: number;
+  thumb_url: string;
+  view_url: string;
+  original_url: string;
+  content_hash?: string;
+  copy_tag?: string;
+  is_suggested_keep?: boolean;
+}
+
+export interface Album {
+  album_id: string | number;
+  name: string;
+  description: string;
+  source: string;
+  photo_count: number;
+}
+
+export interface Stats {
+  active_photos: number;
+  video_count?: number;
+  total_raw: number;
+  paired_raw_hidden: number;
+  live_photo_count: number;
+  trashed_photos: number;
+  model_3d_count: number;
+  video_export_count: number;
+}
+
+export interface TimelineMonth {
+  year_month: string;
+  label: string;
+  count: number;
+}
+
+export interface TimelineYear {
+  year: string;
+  label: string;
+  count: number;
+}
+
+export interface TimelineData {
+  total_photos: number;
+  years: TimelineYear[];
+  months: TimelineMonth[];
+}
+
+export interface LocationItem {
+  city: string;
+  count: number;
+}
+
+export interface DuplicateGroup {
+  group_id: string;
+  kind: 'exact' | 'name_copy' | 'both';
+  match_reason: string;
+  base_stem: string;
+  total_size: number;
+  reclaimable_size: number;
+  count: number;
+  photos: Photo[];
+}
+
+export interface DuplicateSummary {
+  exact_group_count: number;
+  exact_duplicate_files: number;
+  exact_reclaimable_bytes: number;
+  name_copy_group_count: number;
+  name_copy_duplicate_files: number;
+  name_copy_reclaimable_bytes: number;
+  total_group_count: number;
+  total_duplicate_files: number;
+  total_reclaimable_photos: number;
+  total_reclaimable_bytes: number;
+  unhashed_collision_count: number;
+}
+
+export interface ArtifactFile {
+  filename: string;
+  size_bytes: number;
+  rel_path: string;
+  url: string;
+}
+
+export interface Artifact {
+  artifact_id: string;
+  source_photo_id?: number | null;
+  artifact_kind: string;
+  method: string;
+  title: string;
+  notes: string;
+  created_at: string;
+  storage_dir: string;
+  thumb_url?: string | null;
+  files: ArtifactFile[];
+}
+
+export interface DiskItem {
+  device: string;
+  mount_point: string;
+  fs_type: string;
+  label: string;
+  total_bytes: number;
+  used_bytes: number;
+  free_bytes: number;
+  percent_used: number;
+  writable: boolean;
+}
+
+export interface FolderItem {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  has_children: boolean;
+  writable: boolean;
+  is_disk_root: boolean;
+}
+
+export interface MountItem {
+  mount_id: string;
+  label: string;
+  mount_type: 'smb' | 'nfs' | 'local_bind';
+  remote_target: string;
+  mount_point: string;
+  username: string;
+  password?: string;
+  options: string;
+  status: 'mounted' | 'unmounted' | 'error';
+  error_msg: string;
+  auto_mount: boolean;
+  is_mounted: boolean;
+  disk_usage?: {
+    total_bytes: number;
+    used_bytes: number;
+    free_bytes: number;
+    percent_used: number;
+  };
+  created_at: string;
+}
+
+export interface LibraryItem {
+  library_id: string;
+  label: string;
+  root_path: string;
+  source_kind?: 'album' | 'phone' | 'camera' | string;
+  enabled: boolean;
+  exists: boolean;
+  writable: boolean;
+  mount_note: string;
+}
+
+export interface ToastItem {
+  id: number;
+  message: string;
+  kind: 'info' | 'warn' | 'error' | 'ok';
+  undoAction?: () => Promise<void>;
+  durationMs?: number;
+}
+
+export interface MovieLibrary {
+  library_id: string;
+  label: string;
+  root_path: string;
+  category: string;
+  exists: boolean;
+  movie_count: number;
+}
+
+export interface MovieVideoFile {
+  name: string;
+  path: string;
+  size: number;
+}
+
+export interface MovieItem {
+  movie_id: number;
+  library_id: string;
+  category?: string;
+  folder_path: string;
+  title: string;
+  original_title: string;
+  year: string;
+  rating: number;
+  runtime_min: number;
+  plot: string;
+  genres: string[];
+  director: string;
+  actors: string[];
+  has_nfo: boolean;
+  poster_url: string;
+  fanart_url: string;
+  videos: MovieVideoFile[];
+  episode_count: number;
+  file_size: number;
+  watch: {
+    video_path: string;
+    position_sec: number;
+    duration_sec: number;
+    percent: number;
+    completed: boolean;
+    last_watched_at: string;
+  };
+}
+
+export interface SubtitleTrack {
+  label: string;
+  name?: string;
+  path: string;
+  ext: string;
+}
+
+export interface MovieCandidate {
+  source: string;
+  source_id: string | number;
+  media_type: string;
+  code?: string;
+  title: string;
+  original_title: string;
+  year: string;
+  rating: number;
+  overview: string;
+  poster_url: string;
+  fanart_url: string;
+  actors?: string[];
+  genres?: string[];
+}
+
+export interface ComputeNode {
+  node_id: string;
+  name: string;
+  host: string;
+  ssh_port: number;
+  username: string;
+  platform: string;
+  work_dir: string;
+  status: string;
+  capabilities: Record<string, any>;
+  last_seen_at: string;
+}
+
+export interface RemoteJob3D {
+  job_id: string;
+  node_id: string;
+  node_name: string;
+  title: string;
+  status: string;
+  message: string;
+  created_at: string;
+  artifact_id: string | null;
+}

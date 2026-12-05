@@ -182,6 +182,7 @@
     <div class="pane active" id="paneGen">
       <div class="row">
         <select id="methodSelect"><option value="">正在检测可用生成形式...</option></select>
+        <button class="btn-xs" id="refreshMethodsBtn" type="button" title="重新检测 Mac mini M4 与 GPU 算力节点状态">🔄 检测</button>
       </div>
       <div class="method-card" id="methodInfo">加载接口能力中...</div>
 
@@ -314,7 +315,7 @@
 
       <div class="method-card" id="nasSelectedCard" style="display:none;">
         <div class="row" style="align-items:flex-start;">
-          <img id="nasSelectedThumb" style="width:58px;height:58px;border-radius:6px;object-fit:cover;border:1px solid var(--border);" alt="已选 NAS 照片" />
+          <img id="nasSelectedThumb" style="width:58px;height:58px;border-radius:6px;object-fit:cover;border:1px solid var(--border);cursor:pointer;" title="点击打开大图预览与预裁剪" alt="已选 NAS 照片" />
           <div style="flex:1;min-width:0;">
             <div class="row" style="justify-content:space-between;gap:6px;">
               <div id="nasSelectedName" style="font-weight:600;word-break:break-all;"></div>
@@ -1172,8 +1173,10 @@
       submitJobBtn.disabled = !(m.available && state.selectedFiles.length >= m.min_files && state.selectedFiles.length <= m.max_files);
     }
 
-    async function loadMethods() {
-      const res = await fetch('/api/methods');
+    async function loadMethods(forceRefresh = false) {
+      const prevMethod = methodSelect.value;
+      const url = forceRefresh ? '/api/methods?refresh=true' : '/api/methods';
+      const res = await fetch(url);
       const data = await res.json();
       methodSelect.innerHTML = '';
       nasMethodSelect.innerHTML = '';
@@ -1193,7 +1196,24 @@
           nasMethodSelect.appendChild(opt2);
         }
       }
+      if (prevMethod && state.methodsById[prevMethod]) {
+        methodSelect.value = prevMethod;
+      }
       updateMethodCard();
+    }
+
+    const refreshMethodsBtn = document.getElementById('refreshMethodsBtn');
+    if (refreshMethodsBtn) {
+      refreshMethodsBtn.addEventListener('click', async () => {
+        refreshMethodsBtn.disabled = true;
+        refreshMethodsBtn.textContent = '检测中...';
+        try {
+          await loadMethods(true);
+        } finally {
+          refreshMethodsBtn.disabled = false;
+          refreshMethodsBtn.textContent = '🔄 检测';
+        }
+      });
     }
 
     // --- Non-Destructive Image Pre-Cropper (shared by Upload & NAS Album) ---
@@ -1680,6 +1700,7 @@
       location: '',
       query: '',
       pendingPickRef: '',
+      pendingOpenCrop: false,
       offset: 0,
       limit: 36,
       loadedCount: 0,
@@ -2165,6 +2186,11 @@
       if (autoSelectTarget) {
         nasState.pendingPickRef = '';
         selectNasPhoto(autoSelectTarget[0], autoSelectTarget[1]);
+        nasSelectedCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        if (nasState.pendingOpenCrop) {
+          nasState.pendingOpenCrop = false;
+          setTimeout(() => nasCropBtn.click(), 60);
+        }
       }
       updateSentinelFooter();
     }
@@ -2307,6 +2333,9 @@
       }
     });
 
+    nasSelectedThumb.addEventListener('click', () => {
+      if (nasState.selectedPhoto) nasCropBtn.click();
+    });
     nasCropBtn.addEventListener('click', () => {
       const p = nasState.selectedPhoto;
       if (!p) return;
@@ -3878,8 +3907,10 @@
     const initUrlParams = new URLSearchParams(window.location.search);
     const pickParam = (initUrlParams.get('pick') || '').trim();
     const tabParam = (initUrlParams.get('tab') || '').trim();
+    const openParam = (initUrlParams.get('open') || initUrlParams.get('open_crop') || '').trim();
     if (pickParam) {
       nasState.pendingPickRef = pickParam;
+      nasState.pendingOpenCrop = openParam === '1' || openParam === 'true';
       nasSearchInput.value = pickParam;
       nasState.query = pickParam;
       switchTab('nas');

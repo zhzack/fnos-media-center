@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
@@ -639,9 +640,21 @@ def create_api_app(
     return app
 
 
-def run_api_server(project_root: Path, host: str = "127.0.0.1", port: int = 8765) -> None:
+def run_api_server(project_root: Path, host: str = "0.0.0.0", port: int = 8765) -> None:
     """Start Uvicorn serving the Spatial 3D Lab FastAPI application."""
     app = create_api_app(project_root)
     print(f"Spatial 3D Lab 接口与工作台已启动: http://{host}:{port}/")
     print(f"Swagger API 文档: http://{host}:{port}/docs")
     uvicorn.run(app, host=host, port=port, log_level="info")
+
+
+def main() -> None:
+    host = os.environ.get("SPATIAL_LAB_HOST", "0.0.0.0")
+    port = int(os.environ.get("SPATIAL_LAB_PORT", "8765"))
+    root_str = os.environ.get("SPATIAL_LAB_ROOT")
+    root = Path(root_str).resolve() if root_str else Path(__file__).resolve().parents[2]
+    run_api_server(root, host=host, port=port)
+
+
+if __name__ == "__main__":
+    main()

@@ -11,11 +11,13 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import uvicorn
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from spatial_album.extra_routes import register_media_center_routes, stream_file_with_range
 from spatial_album.store import AlbumStore
 from spatial_album.thumbs import (
     RAW_EXTS,
@@ -23,6 +25,7 @@ from spatial_album.thumbs import (
     convert_to_jpeg_bytes,
     get_or_build_live_mp4,
     get_or_build_thumbnail,
+    get_or_build_video_stream,
     get_or_build_view_image,
 )
 
@@ -31,6 +34,7 @@ class LibraryCreateRequest(BaseModel):
     label: str
     root_path: str
     library_id: str | None = None
+    source_kind: str = "album"
 
 
 class AlbumCreateRequest(BaseModel):
@@ -60,6 +64,21 @@ class PhotoIdsRequest(BaseModel):
 
 class ArtifactIdsRequest(BaseModel):
     artifact_ids: list[str]
+
+
+class CreateMountRequest(BaseModel):
+    label: str
+    mount_type: str = "smb"  # "smb" | "nfs" | "local_bind"
+    remote_target: str
+    username: str = ""
+    password: str = ""
+    options: str = ""
+    auto_mount: bool = True
+    perform_mount_now: bool = True
+
+
+class AddMountLibraryRequest(BaseModel):
+    label: str | None = None
 
 
 def _default_roots_from_env() -> list[dict[str, str]]:
@@ -159,7 +178,7 @@ def create_album_app(
     @app.post("/api/v1/libraries")
     def add_library(req: LibraryCreateRequest) -> dict[str, Any]:
         try:
-            lib = store.add_library(label=req.label, root_path=req.root_path, library_id=req.library_id)
+            lib = store.add_library(label=req.label, root_path=req.root_path, library_id=req.library_id, source_kind=req.source_kind)
             return {"library": lib}
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -169,6 +188,68 @@ def create_album_app(
         if not store.remove_library(library_id):
             raise HTTPException(status_code=404, detail=f"Library not found: {library_id}")
         return {"deleted": True, "library_id": library_id}
+
+    # --- Storage, Disks & Mounts API ---
+
+    @app.get("/api/v1/storage/disks")
+    def list_system_disks() -> dict[str, Any]:
+        return {"disks": store.list_system_disks()}
+
+    @app.get("/api/v1/storage/browse")
+    def browse_directory(path: str = Query(default="")) -> dict[str, Any]:
+        try:
+            return store.browse_directory(path or None)
+        except (FileNotFoundError, PermissionError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/v1/mounts")
+    def list_mounts() -> dict[str, Any]:
+        return {"mounts": store.list_mounts()}
+
+    @app.post("/api/v1/mounts")
+    def create_mount(req: CreateMountRequest) -> dict[str, Any]:
+        try:
+            res = store.create_mount(
+                label=req.label,
+                mount_type=req.mount_type,
+                remote_target=req.remote_target,
+                username=req.username,
+                password=req.password,
+                options=req.options,
+                auto_mount=req.auto_mount,
+                perform_mount_now=req.perform_mount_now,
+            )
+            return {"mount": res}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/v1/mounts/{mount_id}/mount")
+    def mount_target(mount_id: str) -> dict[str, Any]:
+        try:
+            return {"mount": store.mount_target(mount_id)}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/v1/mounts/{mount_id}/unmount")
+    def unmount_target(mount_id: str) -> dict[str, Any]:
+        try:
+            return {"mount": store.unmount_target(mount_id)}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/v1/mounts/{mount_id}")
+    def delete_mount(mount_id: str) -> dict[str, Any]:
+        if not store.delete_mount(mount_id):
+            raise HTTPException(status_code=404, detail=f"Mount not found: {mount_id}")
+        return {"deleted": True, "mount_id": mount_id}
+
+    @app.post("/api/v1/mounts/{mount_id}/add-library")
+    def add_mount_as_library(mount_id: str, req: AddMountLibraryRequest) -> dict[str, Any]:
+        try:
+            lib = store.add_mount_as_library(mount_id, label=req.label)
+            return {"library": lib}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/v1/index/rescan")
     def rescan_index(
@@ -210,6 +291,8 @@ def create_album_app(
         hide_paired_raw: bool = True,
         only_with_3d: bool = False,
         only_live: bool = False,
+        media_type: str = "all",
+        library_id: str | None = None,
     ) -> dict[str, Any]:
         try:
             return store.list_locations(
@@ -217,6 +300,8 @@ def create_album_app(
                 hide_paired_raw=hide_paired_raw,
                 only_with_3d=only_with_3d,
                 only_live=only_live,
+                media_type=media_type,
+                library_id=library_id,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -229,6 +314,8 @@ def create_album_app(
         hide_paired_raw: bool = True,
         only_with_3d: bool = False,
         only_live: bool = False,
+        media_type: str = "all",
+        library_id: str | None = None,
     ) -> dict[str, Any]:
         try:
             return store.list_timeline(
@@ -238,6 +325,8 @@ def create_album_app(
                 hide_paired_raw=hide_paired_raw,
                 only_with_3d=only_with_3d,
                 only_live=only_live,
+                media_type=media_type,
+                library_id=library_id,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -252,6 +341,8 @@ def create_album_app(
         hide_paired_raw: bool = True,
         only_with_3d: bool = False,
         only_live: bool = False,
+        media_type: str = "all",
+        library_id: str | None = None,
         offset: int = Query(default=0, ge=0),
         limit: int = Query(default=48, ge=1, le=200),
     ) -> dict[str, Any]:
@@ -265,6 +356,8 @@ def create_album_app(
                 hide_paired_raw=hide_paired_raw,
                 only_with_3d=only_with_3d,
                 only_live=only_live,
+                media_type=media_type,
+                library_id=library_id,
                 offset=offset,
                 limit=limit,
             )
@@ -281,6 +374,8 @@ def create_album_app(
         hide_paired_raw: bool = True,
         only_with_3d: bool = False,
         only_live: bool = False,
+        media_type: str = "all",
+        library_id: str | None = None,
         offset: int = Query(default=0, ge=0),
         limit: int = Query(default=48, ge=1, le=200),
     ) -> dict[str, Any]:
@@ -293,9 +388,25 @@ def create_album_app(
             hide_paired_raw=hide_paired_raw,
             only_with_3d=only_with_3d,
             only_live=only_live,
+            media_type=media_type,
+            library_id=library_id,
             offset=offset,
             limit=limit,
         )
+
+    @app.get("/api/v1/photos/{photo_id}/video")
+    def photo_video_stream(photo_id: int, request: Request) -> Response:
+        rec = store.get_photo(photo_id)
+        if rec is None or rec["trashed"]:
+            raise HTTPException(status_code=404, detail="Video not found")
+        src = Path(rec["file_path"])
+        try:
+            video_path, media_type = get_or_build_video_stream(src, store.live_cache_dir)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return stream_file_with_range(video_path, media_type, request)
 
     @app.get("/api/v1/photos/{photo_id}/detail")
     def photo_detail(photo_id: int) -> dict[str, Any]:
@@ -322,7 +433,7 @@ def create_album_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/v1/photos/{photo_id}/thumb")
-    def photo_thumb(photo_id: int, max_edge: int = Query(default=384, ge=64, le=1024)) -> FileResponse:
+    def photo_thumb(photo_id: int, max_edge: int = Query(default=384, ge=64, le=1024)) -> Response:
         rec = store.get_photo(photo_id)
         if rec is None:
             raise HTTPException(status_code=404, detail="Photo not found")
@@ -336,8 +447,16 @@ def create_album_app(
             )
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception:
+            icon = "🎬" if rec.get("media_kind") == "video" else "🖼️"
+            svg = (
+                f'<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240">'
+                f'<rect width="240" height="240" fill="#101724"/>'
+                f'<text x="120" y="118" text-anchor="middle" font-size="44">{icon}</text>'
+                f'<text x="120" y="156" text-anchor="middle" fill="#94a3b8" font-size="13" font-family="sans-serif">无法预览 (空文件/损坏)</text>'
+                f"</svg>"
+            )
+            return Response(content=svg, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=3600"})
 
     @app.get("/api/v1/photos/{photo_id}/view")
     def photo_view(photo_id: int, max_edge: int = Query(default=2048, ge=720, le=3840)) -> FileResponse:
@@ -564,6 +683,13 @@ def create_album_app(
         if res["deleted"] == 0:
             raise HTTPException(status_code=404, detail=f"Artifact not found: {artifact_id}")
         return {"deleted": True, "artifact_id": artifact_id}
+
+    register_media_center_routes(app, store)
+
+    if (static_dir / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=str(static_dir / "assets")), name="assets")
+    if static_dir.is_dir():
+        app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
     @app.get("/splat-viewer", response_class=HTMLResponse)
     @app.get("/splat-viewer.html", response_class=HTMLResponse)

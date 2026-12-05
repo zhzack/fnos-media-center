@@ -909,6 +909,20 @@ def test_album_splat_viewer_route_and_inline_ply_serving(tmp_path: Path) -> None
         assert sv.status_code == 200 and "gl.drawArraysInstanced" in sv.text
         assert "Vision Pro" in sv.text
 
+        # Verify frontend UI index.html and assets mounting
+        ui_res = client.get("/")
+        assert ui_res.status_code == 200
+        assert '<div id="app"></div>' in ui_res.text
+        import re
+        js_match = re.search(r'src=["\']\./assets/([^"\']+\.js)["\']', ui_res.text)
+        assert js_match is not None
+        js_res = client.get(f"/assets/{js_match.group(1)}")
+        assert js_res.status_code == 200
+        css_match = re.search(r'href=["\']\./assets/([^"\']+\.css)["\']', ui_res.text)
+        assert css_match is not None
+        css_res = client.get(f"/assets/{css_match.group(1)}")
+        assert css_res.status_code == 200
+
         pid = client.get("/api/v1/albums/all/photos").json()["photos"][0]["photo_id"]
         up = client.post(
             "/api/v1/artifacts",
@@ -1006,3 +1020,67 @@ def test_duplicate_detection_hash_matching_name_variants_and_batch_resolve(tmp_p
         # Post-delete summary
         new_summary = client.get("/api/v1/duplicates/summary").json()
         assert new_summary["exact_group_count"] == 0
+
+
+def test_storage_disks_browse_and_mounts_management(tmp_path: Path) -> None:
+    lib_dir = tmp_path / "nas_photos"
+    data_dir = tmp_path / "album_data"
+    sub1 = lib_dir / "2024" / "trip"
+    sub2 = lib_dir / "2025"
+    sub1.mkdir(parents=True, exist_ok=True)
+    sub2.mkdir(parents=True, exist_ok=True)
+    _make_jpg(sub1 / "photo1.jpg")
+
+    store = AlbumStore(
+        data_dir,
+        default_roots=[{"library_id": "main", "label": "主图库", "root_path": str(lib_dir)}],
+    )
+    app = create_album_app(store, auto_scan_on_startup=False)
+
+    with TestClient(app) as client:
+        # 1. System disks list
+        disks_res = client.get("/api/v1/storage/disks").json()
+        assert "disks" in disks_res
+        assert len(disks_res["disks"]) >= 1
+
+        # 2. Browse directory
+        browse_root = client.get("/api/v1/storage/browse").json()
+        assert "folders" in browse_root
+
+        browse_lib = client.get("/api/v1/storage/browse", params={"path": str(lib_dir)}).json()
+        names = [f["name"] for f in browse_lib["folders"]]
+        assert "2024" in names and "2025" in names
+
+        browse_2024 = client.get("/api/v1/storage/browse", params={"path": str(lib_dir / "2024")}).json()
+        assert any(f["name"] == "trip" for f in browse_2024["folders"])
+
+        # 3. Mounts CRUD
+        create_res = client.post(
+            "/api/v1/mounts",
+            json={
+                "label": "远端相册备份",
+                "mount_type": "smb",
+                "remote_target": "//192.168.1.100/photos",
+                "username": "nas_user",
+                "password": "secret_password",
+                "options": "vers=3.0",
+                "perform_mount_now": False,  # skip real network mount during test
+            },
+        ).json()
+        assert "mount" in create_res
+        mnt_id = create_res["mount"]["mount_id"]
+        assert create_res["mount"]["label"] == "远端相册备份"
+        assert create_res["mount"]["password"] == "******"
+
+        # List mounts
+        mounts_list = client.get("/api/v1/mounts").json()["mounts"]
+        assert any(m["mount_id"] == mnt_id for m in mounts_list)
+
+        # Add mount as library
+        add_lib = client.post(f"/api/v1/mounts/{mnt_id}/add-library", json={"label": "挂载图库"}).json()
+        assert add_lib["library"]["label"] == "挂载图库"
+
+        # Delete mount
+        del_res = client.delete(f"/api/v1/mounts/{mnt_id}").json()
+        assert del_res["deleted"] is True
+        assert not any(m["mount_id"] == mnt_id for m in client.get("/api/v1/mounts").json()["mounts"])

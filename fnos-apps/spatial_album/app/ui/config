@@ -1,8 +1,8 @@
 {
     ".url": {
         "spatial_album.Application": {
-            "title": "空间相册",
-            "desc": "飞牛相册管理与 3D 产物浏览中心",
+            "title": "飞牛媒体中心",
+            "desc": "相册、影视电影墙、搜片下载与 3D 工作台统一媒体中心",
             "icon": "images/icon_{0}.png",
             "type": "url",
             "protocol": "http",
