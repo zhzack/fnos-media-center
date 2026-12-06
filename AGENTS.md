@@ -40,7 +40,7 @@
 ## 3. 验证（改完必跑，别凭感觉）
 
 ```bash
-# 后端：40 passed / 3 skipped / 1 xfailed 是当前基线
+# 后端：62 passed / 3 skipped / 1 xfailed 是当前基线
 py -3.12 -m venv ../_venv-s3l          # 建在仓库外，避免污染工作区
 ../_venv-s3l/Scripts/pip install -e ".[imaging,ply,api,dev]" \
     --index-url https://pypi.org/simple
@@ -49,8 +49,9 @@ py -3.12 -m venv ../_venv-s3l          # 建在仓库外，避免污染工作区
 # 前端：类型检查 + 构建（产物被 gitignore，不会污染工作区）
 cd fnos-apps/spatial_album/frontend && npm ci && npm run build
 
-# 文档链接
+# 文档链接 / schema 归属
 python scripts/check_doc_links.py
+python scripts/check_schema_registry.py
 
 # 部署前只读检查（不改任何东西）
 python fnos-apps/spatial_album/scripts/deploy.py --check-only
@@ -65,10 +66,10 @@ python scripts/deploy_studio3d.py --check
 | `xfailed`（1 条） | `test_magic_byte_mismatch_decoding_and_zero_byte_guard`：0 字节文件该不该入库，实现与测试断言冲突，**待产品决策**，见 `docs/13` |
 | `warnings`（1 条） | `starlette.testclient` 的 httpx 弃用提示，上游问题 |
 
-所以两种合法基线：有构建产物 `40 passed / 3 skipped / 1 xfailed`，无构建产物 `39 passed / 4 skipped / 1 xfailed`。
+所以两种合法基线：有构建产物 `62 passed / 3 skipped / 1 xfailed`，无构建产物 `61 passed / 4 skipped / 1 xfailed`。
 CI 会先构建再跑测试，走的是前者。
 
-CI 在 `.github/workflows/ci.yml`，三个作业：pytest（py3.11 + 3.12）、前端构建、文档链接与换行符。
+CI 在 `.github/workflows/ci.yml`，三个作业：pytest（py3.11 + 3.12，含 schema 归属检查）、前端构建、文档链接与换行符。
 
 ## 4. 依赖声明
 
@@ -85,9 +86,12 @@ extras：`imaging`（pillow + pillow-heif）、`ply`（plyfile）、`api`、`dev
   `*.py` 上传；新增模块直接放进去就会被发布，**不需要登记**（旧的白名单 `SERVER_PY` 已删除）。
 - **不要新增直连 NAS 的代码。** `src/spatial_lab/nas_photos.py` 的 SMB/SSH 直读是待收口的旧路径
   （计划 M4 改为适配层）。新功能走相册 HTTP API（`src/spatial_lab/album_client.py`）。
-- **schema 目前没有单一所有者。** 4 个类共用 `album_app.db`，各自在自己的 `_init_db` 里建表
-  （`store.py` 8 张 / `movies.py` 4 张 / `nodes.py` 2 张 / `tasks_mgr.py` 1 张）。
-  加表可以沿用现状，但**不要在 `store.py` 里读写影视域的表**（`store.py:1076` 是既有违规，别扩大）。
+- **schema 有单一入口。** 4 个类共用 `album_app.db`，但建表只在
+  `spatial_album/migrations.py` 里发生（`DOMAIN_TABLES` 声明归属，`DDL` 存语句）。
+  新增表**必须**先登记 `DOMAIN_TABLES`，否则 `scripts/check_schema_registry.py` 报错。
+  跨域要数据就调对方的方法，**不要读对方的表**——`store.py` 曾经直接
+  `SELECT ... FROM movie_libraries`，M3 已改为注入 `movie_store.list_library_roots`。
+  细则见 [`docs/15-data-ownership.md`](docs/15-data-ownership.md)。
 - **日志现状是 0 条 `logging`、162 处 `except Exception`。** 新增代码不要继续吞异常；
   统一日志是计划里的独立批次，别顺手大改。
 - **不要硬编码密钥。** `scraper_and_subs.py:19` 等处仍有明文 TMDB key（已进历史），
@@ -108,11 +112,13 @@ extras：`imaging`（pillow + pillow-heif）、`ply`（plyfile）、`api`、`dev
 | 相册 HTTP API 的路径/参数/响应 | `docs/09-fnos-album-app-and-api.md` §3 |
 | NAS 直连路径、产物映射、历史库 | `docs/08-nas-photos-and-history.md` |
 | 3D 方案、CLI 命令 | `docs/01`–`docs/07` 对应篇 |
+| 表结构、表归属、跨域访问 | `docs/15-data-ownership.md`（并更新 `tests/fixtures/album_schema_v1.json`） |
 | 架构决策、边界调整 | 追加到 `docs/10` 或计划文档，不要只写在提交信息里 |
 
 ## 7. 提交
 
 - 一个提交只改一个边界；结构搬迁与逻辑改动**分开提交**，否则 `git diff -M` 看不出是搬家还是改逻辑。
+  schema 变更（建表/加列/改类型）也单独一次提交，并写清"改了哪张表、为什么"。
 - 提交信息用中文，首行 `type(scope): 摘要`，正文写"为什么"和"怎么验证的"。
 - 不提交大文件与生成物：`models/`、`outputs/`、`vendor/`、`datasets/`、
   `static/index.html`、`static/assets/` 已在 `.gitignore`。

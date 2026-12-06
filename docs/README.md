@@ -17,6 +17,7 @@
 | 文档 | 内容 | 备注 |
 |---|---|---|
 | [`09-fnos-album-app-and-api.md`](09-fnos-album-app-and-api.md) | 相册 App 的能力、HTTP API、打包部署、**运行时拓扑（实测）** | API 契约以 §3 为准 |
+| [`15-data-ownership.md`](15-data-ownership.md) | 15 张表归谁、`migrations.py` 怎么用、跨域为什么不许读表 | 改表结构前必读 |
 | [`08-nas-photos-and-history.md`](08-nas-photos-and-history.md) | 3D 侧直连 NAS 照片（SMB / 飞牛 `photo.db`）、产物映射、生成历史库 | 旧路径，计划 M4 收口为适配层 |
 | [`07-http-api-guide.md`](07-http-api-guide.md) | 8765 的 REST 接口与工作台用法 | |
 | [`13-baseline-2026-12-06.md`](13-baseline-2026-12-06.md) | T0 基线：备份、环境、测试结果、前端构建、NAS 拓扑、数据库备份校验 | 改动前对照用 |
@@ -52,7 +53,7 @@
 
 ## 6. 新增文档时
 
-- 编号接在 `14` 之后；一次性诊断用 `YYYY-MM` 后缀（如 `10-architecture-audit-2026-12.md`）。
+- 编号接在 `15` 之后；一次性诊断用 `YYYY-MM` 后缀（如 `10-architecture-audit-2026-12.md`）。
 - 结论必须带 `文件:行号`，无法验证的写「假设」，不要写成事实。
 - 加进本索引，并标注状态——**没有索引的文档等于不存在**。
 - 提交前跑 `python scripts/check_doc_links.py`（CI 也会跑），断链会直接让流水线失败。
@@ -63,5 +64,6 @@
 |---|---|
 | `.github/workflows/ci.yml` | pytest（py3.11 + 3.12）、前端类型检查与构建、文档链接与换行符 |
 | `scripts/check_doc_links.py` | 检查 Markdown 相对链接（跳过代码块与 http 链接） |
+| `scripts/check_schema_registry.py` | 新增 `CREATE TABLE` 必须登记归属，否则 CI 失败 |
 | `scripts/deploy_studio3d.py --check` | 8765 源码同步的只读比对 |
 | `fnos-apps/spatial_album/scripts/deploy.py --check-only` | 8810 模块枚举与远端导入自检 |

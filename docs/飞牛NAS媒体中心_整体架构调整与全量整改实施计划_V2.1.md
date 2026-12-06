@@ -230,7 +230,7 @@ media-center/                       # 仓库根名暂不改（见 §4.4）
 
 | # | 违规 | 证据 | 处理批次 |
 |---|---|---|---|
-| 1 | 相册域直查影视域表 | `store.py:1076` `SELECT … FROM movie_libraries` | M3 |
+| 1 | ~~相册域直查影视域表~~ | ~~`store.py:1076` `SELECT … FROM movie_libraries`~~ | **M3 已修**：改注入 `movie_store.list_library_roots` |
 | 2 | 相册反代 Media Hub（方向反了） | `extra_routes.py:28`、`:711` | M3.5 之后改为 Portal 直连 |
 | 3 | 3D Lab 直连 NAS（SMB / SSH / 读 `photo.db`） | `nas_photos.py:1126`、`:1186` | M4 后收口到 Adapter |
 | 4 | 3D Lab 依赖相册的 venv（进程级） | `spatial-3d-lab.service` `ExecStart` | M3.5 文档化 + 自检，M6 独立 |
@@ -312,12 +312,26 @@ CI 落地后基线：**40 passed / 3 skipped / 1 xfailed**（无构建产物时 
 
 ### M3 数据所有权（2–3 人日）
 
-- [ ] 建 `migrations.py` + `schema_version`，把 4 处 `_init_db` 的 15 张表收进统一入口（表结构不变）。
-- [ ] 清掉 `store.py:1076` 的跨域查询，改调影视域接口。
-- [ ] 给 `album_client` 补契约测试（至少：列表、时间线、单张、404、超时）。
-- [ ] 写 §6.1 的所有权清单进文档，并在 CI 加一条"新 `CREATE TABLE` 必须登记"的检查。
+- [x] 建 `migrations.py` + `schema_version`，把 4 处 `_init_db` 的 15 张表收进统一入口（表结构不变）。
+- [x] 清掉 `store.py:1076` 的跨域查询，改调影视域接口。
+- [x] 给 `album_client` 补契约测试（至少：列表、时间线、单张、404、超时）。
+- [x] 写 §6.1 的所有权清单进文档，并在 CI 加一条"新 `CREATE TABLE` 必须登记"的检查。
 
 验收：每张表有主；迁移可重复执行；跨域 SQL 归零；`album_client` 有测试。
+
+**执行记录（2026-12-06）**
+
+| 项 | 实际情况 |
+|---|---|
+| `migrations.py` | 5 个域（`core`/`album`/`movies`/`nodes`/`tasks`）16 张表；`apply(conn, domain)` 只建本域的表；`schema_version` 逐域记版本 |
+| 表结构 | 纯搬家。`before/after` 的 `sqlite_master` 逐条比对，差异只有 DDL 缩进；另加 `tests/fixtures/album_schema_v1.json` 黄金快照逐列/逐索引/逐外键锁定 |
+| 存量库 | 13 个 `photos` 列 + `libraries.source_kind` 的补齐从 `store.py` 移入 `migrations.POST["album"]`，`movies.category_override` 同理；老库升级有专门用例 |
+| 跨域查询 | `store.py` 不再读 `movie_libraries`，改为装配层注入 `movie_store.list_library_roots`（`extra_routes.py:160`）。**未注入时按"没有影视库"处理，不回退读表** |
+| 契约测试 | 12 条，用 `TestClient` 把真实 FastAPI 应用挂到 `httpx.get/post` 上——断言的是真 URL + 真路由 + 真数据，不是 mock |
+| **计划外发现** | `album_client.health()` 在未配置时返回 `configured=False` 而不抛异常，但其余方法都抛 `RuntimeError`；两种风格并存，已在测试里分别钉住，未统一（改动会影响 3D 工作台的错误提示文案） |
+| **计划外发现** | `store._init_db` 里的 `ALTER TABLE photos` 依赖"先建表后加列"的顺序；如果只把 DDL 搬走、把 ALTER 留在原地，新建库会因为列已存在而报错。所以 DDL 与补齐钩子必须一起搬 |
+| 未做 | 拆库（每域一个 `.db`）。跨库事务成本高于收益，所有权靠代码约束而非文件系统；见 `docs/15` §6 |
+| 基线 | 62 passed / 3 skipped / 1 xfailed（无构建产物 61/4/1），新增 22 条 |
 
 ### M3.5 部署能力升级（1–2 人日，**新增，必须在 M4 之前**）
 
@@ -522,7 +536,8 @@ sqlite3 /vol1/@appdata/spatial_album/album_app.db ".backup /vol1/@appdata/spatia
 | 根目录推导 | `deploy.py:31-32` |
 | 启动与 venv | `cmd/main`（`PYTHONPATH`、`-m spatial_album.app`、`requirements.txt`） |
 | 应用 id | `manifest:1`、`cmd/main:4` |
-| 跨域 SQL | `store.py:1076` |
+| 跨域 SQL | `store.py:1076`（M3 已删，改为 `extra_routes.py:160` 注入） |
+| schema 归属 | `spatial_album/migrations.py:32` `DOMAIN_TABLES`、`scripts/check_schema_registry.py` |
 | 相册反代 8090 | `extra_routes.py:28`、`:711` |
 | 3D 直连 NAS | `nas_photos.py:1126`、`:1186` |
 | 硬编码 key | `store.py:484`、`scraper_and_subs.py:19`、`movie_downloader.py:41`、`scrape_movies.py:25` |
