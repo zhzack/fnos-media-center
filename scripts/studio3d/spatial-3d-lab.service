@@ -1,0 +1,30 @@
+# 空间 3D Lab 工作台（8765）systemd 单元
+#
+# 与 NAS 上现存的 /etc/systemd/system/spatial-3d-lab.service 的差别只有一行：
+# ExecStart 从「直接调相册 venv 的 python」改为「先跑启动自检脚本」。
+# 自检脚本会把 venv 缺失 / 源码缺失 / 导入失败分别打一行可读日志，
+# 而不是只留下 status=203/EXEC。
+#
+# 安装：python scripts/deploy_studio3d.py --install-unit
+# 生效：systemctl daemon-reload && systemctl restart spatial-3d-lab
+
+[Unit]
+Description=Spatial 3D Lab Workbench API and WebGL Studio
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/vol1/@appdata/spatial-3d-lab
+Environment="PYTHONPATH=/vol1/@appdata/spatial-3d-lab/src"
+Environment="SPATIAL_LAB_HOST=0.0.0.0"
+Environment="SPATIAL_LAB_PORT=8765"
+Environment="SPATIAL_LAB_ROOT=/vol1/@appdata/spatial-3d-lab"
+Environment="SPATIAL_LAB_ALBUM_API=http://127.0.0.1:8810"
+Environment="SPATIAL_LAB_MAC_HOST=mac"
+ExecStart=/vol1/@appdata/spatial-3d-lab/scripts/run_studio3d.sh
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

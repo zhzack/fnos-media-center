@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
@@ -114,7 +115,14 @@ def create_api_app(
 
     @app.get("/api/health")
     def health() -> dict[str, object]:
-        return {"status": "ok", "project_root": str(root)}
+        # python / viewer_index 供部署脚本核对「远端跑的是哪一版、哪个解释器」：
+        # 8765 借用相册 venv，版本不符或首页缺失都会在这里先暴露，而不是等用户点开报错。
+        return {
+            "status": "ok",
+            "project_root": str(root),
+            "python": platform.python_version(),
+            "viewer_index": (root / "viewer" / "index.html").is_file(),
+        }
 
     @app.get("/api/methods")
     def get_methods(refresh: bool = False) -> dict[str, object]:
@@ -642,7 +650,20 @@ def create_api_app(
 
 def run_api_server(project_root: Path, host: str = "0.0.0.0", port: int = 8765) -> None:
     """Start Uvicorn serving the Spatial 3D Lab FastAPI application."""
-    app = create_api_app(project_root)
+    root = project_root.resolve()
+    app = create_api_app(root)
+
+    # 启动自检：把「服务起来了但首页 404 / 产物写不进去」这类问题提前打成日志。
+    # 单元里由 run_studio3d.sh 负责解释器与导入检查，这里只报运行期依赖。
+    viewer = root / "viewer" / "index.html"
+    outputs = root / "outputs"
+    print(f"[studio3d] python={platform.python_version()} root={root}", flush=True)
+    print(f"[studio3d] viewer={'ok' if viewer.is_file() else 'MISSING ' + str(viewer)}", flush=True)
+    print(f"[studio3d] outputs={'ok' if outputs.is_dir() else 'MISSING ' + str(outputs)}", flush=True)
+    album = os.environ.get("SPATIAL_LAB_ALBUM_API", "")
+    if album:
+        print(f"[studio3d] album_api={album}", flush=True)
+
     print(f"Spatial 3D Lab 接口与工作台已启动: http://{host}:{port}/")
     print(f"Swagger API 文档: http://{host}:{port}/docs")
     uvicorn.run(app, host=host, port=port, log_level="info")
