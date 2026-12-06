@@ -334,6 +334,14 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
         _get_visible_movie(movie_id)
         return {"items": movie_store.list_fanarts(movie_id)}
 
+    @app.get("/api/v1/movies/{movie_id}/mediainfo")
+    def get_movie_mediainfo(movie_id: int, episode_index: int = Query(default=0, ge=0)) -> dict[str, Any]:
+        _get_visible_movie(movie_id)
+        info = movie_store.get_movie_mediainfo(movie_id, episode_index=episode_index)
+        if not info:
+            raise HTTPException(status_code=404, detail="分集不存在")
+        return {"mediainfo": info}
+
     @app.get("/api/v1/movies/{movie_id}/fanart")
     def get_movie_fanart(movie_id: int, index: int | None = Query(default=None, ge=0)) -> Response:
         _get_visible_movie(movie_id)

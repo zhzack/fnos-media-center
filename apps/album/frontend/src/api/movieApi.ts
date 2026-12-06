@@ -1,4 +1,4 @@
-import type { MovieLibrary } from '../types';
+import type { MovieLibrary, MovieMediaInfo } from '../types';
 import { apiRequest, postJson } from './http';
 
 /** Movie wall, scraping, watch history, subtitles, and persistent watch queue. */
@@ -32,6 +32,11 @@ export const movieApi = {
 
   getMovieFanarts: (movieId: number) =>
     apiRequest<{ items: { index: number; name: string; url: string }[] }>(`/api/v1/movies/${movieId}/fanarts`),
+
+  getMovieMediaInfo: (movieId: number, episodeIndex: number = 0) =>
+    apiRequest<{ mediainfo: MovieMediaInfo }>(
+      `/api/v1/movies/${movieId}/mediainfo?episode_index=${episodeIndex}`
+    ),
 
   getIgnoredMovies: () => apiRequest<{ paths: string[] }>('/api/v1/movies/ignored'),
 

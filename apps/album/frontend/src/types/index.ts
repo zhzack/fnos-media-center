@@ -245,6 +245,57 @@ export interface SubtitleTrack {
   ext: string;
 }
 
+export interface MovieMediaInfo {
+  movie_id: number;
+  episode_index: number;
+  exists: boolean;
+  path: string;
+  file_name: string;
+  container: string;
+  file_size: number;
+  modified_at: string;
+  duration_sec: number;
+  bitrate_kbps: number;
+  width: number;
+  height: number;
+  resolution: string;
+  video: {
+    codec: string;
+    profile: string;
+    pix_fmt: string;
+    dynamic_range: string;
+    bit_depth: number;
+    width: number;
+    height: number;
+    resolution: string;
+    fps: number;
+    bitrate_kbps: number;
+  } | null;
+  audio: {
+    codec: string;
+    channels: number;
+    channel_layout: string;
+    sample_rate: number;
+    bitrate_kbps: number;
+    language: string;
+    title: string;
+  } | null;
+  audio_tracks: Array<{
+    codec: string;
+    channels: number;
+    channel_layout: string;
+    sample_rate: number;
+    bitrate_kbps: number;
+    language: string;
+    title: string;
+  }>;
+  subtitle_streams: Array<{
+    codec: string;
+    language: string;
+    title: string;
+  }>;
+}
+
 export interface MovieCandidate {
   source: string;
   source_id: string | number;

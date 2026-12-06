@@ -110,3 +110,42 @@ def test_multi_fanarts_and_multi_category_filter(tmp_path: Path):
         assert fanarts[0]["name"] == "fanart.jpg"
         assert fanarts[1]["name"] == "fanart2.jpg"
         assert client.get(f"/api/v1/movies/{dune['movie_id']}/fanart", params={"index": 1}).status_code == 200
+
+
+def test_category_counts_and_mediainfo_with_hide_jav(tmp_path: Path):
+    mov_dir = tmp_path / "mov"
+    (mov_dir / "Interstellar").mkdir(parents=True)
+    (mov_dir / "Interstellar" / "Interstellar.mp4").write_bytes(b"\x00" * 128)
+
+    jav_dir = tmp_path / "jav"
+    (jav_dir / "MIDA-573").mkdir(parents=True)
+    (jav_dir / "MIDA-573" / "MIDA-573ch.mkv").write_bytes(b"\x00" * 256)
+
+    store = AlbumStore(tmp_path / "data")
+    app = create_album_app(store, auto_scan_on_startup=False)
+    mstore: MovieStore = app.state.movie_store
+    mstore.add_library("Movies", str(mov_dir), "movie")
+    mstore.add_library("JAV", str(jav_dir), "jav")
+    mstore.rescan()
+
+    with TestClient(app) as client:
+        full = client.get("/api/v1/movies").json()
+        assert full["total_all"] == 2
+        assert full["category_counts"] == {"movie": 1, "jav": 1}
+
+        mov_id = next(m["movie_id"] for m in full["movies"] if m["title"] == "Interstellar")
+        jav_id = next(m["movie_id"] for m in full["movies"] if "MIDA" in m["title"])
+
+        mi_res = client.get(f"/api/v1/movies/{mov_id}/mediainfo")
+        assert mi_res.status_code == 200
+        mi = mi_res.json()["mediainfo"]
+        assert mi["container"] == "MP4"
+        assert mi["file_size"] == 128
+        assert mi["exists"] is True
+
+        # Enable hide_jav -> JAV hidden from counts and mediainfo returns 404
+        assert client.put("/api/v1/settings", json={"hide_jav": True}).status_code == 200
+        filtered = client.get("/api/v1/movies").json()
+        assert filtered["total_all"] == 1
+        assert filtered["category_counts"] == {"movie": 1}
+        assert client.get(f"/api/v1/movies/{jav_id}/mediainfo").status_code == 404

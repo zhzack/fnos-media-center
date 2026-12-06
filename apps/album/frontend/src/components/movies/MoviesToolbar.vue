@@ -18,6 +18,8 @@ const props = defineProps<{
   years: string[];
   playlistCount: number;
   hideJav?: boolean;
+  sidebarActive?: boolean;
+  totalCount?: number;
 }>();
 
 const emit = defineEmits<{
@@ -82,13 +84,27 @@ function toggleMultiCatMode() {
     emit('filter-change');
   }
 }
+
+const currentHeading = computed(() => {
+  if (props.onlyWatched) return '🕒 观看记录';
+  if (props.libraryId && props.libraryId !== 'all') {
+    const lib = visibleLibraries.value.find((l) => l.library_id === props.libraryId);
+    if (lib) return `🎞️ ${lib.label}`;
+  }
+  if (!selectedCats.value.length) return '🎬 全部影视';
+  return selectedCats.value.map((c) => categoryLabel(c)).join(' + ');
+});
 </script>
 
 <template>
   <div class="mw-toolbar-shell">
-    <!-- Row 1: 分类切换 + 搜索 + 核心入口 -->
+    <!-- Row 1: 标题 / 分类切换 + 搜索 + 核心入口 -->
     <div class="mw-bar-primary">
-      <div class="mw-seg-tabs" role="tablist" aria-label="影视分类">
+      <div v-if="sidebarActive" class="mw-view-heading">
+        <h2>{{ currentHeading }}</h2>
+        <span v-if="totalCount !== undefined" class="mw-view-count">已加载 {{ totalCount }} 项</span>
+      </div>
+      <div v-else class="mw-seg-tabs" role="tablist" aria-label="影视分类">
         <button
           v-for="tab in visibleCategoryTabs"
           :key="tab.key"
@@ -143,6 +159,7 @@ function toggleMultiCatMode() {
     <div class="mw-bar-secondary">
       <div class="mw-filters-group">
         <select
+          v-if="!sidebarActive"
           :value="libraryId"
           @change="emit('update:libraryId', ($event.target as HTMLSelectElement).value); emit('filter-change')"
         >
@@ -258,6 +275,24 @@ function toggleMultiCatMode() {
   border-color: rgba(56, 189, 248, 0.45);
   color: #fff;
   font-weight: 600;
+}
+
+.mw-view-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.mw-view-heading h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: #fff;
+}
+
+.mw-view-count {
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .mw-primary-right,

@@ -118,6 +118,7 @@ class MovieStore:
         self.thumbs_dir.mkdir(parents=True, exist_ok=True)
         self.ignored_paths_file = self.db_path.parent / "ignored_movie_paths.json"
         self._lock = threading.RLock()
+        self._mediainfo_cache: dict[tuple[str, int, int], dict[str, Any]] = {}
         self._init_schema()
 
     @staticmethod
@@ -599,6 +600,19 @@ class MovieStore:
                 ORDER BY m.year DESC
                 """
             ).fetchall()
+            cat_rows = (
+                conn.execute(
+                    f"""
+                    SELECT LOWER(COALESCE(NULLIF(m.category_override, ''), ml.category)) AS cat, COUNT(*) AS cnt
+                    FROM movies m
+                    JOIN movie_libraries ml ON ml.library_id = m.library_id
+                    WHERE 1=1{jav_guard}
+                    GROUP BY cat
+                    """
+                ).fetchall()
+                if clean_offset == 0
+                else []
+            )
 
         genres_set: set[str] = set()
         for gr in genre_rows:
@@ -606,6 +620,14 @@ class MovieStore:
                 genres_set.update(json.loads(gr["genres_json"]))
             except Exception:
                 pass
+
+        category_counts: dict[str, int] = {}
+        total_all = 0
+        for cr in cat_rows:
+            cat_key = str(cr["cat"] or "movie")
+            cnt_val = int(cr["cnt"] or 0)
+            category_counts[cat_key] = category_counts.get(cat_key, 0) + cnt_val
+            total_all += cnt_val
 
         items = [self._row_to_movie(r) for r in rows]
         next_offset = clean_offset + len(items)
@@ -618,6 +640,8 @@ class MovieStore:
             "continue_watching": [self._row_to_movie(r) for r in continue_rows] if clean_offset == 0 else [],
             "genres": sorted(genres_set) if clean_offset == 0 else [],
             "years": [r["year"] for r in year_rows] if clean_offset == 0 else [],
+            "category_counts": category_counts if clean_offset == 0 else {},
+            "total_all": total_all if clean_offset == 0 else 0,
         }
 
     def get_movie(self, movie_id: int) -> dict[str, Any] | None:
@@ -1055,3 +1079,161 @@ class MovieStore:
         if 0 <= index < len(paths):
             return paths[index]
         return self.get_or_build_poster(movie_id, "fanart")
+
+    @staticmethod
+    def _parse_ffprobe_fps(raw_rate: str) -> float:
+        text = str(raw_rate or "").strip()
+        if not text or text == "0/0":
+            return 0.0
+        if "/" in text:
+            num, den = text.split("/", 1)
+            try:
+                d = float(den)
+                return round(float(num) / d, 2) if d > 0 else 0.0
+            except ValueError:
+                return 0.0
+        try:
+            return round(float(text), 2)
+        except ValueError:
+            return 0.0
+
+    def get_movie_mediainfo(self, movie_id: int, episode_index: int = 0) -> dict[str, Any] | None:
+        """Probe detailed container, video, audio, and file metadata for a movie episode."""
+        m = self.get_movie(movie_id)
+        if not m:
+            return None
+        videos = m.get("videos") or []
+        if episode_index < 0 or episode_index >= len(videos):
+            return None
+
+        vpath = Path(videos[episode_index]["path"])
+        ext_container = vpath.suffix.lstrip(".").upper() or "VIDEO"
+        base_info: dict[str, Any] = {
+            "movie_id": movie_id,
+            "episode_index": episode_index,
+            "exists": vpath.is_file(),
+            "path": str(vpath),
+            "file_name": vpath.name,
+            "container": ext_container,
+            "file_size": int(videos[episode_index].get("size") or 0),
+            "modified_at": "",
+            "duration_sec": 0.0,
+            "bitrate_kbps": 0.0,
+            "width": 0,
+            "height": 0,
+            "resolution": "",
+            "video": None,
+            "audio": None,
+            "audio_tracks": [],
+            "subtitle_streams": [],
+        }
+        if not vpath.is_file():
+            return base_info
+
+        st = vpath.stat()
+        cache_key = (str(vpath), int(st.st_mtime_ns), int(st.st_size))
+        with self._lock:
+            cached = self._mediainfo_cache.get(cache_key)
+        if cached is not None:
+            return {**cached, "movie_id": movie_id, "episode_index": episode_index}
+
+        info: dict[str, Any] = {
+            **base_info,
+            "file_size": int(st.st_size),
+            "modified_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(timespec="seconds"),
+        }
+
+        ffprobe_bin = shutil.which("ffprobe") or "ffprobe"
+        try:
+            proc = subprocess.run(
+                [
+                    ffprobe_bin,
+                    "-v",
+                    "quiet",
+                    "-print_format",
+                    "json",
+                    "-show_format",
+                    "-show_streams",
+                    str(vpath),
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=6,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                probe = json.loads(proc.stdout)
+                fmt = probe.get("format") or {}
+                if fmt.get("duration"):
+                    info["duration_sec"] = round(float(fmt["duration"]), 2)
+                if fmt.get("bit_rate"):
+                    info["bitrate_kbps"] = round(float(fmt["bit_rate"]) / 1000.0, 1)
+
+                video_stream: dict[str, Any] | None = None
+                audio_tracks: list[dict[str, Any]] = []
+                subtitle_streams: list[dict[str, Any]] = []
+
+                for s in probe.get("streams") or []:
+                    ctype = str(s.get("codec_type") or "").lower()
+                    disp = s.get("disposition") or {}
+                    if ctype == "video" and not disp.get("attached_pic") and video_stream is None:
+                        w = int(s.get("width") or 0)
+                        h = int(s.get("height") or 0)
+                        transfer = str(s.get("color_transfer") or "").lower()
+                        primaries = str(s.get("color_primaries") or "").lower()
+                        pix_fmt = str(s.get("pix_fmt") or "")
+                        is_hdr = transfer in {"smpte2084", "arib-std-b67"} or "2020" in primaries
+                        bit_rate = round(float(s["bit_rate"]) / 1000.0, 1) if s.get("bit_rate") else info["bitrate_kbps"]
+                        fps = self._parse_ffprobe_fps(s.get("avg_frame_rate") or s.get("r_frame_rate") or "")
+                        video_stream = {
+                            "codec": str(s.get("codec_name") or "").upper(),
+                            "profile": str(s.get("profile") or ""),
+                            "pix_fmt": pix_fmt,
+                            "dynamic_range": "HDR" if is_hdr else "SDR",
+                            "bit_depth": 10 if "10" in pix_fmt else 8,
+                            "width": w,
+                            "height": h,
+                            "resolution": f"{w} x {h}" if w and h else "",
+                            "fps": fps,
+                            "bitrate_kbps": bit_rate,
+                        }
+                        info["width"] = w
+                        info["height"] = h
+                        info["resolution"] = f"{w} x {h}" if w and h else ""
+                    elif ctype == "audio":
+                        tags = s.get("tags") or {}
+                        audio_tracks.append(
+                            {
+                                "codec": str(s.get("codec_name") or "").upper(),
+                                "channels": int(s.get("channels") or 0),
+                                "channel_layout": str(s.get("channel_layout") or ""),
+                                "sample_rate": int(s.get("sample_rate") or 0),
+                                "bitrate_kbps": round(float(s["bit_rate"]) / 1000.0, 1) if s.get("bit_rate") else 0.0,
+                                "language": str(tags.get("language") or ""),
+                                "title": str(tags.get("title") or ""),
+                            }
+                        )
+                    elif ctype == "subtitle":
+                        tags = s.get("tags") or {}
+                        subtitle_streams.append(
+                            {
+                                "codec": str(s.get("codec_name") or "").upper(),
+                                "language": str(tags.get("language") or ""),
+                                "title": str(tags.get("title") or ""),
+                            }
+                        )
+
+                info["video"] = video_stream
+                info["audio_tracks"] = audio_tracks
+                info["audio"] = audio_tracks[0] if audio_tracks else None
+                info["subtitle_streams"] = subtitle_streams
+        except Exception as exc:
+            logger.debug("ffprobe mediainfo failed for %s: %s", vpath, exc)
+
+        with self._lock:
+            if len(self._mediainfo_cache) >= 256:
+                self._mediainfo_cache.clear()
+            self._mediainfo_cache[cache_key] = info
+        return info

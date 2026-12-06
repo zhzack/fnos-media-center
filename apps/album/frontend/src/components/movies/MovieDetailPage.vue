@@ -1,0 +1,1114 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { movieApi } from '../../api/movieApi';
+import { useToast } from '../../composables/useToast';
+import { formatBytes, formatDuration } from '../../composables/useFormat';
+import type { MovieItem, MovieMediaInfo } from '../../types';
+import { categoryLabel, withPosterBust } from './movieUtils';
+
+const props = defineProps<{
+  movie: MovieItem;
+  activeEpIdx: number;
+  autoPlayNext: boolean;
+  posterBump: Record<number, number>;
+  scrapingId: number | null;
+  organizingId: number | null;
+  activeActor: string;
+  actorMovies: MovieItem[];
+  actorMoviesLoading: boolean;
+  hideJav?: boolean;
+}>();
+
+const emit = defineEmits<{
+  (e: 'back'): void;
+  (e: 'play-episode', idx: number): void;
+  (e: 'play-whole-movie', movie: MovieItem): void;
+  (e: 'add-to-queue', movie: MovieItem, epIdx: number): void;
+  (e: 'auto-scrape', movie: MovieItem): void;
+  (e: 'manual-match', movie: MovieItem): void;
+  (e: 'organize-jav', movie: MovieItem): void;
+  (e: 'set-category', movie: MovieItem, category: string): void;
+  (e: 'delete-movie', movie: MovieItem, deleteFiles: boolean): void;
+  (e: 'show-actor', actor: string): void;
+  (e: 'clear-actor'): void;
+  (e: 'open-actor-movie', movie: MovieItem): void;
+  (e: 'remove-episode', movie: MovieItem, epPath: string, epIdx: number, deleteFile: boolean): void;
+  (e: 'update:autoPlayNext', val: boolean): void;
+}>();
+
+const { showToast } = useToast();
+
+const fanartList = ref<{ index: number; name: string; url: string }[]>([]);
+const fanartIdx = ref(0);
+const fanartHovered = ref(false);
+const fanartAutoPlay = ref(true);
+const mediaInfo = ref<MovieMediaInfo | null>(null);
+const moreMenuOpen = ref(false);
+let fanartTimer: number | null = null;
+
+function stopFanartTimer() {
+  if (fanartTimer !== null) {
+    clearInterval(fanartTimer);
+    fanartTimer = null;
+  }
+}
+
+function syncFanartTimer() {
+  stopFanartTimer();
+  if (fanartList.value.length > 1 && fanartAutoPlay.value && !fanartHovered.value) {
+    fanartTimer = window.setInterval(() => {
+      if (fanartList.value.length > 1) {
+        fanartIdx.value = (fanartIdx.value + 1) % fanartList.value.length;
+      }
+    }, 4000);
+  }
+}
+
+async function loadMovieDetails(m: MovieItem, epIdx: number) {
+  stopFanartTimer();
+  fanartList.value = [];
+  fanartIdx.value = 0;
+  mediaInfo.value = null;
+  moreMenuOpen.value = false;
+
+  const [fanartRes, infoRes] = await Promise.allSettled([
+    movieApi.getMovieFanarts(m.movie_id),
+    (m.videos || []).length > 0 ? movieApi.getMovieMediaInfo(m.movie_id, epIdx) : Promise.resolve(null),
+  ]);
+
+  if (props.movie.movie_id !== m.movie_id) return;
+
+  if (fanartRes.status === 'fulfilled' && fanartRes.value) {
+    fanartList.value = fanartRes.value.items || [];
+    syncFanartTimer();
+  }
+  if (infoRes.status === 'fulfilled' && infoRes.value) {
+    mediaInfo.value = infoRes.value.mediainfo || null;
+  }
+}
+
+const currentFanartUrl = computed(() => {
+  const item = fanartList.value[fanartIdx.value];
+  if (item?.url) {
+    return withPosterBust(item.url, props.movie.movie_id, props.posterBump);
+  }
+  return withPosterBust(props.movie.fanart_url || props.movie.poster_url, props.movie.movie_id, props.posterBump);
+});
+
+function stepFanart(delta: number) {
+  const n = fanartList.value.length;
+  if (n <= 1) return;
+  fanartIdx.value = (fanartIdx.value + delta + n) % n;
+  syncFanartTimer();
+}
+
+const formattedRuntime = computed(() => {
+  const mins = props.movie.runtime_min || (mediaInfo.value?.duration_sec ? Math.round(mediaInfo.value.duration_sec / 60) : 0);
+  if (!mins) return '';
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return h > 0 ? `${h} 小时 ${m} 分钟` : `${m} 分钟`;
+});
+
+const resolutionBadge = computed(() => {
+  const h = mediaInfo.value?.height || 0;
+  if (h >= 2000) return '4K';
+  if (h >= 1000) return '1080P';
+  if (h >= 700) return '720P';
+  return '';
+});
+
+const castMembers = computed(() => {
+  const list: { name: string; role: string; isDirector?: boolean; initials: string; hue: number }[] = [];
+  const makeInitials = (name: string) => {
+    const clean = name.trim();
+    if (!clean) return '?';
+    if (/[\u4e00-\u9fff]/.test(clean)) return clean.slice(0, 2);
+    const parts = clean.split(/\s+/);
+    return parts.length >= 2 ? (parts[0][0] + parts[1][0]).toUpperCase() : clean.slice(0, 2).toUpperCase();
+  };
+  const makeHue = (name: string) => {
+    let hash = 0;
+    for (let i = 0; i < name.length; i += 1) hash = (hash * 31 + name.charCodeAt(i)) % 360;
+    return hash;
+  };
+
+  if (props.movie.director) {
+    for (const d of props.movie.director.split(/[,/]/).map((s) => s.trim()).filter(Boolean)) {
+      list.push({ name: d, role: '导演', isDirector: true, initials: makeInitials(d), hue: makeHue(d) });
+    }
+  }
+  for (const a of props.movie.actors || []) {
+    if (!a.trim()) continue;
+    list.push({ name: a, role: '演员', isDirector: false, initials: makeInitials(a), hue: makeHue(a) });
+  }
+  return list;
+});
+
+const activeVideoPath = computed(
+  () => props.movie.videos?.[props.activeEpIdx]?.path || props.movie.folder_path
+);
+
+async function copyPath() {
+  try {
+    await navigator.clipboard.writeText(activeVideoPath.value);
+    showToast('已复制文件路径', 'ok', 1800);
+  } catch {
+    showToast('复制失败，请手动选中复制', 'warn');
+  }
+}
+
+watch(
+  () => [props.movie.movie_id, props.activeEpIdx, props.posterBump[props.movie.movie_id]],
+  () => {
+    void loadMovieDetails(props.movie, props.activeEpIdx);
+  },
+  { immediate: true }
+);
+
+watch(
+  () => [fanartAutoPlay.value, fanartHovered.value, fanartList.value.length],
+  syncFanartTimer
+);
+
+onBeforeUnmount(stopFanartTimer);
+</script>
+
+<template>
+  <div class="mdp-shell" @click="moreMenuOpen = false">
+    <!-- 全宽横版背景海报舞台（类似飞牛影视全屏页头 + 多张轮播） -->
+    <section
+      class="mdp-hero"
+      @mouseenter="fanartHovered = true"
+      @mouseleave="fanartHovered = false"
+    >
+      <img
+        :key="currentFanartUrl"
+        :src="currentFanartUrl"
+        class="mdp-hero-bg"
+        :alt="movie.title"
+      />
+      <div class="mdp-hero-vignette"></div>
+
+      <!-- 顶部返回与快速菜单栏 -->
+      <div class="mdp-hero-topbar">
+        <button class="mdp-back-pill" title="返回影视墙 (Esc)" @click="emit('back')">
+          <span class="mdp-back-arrow">←</span>
+          <span>返回影视库</span>
+        </button>
+
+        <div v-if="fanartList.length > 1" class="mdp-fanart-controls" @click.stop>
+          <button class="mdp-fanart-btn" title="上一张横版海报" @click="stepFanart(-1)">‹</button>
+          <div class="mdp-fanart-dots">
+            <button
+              v-for="(item, idx) in fanartList"
+              :key="item.url"
+              class="mdp-fanart-dot"
+              :class="{ active: idx === fanartIdx }"
+              :title="item.name"
+              @click="fanartIdx = idx; syncFanartTimer()"
+            ></button>
+          </div>
+          <span class="mdp-fanart-counter">{{ fanartIdx + 1 }} / {{ fanartList.length }}</span>
+          <button class="mdp-fanart-btn" title="下一张横版海报" @click="stepFanart(1)">›</button>
+          <button
+            class="mdp-fanart-btn"
+            :title="fanartAutoPlay ? '暂停横版海报轮播' : '开启横版海报轮播'"
+            @click="fanartAutoPlay = !fanartAutoPlay"
+          >
+            {{ fanartAutoPlay ? '⏸' : '▶' }}
+          </button>
+        </div>
+      </div>
+
+      <!-- 下方叠加标题与片源主信息 -->
+      <div class="mdp-hero-bottom">
+        <div class="mdp-container mdp-hero-title-wrap">
+          <div class="mdp-poster-side">
+            <img :src="withPosterBust(movie.poster_url, movie.movie_id, posterBump)" :alt="movie.title" />
+          </div>
+          <div class="mdp-title-block">
+            <div class="mdp-title-eyebrow">
+              <span class="mdp-cat-pill">{{ categoryLabel(movie.category) }}</span>
+              <span v-if="!movie.has_nfo" class="mdp-warn-pill">⏳ 待刮削</span>
+              <span v-if="movie.episode_count > 1" class="mdp-soft-pill">共 {{ movie.episode_count }} 集</span>
+            </div>
+            <h1 class="mdp-title">{{ movie.title }}</h1>
+            <div
+              v-if="movie.original_title && movie.original_title !== movie.title"
+              class="mdp-original-title"
+            >
+              {{ movie.original_title }}
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 主内容区：操作条 + 元数据 + 简介 + 演职人员 + 选集 + 文件信息 -->
+    <div class="mdp-container mdp-content">
+      <!-- Feiniu 风格操作栏与右侧技术规格徽章 -->
+      <div class="mdp-action-bar">
+        <div class="mdp-action-left">
+          <button class="mdp-play-cta" @click="emit('play-episode', activeEpIdx)">
+            <span class="cta-icon">▶</span>
+            <span>
+              {{
+                movie.watch?.position_sec > 5 && !movie.watch?.completed
+                  ? `继续播放 · ${formatDuration(movie.watch.position_sec)}`
+                  : '立即播放'
+              }}
+            </span>
+          </button>
+
+          <button
+            class="mdp-circle-btn"
+            title="把所有分集加入待播清单并连播"
+            @click="emit('play-whole-movie', movie)"
+          >
+            ⏯
+          </button>
+          <button
+            class="mdp-circle-btn"
+            title="加入待播清单"
+            @click="emit('add-to-queue', movie, activeEpIdx)"
+          >
+            ➕
+          </button>
+          <button
+            class="mdp-pill-btn"
+            :disabled="scrapingId === movie.movie_id"
+            :title="movie.has_nfo ? '重新自动刮削' : '联网自动刮削'"
+            @click="emit('auto-scrape', movie)"
+          >
+            {{ scrapingId === movie.movie_id ? '⏳ 刮削中' : (movie.has_nfo ? '✨ 重刮削' : '✨ 自动刮削') }}
+          </button>
+          <button class="mdp-pill-btn" title="手动搜索候选匹配" @click="emit('manual-match', movie)">
+            🔍 手动匹配
+          </button>
+          <button
+            v-if="!hideJav && movie.category === 'jav'"
+            class="mdp-pill-btn"
+            :disabled="organizingId === movie.movie_id"
+            @click="emit('organize-jav', movie)"
+          >
+            {{ organizingId === movie.movie_id ? '⏳ 整理中' : '📦 JAV 整理' }}
+          </button>
+
+          <!-- 更多操作菜单（分类切换与移出/删除） -->
+          <div class="mdp-more-wrap" @click.stop>
+            <button
+              class="mdp-circle-btn"
+              :class="{ active: moreMenuOpen }"
+              title="更多操作：分类与移除"
+              @click="moreMenuOpen = !moreMenuOpen"
+            >
+              •••
+            </button>
+            <div v-if="moreMenuOpen" class="mdp-more-menu">
+              <div class="mdp-menu-title">所属分类</div>
+              <select
+                :value="movie.category || 'movie'"
+                @change="emit('set-category', movie, ($event.target as HTMLSelectElement).value); moreMenuOpen = false"
+              >
+                <option value="movie">🎥 电影</option>
+                <option value="series">📺 剧集</option>
+                <option value="anime">🌸 动漫</option>
+                <option v-if="!hideJav" value="jav">🔞 JAV</option>
+              </select>
+              <div class="mdp-menu-divider"></div>
+              <button class="mdp-menu-item" @click="moreMenuOpen = false; emit('delete-movie', movie, false)">
+                🧹 仅移出影视墙（保留文件）
+              </button>
+              <button class="mdp-menu-item danger" @click="moreMenuOpen = false; emit('delete-movie', movie, true)">
+                🗑️ 彻底删除硬盘文件
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="mdp-meta-right">
+          <span v-if="movie.rating > 0" class="mdp-rating-badge">{{ movie.rating }} 分</span>
+          <span v-if="movie.year" class="mdp-meta-text">{{ movie.year }}</span>
+          <span v-if="formattedRuntime" class="mdp-meta-text">{{ formattedRuntime }}</span>
+          <span v-for="g in movie.genres.slice(0, 4)" :key="g" class="mdp-genre-text">{{ g }}</span>
+          <span v-if="resolutionBadge" class="mdp-tech-badge">{{ resolutionBadge }}</span>
+          <span v-if="mediaInfo?.video?.codec" class="mdp-tech-badge">{{ mediaInfo.video.codec }}</span>
+          <span v-if="mediaInfo?.video?.dynamic_range" class="mdp-tech-badge">{{ mediaInfo.video.dynamic_range }}</span>
+          <span v-if="mediaInfo?.container" class="mdp-tech-badge">{{ mediaInfo.container }}</span>
+        </div>
+      </div>
+
+      <!-- 剧情简介 -->
+      <p v-if="movie.plot" class="mdp-plot">{{ movie.plot }}</p>
+
+      <!-- 演职人员横向头像列表（参考飞牛影视圆头像条 + 点击查关联作品） -->
+      <section v-if="castMembers.length" class="mdp-section">
+        <div class="mdp-section-head">
+          <h2>演职人员</h2>
+          <span v-if="activeActor" class="mdp-hint">正在查看「{{ activeActor }}」的相关作品</span>
+        </div>
+        <div class="mdp-cast-strip">
+          <button
+            v-for="person in castMembers"
+            :key="`${person.role}:${person.name}`"
+            class="mdp-cast-card"
+            :class="{ active: activeActor === person.name }"
+            :title="`查看 ${person.name} 的全部站内作品`"
+            @click="!person.isDirector ? emit('show-actor', person.name) : undefined"
+          >
+            <div
+              class="mdp-cast-avatar"
+              :style="{
+                background: `linear-gradient(135deg, hsl(${person.hue} 55% 32%), hsl(${(person.hue + 40) % 360} 62% 18%))`,
+              }"
+            >
+              <span>{{ person.initials }}</span>
+            </div>
+            <div class="mdp-cast-name">{{ person.name }}</div>
+            <div class="mdp-cast-role" :class="{ director: person.isDirector }">{{ person.role }}</div>
+          </button>
+        </div>
+
+        <!-- 点击演员后的站内作品集展示 -->
+        <div v-if="activeActor" class="mdp-actor-works">
+          <div class="mdp-actor-works-head">
+            <strong>🎬 {{ activeActor }} 的相关作品（{{ actorMovies.length }}）</strong>
+            <button class="btn-sm" @click="emit('clear-actor')">收起</button>
+          </div>
+          <div v-if="actorMoviesLoading" class="mdp-actor-empty">加载中...</div>
+          <div v-else-if="!actorMovies.length" class="mdp-actor-empty">暂无相关作品</div>
+          <div v-else class="mdp-actor-grid">
+            <div
+              v-for="am in actorMovies"
+              :key="am.movie_id"
+              class="mdp-actor-card"
+              :title="am.title"
+              @click="emit('open-actor-movie', am)"
+            >
+              <img :src="withPosterBust(am.poster_url, am.movie_id, posterBump)" loading="lazy" />
+              <div class="mdp-actor-card-title">{{ am.title }}</div>
+              <div class="mdp-actor-card-sub">{{ am.year || '未知年份' }} · {{ categoryLabel(am.category) }}</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 选集 / 视频文件清单 -->
+      <section v-if="movie.videos.length > 0" class="mdp-section">
+        <div class="mdp-section-head">
+          <h2>选集 / 视频文件 ({{ movie.videos.length }})</h2>
+          <label class="chk-lbl">
+            <input
+              :checked="autoPlayNext"
+              type="checkbox"
+              @change="emit('update:autoPlayNext', ($event.target as HTMLInputElement).checked)"
+            />
+            <span>播完自动下一集 / 下一待播</span>
+          </label>
+        </div>
+        <div class="mdp-episodes-grid">
+          <div
+            v-for="(v, idx) in movie.videos"
+            :key="v.path"
+            class="mdp-ep-row"
+            :class="{ active: idx === activeEpIdx }"
+          >
+            <button class="mdp-ep-play" @click="emit('play-episode', idx)">
+              <span class="mdp-ep-idx">P{{ idx + 1 }}</span>
+              <span class="mdp-ep-name">{{ v.name }}</span>
+              <span class="mdp-ep-size">{{ formatBytes(v.size) }}</span>
+            </button>
+            <div class="mdp-ep-actions">
+              <button class="btn-sm" title="加入待播清单" @click="emit('add-to-queue', movie, idx)">➕ 待播</button>
+              <button class="btn-sm" title="仅从选集移除" @click="emit('remove-episode', movie, v.path, idx, false)">🧹 移出</button>
+              <button class="danger btn-sm" title="删除硬盘文件" @click="emit('remove-episode', movie, v.path, idx, true)">🗑️ 删文件</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 底部「文件信息」卡片（参考飞牛影视底部栏） -->
+      <section class="mdp-section">
+        <div class="mdp-section-head">
+          <h2>文件信息</h2>
+        </div>
+        <div class="mdp-file-card">
+          <div class="mdp-file-info-rows">
+            <div class="mdp-file-line">
+              <span class="mdp-file-label">文件位置：</span>
+              <code class="mdp-file-path">{{ activeVideoPath }}</code>
+              <button class="mdp-copy-btn" title="复制路径" @click="copyPath">📋 复制</button>
+            </div>
+            <div class="mdp-file-meta-grid">
+              <span><strong>文件大小：</strong>{{ formatBytes(movie.file_size) }}</span>
+              <span v-if="mediaInfo?.resolution"><strong>分辨率：</strong>{{ mediaInfo.resolution }}</span>
+              <span v-if="mediaInfo?.video?.codec"><strong>视频编码：</strong>{{ mediaInfo.video.codec }}</span>
+              <span v-if="mediaInfo?.audio?.codec"><strong>音频编码：</strong>{{ mediaInfo.audio.codec }}</span>
+              <span v-if="mediaInfo?.modified_at"><strong>修改日期：</strong>{{ mediaInfo.modified_at.slice(0, 10) }}</span>
+            </div>
+          </div>
+          <div class="mdp-file-danger">
+            <button class="btn-sm" title="保留硬盘文件，重扫不再自动扫回" @click="emit('delete-movie', movie, false)">
+              🧹 移出影视墙
+            </button>
+            <button class="danger btn-sm" @click="emit('delete-movie', movie, true)">
+              🗑️ 删除硬盘文件
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.mdp-shell {
+  margin: -14px -18px 0;
+  min-height: calc(100vh - 60px);
+  background: #0b101b;
+  color: #e2e8f0;
+  padding-bottom: 64px;
+}
+
+.mdp-container {
+  max-width: 1420px;
+  margin: 0 auto;
+  padding: 0 28px;
+}
+
+.mdp-hero {
+  position: relative;
+  width: 100%;
+  height: clamp(360px, 52vh, 540px);
+  overflow: hidden;
+  background: #05080f;
+}
+
+.mdp-hero-bg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 22%;
+  display: block;
+  transition: opacity 0.35s ease;
+}
+
+.mdp-hero-vignette {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgba(11, 16, 27, 0.52) 0%, rgba(11, 16, 27, 0.08) 38%, rgba(11, 16, 27, 0.78) 78%, #0b101b 100%),
+    linear-gradient(90deg, rgba(11, 16, 27, 0.72) 0%, rgba(11, 16, 27, 0.16) 52%, transparent 100%);
+  pointer-events: none;
+}
+
+.mdp-hero-topbar {
+  position: absolute;
+  top: 18px;
+  left: 24px;
+  right: 24px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mdp-back-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  backdrop-filter: blur(10px);
+}
+
+.mdp-back-pill:hover {
+  background: rgba(30, 41, 59, 0.9);
+  border-color: rgba(56, 189, 248, 0.6);
+}
+
+.mdp-fanart-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(9, 13, 20, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(8px);
+}
+
+.mdp-fanart-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: #fff;
+  font-size: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mdp-fanart-btn:hover {
+  background: rgba(56, 189, 248, 0.25);
+}
+
+.mdp-fanart-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.mdp-fanart-dot {
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  border-radius: 999px;
+  border: none;
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.mdp-fanart-dot.active {
+  width: 18px;
+  background: #38bdf8;
+}
+
+.mdp-fanart-counter {
+  font-size: 11px;
+  color: rgba(226, 232, 240, 0.85);
+}
+
+.mdp-hero-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 22px;
+  z-index: 4;
+}
+
+.mdp-hero-title-wrap {
+  display: flex;
+  align-items: flex-end;
+  gap: 20px;
+}
+
+.mdp-poster-side {
+  width: 108px;
+  aspect-ratio: 2 / 3;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
+  flex-shrink: 0;
+  background: #101724;
+}
+
+.mdp-poster-side img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.mdp-title-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mdp-title-eyebrow {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mdp-cat-pill,
+.mdp-warn-pill,
+.mdp-soft-pill {
+  font-size: 11px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.76);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #cbd5e1;
+}
+
+.mdp-warn-pill {
+  background: rgba(245, 158, 11, 0.9);
+  border-color: rgba(245, 158, 11, 0.95);
+  color: #0b101b;
+  font-weight: 600;
+}
+
+.mdp-title {
+  margin: 0;
+  font-size: clamp(24px, 3vw, 38px);
+  line-height: 1.15;
+  color: #fff;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.75);
+}
+
+.mdp-original-title {
+  font-size: 14px;
+  color: rgba(203, 213, 225, 0.8);
+}
+
+.mdp-content {
+  padding-top: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.mdp-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.mdp-action-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mdp-play-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 26px;
+  border-radius: 999px;
+  border: none;
+  background: linear-gradient(135deg, #2563eb, #3b82f6);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  box-shadow: 0 10px 26px rgba(37, 99, 235, 0.35);
+}
+
+.mdp-play-cta:hover {
+  background: linear-gradient(135deg, #1d4ed8, #2563eb);
+  transform: translateY(-1px);
+}
+
+.mdp-circle-btn {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 999px;
+  background: rgba(30, 41, 59, 0.75);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  color: #e2e8f0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+}
+
+.mdp-circle-btn:hover,
+.mdp-circle-btn.active {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: rgba(56, 189, 248, 0.6);
+  color: #fff;
+}
+
+.mdp-pill-btn {
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(30, 41, 59, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  color: #e2e8f0;
+  font-size: 12.5px;
+}
+
+.mdp-pill-btn:hover {
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.mdp-more-wrap {
+  position: relative;
+}
+
+.mdp-more-menu {
+  position: absolute;
+  top: 44px;
+  left: 0;
+  z-index: 30;
+  min-width: 220px;
+  padding: 10px;
+  border-radius: 12px;
+  background: #131b2b;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mdp-menu-title {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.mdp-menu-divider {
+  height: 1px;
+  background: rgba(148, 163, 184, 0.16);
+}
+
+.mdp-menu-item {
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 12.5px;
+}
+
+.mdp-menu-item:hover {
+  background: rgba(148, 163, 184, 0.12);
+}
+
+.mdp-menu-item.danger {
+  color: #fca5a5;
+}
+
+.mdp-meta-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+.mdp-rating-badge {
+  color: #fbbf24;
+  font-weight: 700;
+}
+
+.mdp-meta-text {
+  color: #cbd5e1;
+}
+
+.mdp-genre-text {
+  color: #94a3b8;
+}
+
+.mdp-tech-badge {
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #cbd5e1;
+}
+
+.mdp-plot {
+  font-size: 14px;
+  line-height: 1.75;
+  color: rgba(226, 232, 240, 0.86);
+  max-width: 1100px;
+}
+
+.mdp-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mdp-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mdp-section-head h2 {
+  font-size: 16px;
+  font-weight: 600;
+  color: #fff;
+  margin: 0;
+}
+
+.mdp-hint {
+  font-size: 12px;
+  color: var(--ui-accent-soft);
+}
+
+.mdp-cast-strip {
+  display: flex;
+  gap: 14px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+}
+
+.mdp-cast-card {
+  width: 90px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 4px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: transparent;
+  text-align: center;
+}
+
+.mdp-cast-card:hover {
+  background: rgba(148, 163, 184, 0.08);
+  border-color: rgba(148, 163, 184, 0.2);
+}
+
+.mdp-cast-card.active {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+.mdp-cast-avatar {
+  width: 64px;
+  height: 64px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 18px;
+  font-weight: 700;
+  border: 2px solid rgba(255, 255, 255, 0.16);
+}
+
+.mdp-cast-name {
+  width: 100%;
+  font-size: 12px;
+  color: #e2e8f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mdp-cast-role {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.mdp-cast-role.director {
+  color: #38bdf8;
+}
+
+.mdp-actor-works {
+  padding: 14px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mdp-actor-works-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.mdp-actor-empty {
+  font-size: 13px;
+  color: var(--muted);
+  padding: 8px 0;
+}
+
+.mdp-actor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 12px;
+}
+
+.mdp-actor-card {
+  cursor: pointer;
+  background: rgba(30, 41, 59, 0.65);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+
+.mdp-actor-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent);
+}
+
+.mdp-actor-card img {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+  display: block;
+}
+
+.mdp-actor-card-title {
+  padding: 6px 8px 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mdp-actor-card-sub {
+  padding: 0 8px 7px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.mdp-episodes-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mdp-ep-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(18, 25, 40, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.mdp-ep-row.active {
+  border-color: rgba(56, 189, 248, 0.6);
+}
+
+.mdp-ep-play {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: none;
+  background: transparent;
+  padding: 4px 0;
+  text-align: left;
+  color: #e2e8f0;
+}
+
+.mdp-ep-idx {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(56, 189, 248, 0.16);
+  color: #38bdf8;
+  font-weight: 600;
+}
+
+.mdp-ep-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.mdp-ep-size {
+  font-size: 11px;
+  color: var(--muted);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.mdp-ep-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.mdp-file-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  border-radius: 12px;
+  background: rgba(18, 24, 38, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.15);
+  font-size: 12.5px;
+  color: #94a3b8;
+}
+
+.mdp-file-info-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.mdp-file-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mdp-file-path {
+  color: #cbd5e1;
+  word-break: break-all;
+  font-size: 12px;
+}
+
+.mdp-copy-btn {
+  padding: 2px 8px;
+  font-size: 11px;
+  border-radius: 6px;
+}
+
+.mdp-file-meta-grid {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.mdp-file-danger {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 760px) {
+  .mdp-container {
+    padding: 0 14px;
+  }
+
+  .mdp-hero {
+    height: auto;
+    min-height: 290px;
+  }
+
+  .mdp-poster-side {
+    width: 74px;
+  }
+
+  .mdp-ep-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+</style>
