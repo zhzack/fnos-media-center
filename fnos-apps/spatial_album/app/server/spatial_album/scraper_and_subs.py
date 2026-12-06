@@ -18,6 +18,11 @@ import httpx
 
 TMDB_API_KEY = os.environ.get("TMDB_API_KEY", "f090bb54758cabf231fb605d3e3e0468")
 PROXY_URL = os.environ.get("SPATIAL_HTTP_PROXY", "http://127.0.0.1:7897")
+# javinfo.dev 聚合 API（POST /movie，需 x-javinfo-key），一个 Key 可查 fanza/dmm/javdb/javbus 等
+JAVINFO_API_KEY = os.environ.get("JAVINFO_API_KEY", "")
+JAVINFO_API_BASE = os.environ.get("JAVINFO_API_BASE", "https://api.javinfo.dev")
+# 同一番号在批量整理里可能查多次，缓存一下避免重复计费（每次 /movie 约 $0.0008）
+_JAVINFO_CACHE: dict[str, list[dict[str, Any]]] = {}
 TMDB_POSTER = "https://image.tmdb.org/t/p/w500"
 TMDB_ORIGINAL = "https://image.tmdb.org/t/p/original"
 SUB_EXTS = {".vtt", ".srt", ".ass", ".ssa"}
@@ -30,12 +35,19 @@ JAV_IGNORE_PREFIXES = {
     "TV", "OVA", "OP", "ED", "SP", "PV", "CM", "MA10P", "RAW", "FLUX", "PSYCHD", "AMZN",
 }
 
-def configure_scraper(*, http_proxy: str | None = None, tmdb_api_key: str | None = None) -> None:
-    global PROXY_URL, TMDB_API_KEY
+def configure_scraper(
+    *,
+    http_proxy: str | None = None,
+    tmdb_api_key: str | None = None,
+    javinfo_api_key: str | None = None,
+) -> None:
+    global PROXY_URL, TMDB_API_KEY, JAVINFO_API_KEY
     if http_proxy is not None:
         PROXY_URL = http_proxy.strip()
     if tmdb_api_key is not None and tmdb_api_key.strip():
         TMDB_API_KEY = tmdb_api_key.strip()
+    if javinfo_api_key is not None:
+        JAVINFO_API_KEY = javinfo_api_key.strip()
 
 
 def parse_jav_code(name: str) -> tuple[str, str] | None:
@@ -292,8 +304,105 @@ def _search_r18_jav(code_query: str) -> list[dict[str, Any]]:
     return []
 
 
+def _http_post_json(
+    url: str,
+    payload: dict[str, Any],
+    timeout: float = 8.0,
+    headers: dict[str, str] | None = None,
+    proxy_first: bool = False,
+) -> Any | None:
+    base_headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0 Safari/537.36",
+        "Accept": "application/json, text/plain, */*",
+    }
+    if headers:
+        base_headers.update({k: v for k, v in headers.items() if v})
+    p_url = PROXY_URL or None
+    proxies = (p_url, None) if (proxy_first and p_url) else ((None, p_url) if p_url else (None,))
+    seen_p: list[str | None] = []
+    for pr in proxies:
+        if pr not in seen_p:
+            seen_p.append(pr)
+    for proxy in seen_p:
+        try:
+            with httpx.Client(timeout=timeout, proxy=proxy, follow_redirects=True) as cli:
+                r = cli.post(url, json=payload, headers=base_headers)
+                if r.status_code == 200:
+                    return r.json()
+        except Exception:
+            continue
+    return None
+
+
+def _search_javinfo(code_query: str) -> list[dict[str, Any]]:
+    """javinfo.dev 聚合接口：POST /movie，用 x-javinfo-key 鉴权。
+
+    官方文档：https://javinfo.dev （API 主机 https://api.javinfo.dev，也可走 RapidAPI）。
+    未配置 Key 时静默跳过，不影响后面 r18.dev / DMM 的兜底。
+    """
+    if not JAVINFO_API_KEY:
+        return []
+    m = JAV_CODE_RE.search(code_query)
+    code = f"{m.group(1).upper()}-{m.group(2)}" if m else code_query.strip().upper()
+    if not code:
+        return []
+    if code in _JAVINFO_CACHE:
+        return [dict(item) for item in _JAVINFO_CACHE[code]]
+
+    data = _http_post_json(
+        f"{JAVINFO_API_BASE}/movie",
+        {"q": code},
+        timeout=9.0,
+        headers={"x-javinfo-key": JAVINFO_API_KEY},
+        proxy_first=False,
+    )
+    if not isinstance(data, dict):
+        return []
+    item = data.get("result")
+    if not isinstance(item, dict):
+        return []
+
+    dvd = str(item.get("dvdId") or code).upper().strip()
+    title = str(item.get("titleEn") or item.get("titleJa") or "").strip()
+    if not title:
+        return []
+    cover = str(item.get("jacketFullUrl") or item.get("jacketThumbUrl") or "").strip()
+    rdate = str(item.get("releaseDate") or "")
+    actresses = [str(a).strip() for a in (item.get("actresses") or []) if str(a).strip()]
+    genres = [str(g).strip() for g in (item.get("categories") or []) if str(g).strip()]
+    directors = [str(d).strip() for d in (item.get("directors") or []) if str(d).strip()]
+    runtime = item.get("runtimeMins") or 0
+    try:
+        runtime_min = int(runtime)
+    except Exception:
+        runtime_min = 0
+
+    out = [{
+        "source": "javinfo.dev",
+        "source_id": str(item.get("contentId") or dvd),
+        "media_type": "jav",
+        "code": dvd,
+        "title": f"{dvd} {title}" if dvd and dvd not in title else title,
+        "original_title": dvd or code,
+        "year": rdate[:4] if len(rdate) >= 4 else "",
+        "rating": 0.0,
+        "runtime_min": runtime_min,
+        "overview": str(item.get("commentEn") or item.get("commentJa") or "").strip(),
+        "poster_url": cover,
+        "fanart_url": cover,
+        "directors": directors[:4],
+        "actors": actresses[:10],
+        "genres": genres[:10],
+    }]
+    _JAVINFO_CACHE[code] = [dict(o) for o in out]
+    return out
+
+
 def _search_jav_candidate(code_query: str) -> list[dict[str, Any]]:
-    """Try R18.dev first, then DMM/FANZA directly for JAV codes."""
+    """Try javinfo.dev (if key configured), R18.dev, then DMM/FANZA directly for JAV codes."""
+    cands = _search_javinfo(code_query)
+    if cands:
+        return cands
     cands = _search_r18_jav(code_query)
     if cands:
         return cands
@@ -615,6 +724,10 @@ def search_network_candidates(
     explicit_year = year.strip()
     hint = media_hint.strip().lower() or inferred_kind
     jav_parsed = parse_jav_code(raw_q)
+
+    if source == "javinfo":
+        # 只查 javinfo.dev（设置里配了 API Key 才有结果）
+        return _search_javinfo(jav_parsed[1] if jav_parsed else raw_q)
 
     if source == "jav" or (source == "auto" and (jav_parsed is not None or hint == "jav")):
         jav_res = _search_jav_candidate(jav_parsed[1] if jav_parsed else raw_q)

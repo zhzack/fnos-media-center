@@ -174,7 +174,11 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
         if not isinstance(payload, dict):
             raise HTTPException(status_code=400, detail="Invalid JSON settings")
         saved = store.update_settings(payload)
-        configure_scraper(http_proxy=saved.get("http_proxy"), tmdb_api_key=saved.get("tmdb_api_key"))
+        configure_scraper(
+            http_proxy=saved.get("http_proxy"),
+            tmdb_api_key=saved.get("tmdb_api_key"),
+            javinfo_api_key=saved.get("javinfo_api_key"),
+        )
         return {"settings": saved}
 
     @app.get("/api/v1/tasks")
@@ -443,7 +447,11 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
 
     def _run_jav_organize_for_one(movie_id: int, inplace: bool | None = None) -> dict[str, Any]:
         cfg = store.get_settings()
-        configure_scraper(http_proxy=cfg.get("http_proxy"), tmdb_api_key=cfg.get("tmdb_api_key"))
+        configure_scraper(
+                http_proxy=cfg.get("http_proxy"),
+                tmdb_api_key=cfg.get("tmdb_api_key"),
+                javinfo_api_key=cfg.get("javinfo_api_key"),
+            )
         use_inplace = bool(cfg.get("jav_organize_inplace", True)) if inplace is None else inplace
         movie = movie_store.get_movie(movie_id)
         if not movie:
@@ -526,7 +534,11 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
 
         def run_job(ctx):
             cfg = store.get_settings()
-            configure_scraper(http_proxy=cfg.get("http_proxy"), tmdb_api_key=cfg.get("tmdb_api_key"))
+            configure_scraper(
+                http_proxy=cfg.get("http_proxy"),
+                tmdb_api_key=cfg.get("tmdb_api_key"),
+                javinfo_api_key=cfg.get("javinfo_api_key"),
+            )
             ok_cnt = 0
             missed: list[str] = []
             tot = len(target_ids)

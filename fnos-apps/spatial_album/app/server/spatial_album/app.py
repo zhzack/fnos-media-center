@@ -177,7 +177,7 @@ def create_album_app(
 
     app = FastAPI(
         title="飞牛空间相册 API (Spatial Album)",
-        version="1.1.0",
+        version="1.4.14",
         description="独立飞牛 NAS 相册 App：支持默认隐藏同名 RAW、批量管理/回收站、时间线懒加载浏览、以及 3D 模型与视频产物统一读写 API。",
         lifespan=lifespan,
     )
@@ -191,14 +191,18 @@ def create_album_app(
     task_mgr = TaskManager(store.db_path)
     app.state.task_mgr = task_mgr
     cfg_init = store.get_settings()
-    configure_scraper(http_proxy=cfg_init.get("http_proxy"), tmdb_api_key=cfg_init.get("tmdb_api_key"))
+    configure_scraper(
+        http_proxy=cfg_init.get("http_proxy"),
+        tmdb_api_key=cfg_init.get("tmdb_api_key"),
+        javinfo_api_key=cfg_init.get("javinfo_api_key"),
+    )
 
     @app.get("/api/v1/health")
     def health() -> dict[str, Any]:
         return {
             "status": "ok",
             "app": "spatial_album",
-            "version": "1.1.0",
+            "version": "1.4.14",
             "data_dir": str(store.data_dir),
             "stats": store.get_stats(),
         }
@@ -825,7 +829,13 @@ def create_album_app(
         idx = static_dir / "index.html"
         if not idx.is_file():
             raise HTTPException(status_code=404, detail="UI index.html not found")
-        return HTMLResponse(idx.read_text(encoding="utf-8"))
+        # 前端每次部署都会换 hash 资源、并清掉旧 chunk：index.html 绝不能进缓存，
+        # 否则浏览器/代理会拿着旧页面去请求已被删除的旧 bundle，
+        # 表现成「代码明明改了，线上还是老样子」。带 hash 的资源本身可以长缓存。
+        return HTMLResponse(
+            idx.read_text(encoding="utf-8"),
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+        )
 
     return app
 

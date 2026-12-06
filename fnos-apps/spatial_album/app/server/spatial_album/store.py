@@ -482,6 +482,7 @@ class AlbumStore:
     DEFAULT_SETTINGS: dict[str, Any] = {
         "http_proxy": os.environ.get("SPATIAL_HTTP_PROXY", "http://127.0.0.1:7897"),
         "tmdb_api_key": os.environ.get("TMDB_API_KEY", "f090bb54758cabf231fb605d3e3e0468"),
+        "javinfo_api_key": os.environ.get("JAVINFO_API_KEY", ""),
         "media_hub_url": os.environ.get("MEDIA_HUB_BASE_URL", "http://127.0.0.1:8090"),
         "default_hide_raw": True,
         "auto_skip_movie_libs": True,
