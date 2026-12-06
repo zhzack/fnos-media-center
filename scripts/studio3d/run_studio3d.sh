@@ -51,4 +51,6 @@ fi
 
 log "自检通过，启动 uvicorn：port=${SPATIAL_LAB_PORT:-8765}"
 
-exec env PYTHONPATH="${PY_PATH}" "${PY}" -m spatial_lab.api_app
+# 显式导出 APP_ROOT：api_app 的根目录不再靠「目录层数」反推（M7b）。
+# 少了这一行，源码挪一层就会首页 404 而 API 照常响应，问题极难定位。
+exec env PYTHONPATH="${PY_PATH}" SPATIAL_LAB_ROOT="${APP_ROOT}" "${PY}" -m spatial_lab.api_app

@@ -77,7 +77,12 @@ python scripts/deploy_studio3d.py --rollback       # 回到最近一次备份
 同步范围是 `apps/studio3d/src/spatial_lab/`、`packages/media_core`、`packages/media_clients` 与
 `viewer/`（目录里有什么传什么，跳过 `__pycache__`）。**归档落点与仓库结构解耦**：仓库里在
 `apps/studio3d/` 下，解压到 NAS 后仍是 `src/` + `packages/` + `viewer/`——`run_studio3d.sh`
-的 `PYTHONPATH` 和 `api_app` 的 `project_root/viewer` 都按 NAS 布局找东西。
+的 `PYTHONPATH` 和 `api_app` 的 `app_root()/viewer` 都按 NAS 布局找东西。
+
+根目录只认一条来源：`run_studio3d.sh` 算出 `APP_ROOT` 后 `exec env SPATIAL_LAB_ROOT="${APP_ROOT}"` 传给进程，
+Python 侧 `spatial_lab/paths.py:app_root()` 读它（没设时才按标记文件向上找，最后才退回旧的层数推断）。
+所以**手工在 NAS 上直接跑 `python -m spatial_lab.api_app` 时要自己带上这个变量**，否则可能定位到错目录——
+表现是 API 200、首页 404。
 
 `run_studio3d.sh` 与 unit 文件**默认参与部署**：`--check` 会比对它们的 md5，正式部署发现不一致
 就自动安装。它们不是"可选配置"——runner 决定 `PYTHONPATH`，和代码是一体的（见 §6 第 7 条）。

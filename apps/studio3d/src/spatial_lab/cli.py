@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from pathlib import Path
 from typing import Sequence
 
 from spatial_lab.dataset_prep import (
@@ -159,9 +158,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command in {"serve", "api"}:
         from spatial_lab.api_app import run_api_server
+        from spatial_lab.paths import app_root
 
-        project_root = Path(__file__).resolve().parents[2]
-        run_api_server(project_root, host=args.host, port=args.port)
+        run_api_server(app_root(), host=args.host, port=args.port)
         return 0
 
     parser.print_help()

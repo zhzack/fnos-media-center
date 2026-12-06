@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from spatial_lab.album_client import AlbumApiConfig
 from spatial_lab.job_manager import JobManager
+from spatial_lab.paths import app_root
 from spatial_lab.viewer_server import list_ply_models
 
 
@@ -619,9 +620,8 @@ def run_api_server(project_root: Path, host: str = "0.0.0.0", port: int = 8765) 
 def main() -> None:
     host = os.environ.get("SPATIAL_LAB_HOST", "0.0.0.0")
     port = int(os.environ.get("SPATIAL_LAB_PORT", "8765"))
-    root_str = os.environ.get("SPATIAL_LAB_ROOT")
-    root = Path(root_str).resolve() if root_str else Path(__file__).resolve().parents[2]
-    run_api_server(root, host=host, port=port)
+    # 根目录解析统一在 paths.app_root()：环境变量 → 标记文件向上找 → 旧层数兜底。
+    run_api_server(app_root(), host=host, port=port)
 
 
 if __name__ == "__main__":

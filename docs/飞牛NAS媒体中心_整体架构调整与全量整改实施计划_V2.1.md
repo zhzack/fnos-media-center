@@ -402,7 +402,7 @@ CI 落地后基线：**40 passed / 3 skipped / 1 xfailed**（无构建产物时 
 1. **`SYNC_DIRS` 不能直接改路径。** `deploy_studio3d.py` 原本用 `p.relative_to(REPO_ROOT)` 当归档内路径，搬迁后照搬会让源码落到 `REMOTE_ROOT/apps/studio3d/src/...`，而 `run_studio3d.sh` 的 `PYTHONPATH=src:packages` 找不到——**md5 校验、备份、重启全都"成功"，服务起来 ModuleNotFoundError**。改为 `(仓库内源, 归档内落点)` 二元组，并加用例 `test_studio3d_payload_keeps_remote_layout_out_of_repo_structure` 钉住。
 2. **8765 线上仍是 M4 之前的代码。** `deploy_studio3d.py --check` 报 `nas_adapter.py` 与两个共享包在远端缺失。M4/M5/M6 只部署过 8810，3D 侧从未同步。M7a 部署时会一并带上（会重启 8765）。
 
-**仍未消除的层数耦合（留给 M7b）**：`api_app.main()` 在没设 `SPATIAL_LAB_ROOT` 时用 `parents[2]` 反推项目根；`run_studio3d.sh` 自己算 `APP_ROOT` 但没导出。两边当前都指向正确位置（仓库内是 `apps/studio3d/`，NAS 上是 `REMOTE_ROOT`），但都是层数巧合。修法：`run_studio3d.sh` 的 `exec env` 加上 `SPATIAL_LAB_ROOT="${APP_ROOT}"`。
+**层数耦合（已在 M7b 消除）**：原先 `api_app.main()` 在没设 `SPATIAL_LAB_ROOT` 时用 `parents[2]` 反推项目根，`run_studio3d.sh` 自己算 `APP_ROOT` 却不导出。现改为 `run_studio3d.sh` 的 `exec env` 带上 `SPATIAL_LAB_ROOT="${APP_ROOT}"`，Python 侧统一走 `spatial_lab/paths.py:app_root()`（环境变量 → 标记文件向上找 → 旧层数兜底），并由 `tests/test_app_root.py` 的 7 条用例钉住。
 
 ### M7b 内部重排（2–3 人日，最后）
 

@@ -30,10 +30,10 @@
 3. **`outputs/` 必须留在仓库根。** `deploy.py` 从 `lab_root()/outputs/catalog/nas_config.json`
    读 SSH 地址；`catalog.py`、`job_manager.py` 也往这里写。
 4. **`viewer/` 必须与 `src/` 同级。** 即 `apps/studio3d/{src,viewer}` 这样的相对位置。
-   `api_app.main()` 在没设 `SPATIAL_LAB_ROOT` 时用 `parents[2]` 反推项目根，再去
-   `root/viewer/index.html` 取首页；`run_studio3d.sh` 按 `$APP_ROOT/viewer` 找。
-   **只动其中一个就会 404**（API 仍可用，所以不会在测试里暴露）。
-   ⚠️ 这两处目前都依赖目录层数，M7b 要统一到 `SPATIAL_LAB_ROOT` 环境变量。
+   根目录解析统一在 `spatial_lab/paths.py:app_root()`：`SPATIAL_LAB_ROOT` 环境变量优先，
+   否则向上找同时含 `src/spatial_lab` 与 `viewer/index.html` 的目录（M7b 起不再数层数）。
+   `run_studio3d.sh` 用 `$APP_ROOT` 并把同一个值导出给进程。
+   **只动其中一个就会 404**（API 仍可用，所以不会在测试里暴露）——`tests/test_app_root.py` 钉住了这条。
 5. **不要手改版本号。** `VERSION`、`manifest`、`app.py`（两处）、`package.json` 由
    `deploy.py` 的 `sync_version()` 统一写入，手改会被下次部署覆盖。
 6. **不要 `cp` 数据库。** 库在 WAL 模式，直接拷贝会丢最近写入。用
@@ -44,7 +44,8 @@
 ## 3. 验证（改完必跑，别凭感觉）
 
 ```bash
-# 后端：86 passed / 3 skipped / 1 xfailed 是当前基线（本机 torch 或 Mac 可用时）
+# 后端：96 passed / 1 xfailed 是装齐 torch、且前端产物已构建时的基线；
+# 缺 torch（3 条）或未构建 UI（部分用例）会显示为 skipped，先确认是不是环境问题再怀疑代码
 py -3.12 -m venv ../_venv-s3l          # 建在仓库外，避免污染工作区
 ../_venv-s3l/Scripts/pip install -e ".[imaging,ply,api,dev]" \
     --index-url https://pypi.org/simple
