@@ -39,3 +39,11 @@ vendor/
 Thumbs.db
 .vscode/
 .idea/
+
+# 运行时配置（含 torznab api_key / 代理凭据），模板见 config.example.json
+services/media-organizer/config.json
+
+# 前端构建产物（npm run build 生成；deploy.py 默认先构建再上传）
+# splat_viewer.html 是手写页面，不在此列
+fnos-apps/spatial_album/app/server/spatial_album/static/index.html
+fnos-apps/spatial_album/app/server/spatial_album/static/assets/

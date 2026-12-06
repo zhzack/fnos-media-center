@@ -1,0 +1,46 @@
+{
+  "indexers": {
+    "apibay": {
+      "name": "ThePirateBay (Apibay)",
+      "type": "thepiratebay",
+      "enabled": true,
+      "url": "https://apibay.org/q.php",
+      "description": "全球最大BT站镜像API，欧美电影与高码蓝光资源极其丰富"
+    },
+    "solidtorrents": {
+      "name": "SolidTorrents / BitSearch",
+      "type": "solidtorrents",
+      "enabled": true,
+      "url": "https://solidtorrents.to/api/v1/search",
+      "description": "聚合BT搜索引擎API，涵盖多种影视资源"
+    },
+    "nyaa": {
+      "name": "Nyaa (动漫/亚洲电影)",
+      "type": "nyaa",
+      "enabled": true,
+      "url": "https://nyaa.si/?page=rss",
+      "description": "亚洲电影、动漫剧场版、日韩影片首发站"
+    },
+    "sukebei": {
+      "name": "Sukebei (Nyaa JAV专属)",
+      "type": "sukebei",
+      "enabled": true,
+      "url": "https://sukebei.nyaa.si",
+      "description": "JAV番号磁力专属检索站"
+    },
+    "torznab": {
+      "name": "Jackett / Prowlarr 聚合器",
+      "type": "torznab",
+      "enabled": false,
+      "url": "",
+      "api_key": "",
+      "description": "接入自建 Jackett 或 Prowlarr，可聚合搜索上百个国内外私有/公网PT与BT站"
+    }
+  },
+  "search": {
+    "timeout": 10,
+    "prefer_chinese": true,
+    "min_seeders": 1,
+    "proxy": ""
+  }
+}

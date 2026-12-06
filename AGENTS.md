@@ -86,6 +86,9 @@ python scripts/deploy_studio3d.py --check
   新代码一律走 `configure_scraper()` / `DEFAULT_SETTINGS` 注入。
 - **前端**：`fnos-apps/spatial_album/frontend/`，Vue 3 + TS + Vite。构建产物写入
   `app/server/spatial_album/static/`，`index.html` 由后端实时读取（已加 `no-store`）。
+  `static/index.html` 与 `static/assets/` **已移出版本控制**（`.gitignore`），
+  由 `npm run build` 生成、由 `deploy.py` 上传；`static/splat_viewer.html` 是手写页面，仍在库里。
+  也就是说：新克隆的仓库没有可用的 UI，先构建再启动，或直接用 `deploy.py`（它默认先构建）。
   `MoviesWallView.vue`（2,287 行）与 `ProVideoPlayer.vue`（2,173 行）是已知巨型组件，
   改它们之前先想清楚边界，别在里面继续堆逻辑。
 
@@ -103,6 +106,7 @@ python scripts/deploy_studio3d.py --check
 
 - 一个提交只改一个边界；结构搬迁与逻辑改动**分开提交**，否则 `git diff -M` 看不出是搬家还是改逻辑。
 - 提交信息用中文，首行 `type(scope): 摘要`，正文写"为什么"和"怎么验证的"。
-- 不提交构建产物之外的大文件：`models/`、`outputs/`、`vendor/`、`datasets/` 已在 `.gitignore`。
+- 不提交大文件与生成物：`models/`、`outputs/`、`vendor/`、`datasets/`、
+  `static/index.html`、`static/assets/` 已在 `.gitignore`。
 - `*.sh` / `*.service` / `cmd/main` 由 `.gitattributes` 钉为 LF。**CRLF 会让 shebang 变成
   `#!/bin/sh\r`，报错是 `bad interpreter`**，别去改这条规则。
