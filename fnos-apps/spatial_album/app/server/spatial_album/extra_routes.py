@@ -154,6 +154,10 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
     """Attach Movie Wall, Media Hub bridge, and 3D Compute Node routes onto `app`."""
     movie_store = MovieStore(store.db_path, store.thumbs_dir)
     node_mgr = NodeManager(store.db_path)
+    # 相册扫描要跳过影视库目录：把影视域的读取方法注入过去，而不是让相册去查
+    # movie_libraries 表。注入点必须在这里——create_album_app 一定走到本函数，
+    # 而启动扫描线程在 lifespan 里，晚于路由注册，所以不会出现"扫描先跑、还没注入"。
+    store.bind_movie_roots_provider(movie_store.list_library_roots)
     task_mgr = getattr(app.state, "task_mgr", None)
     if task_mgr is None:
         from spatial_album.tasks_mgr import TaskManager

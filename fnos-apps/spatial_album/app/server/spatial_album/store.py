@@ -17,6 +17,7 @@ import fnmatch
 from pathlib import Path
 from typing import Any, Callable
 
+from spatial_album import migrations
 from spatial_album.thumbs import IMAGE_EXTS, LIVE_VIDEO_EXTS, RAW_EXTS, VIDEO_EXTS, probe_image_exif_summary, probe_video_summary
 
 ALL_MEDIA_EXTS = IMAGE_EXTS | RAW_EXTS | VIDEO_EXTS
@@ -182,6 +183,7 @@ class AlbumStore:
         self.default_trash_dir.mkdir(parents=True, exist_ok=True)
         self.mounts_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._movie_roots_provider: Callable[[], list[str]] | None = None
         self._init_db()
         self._remount_saved_mounts()
         if default_roots:
@@ -195,146 +197,32 @@ class AlbumStore:
         return conn
 
     def _init_db(self) -> None:
+        """建表与存量补齐统一走 `migrations`，本类不再持有 DDL。
+
+        相册域只建自己 `DOMAIN_TABLES` 里的 8 张表；影视/节点/任务三域的表
+        由各自的 Store 建。这样「谁建了这张表」在代码里唯一可查。
+        """
         with self._lock, self._connect() as conn:
-            conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS meta (
-                    key TEXT PRIMARY KEY,
-                    value TEXT
-                );
-                CREATE TABLE IF NOT EXISTS libraries (
-                    library_id TEXT PRIMARY KEY,
-                    label TEXT NOT NULL,
-                    root_path TEXT UNIQUE NOT NULL,
-                    enabled INTEGER NOT NULL DEFAULT 1,
-                    created_at TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS albums (
-                    album_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL,
-                    description TEXT NOT NULL DEFAULT '',
-                    source TEXT NOT NULL DEFAULT 'user',
-                    external_id INTEGER,
-                    created_at TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS photos (
-                    photo_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    library_id TEXT NOT NULL,
-                    file_path TEXT UNIQUE NOT NULL,
-                    file_dir TEXT NOT NULL,
-                    file_name TEXT NOT NULL,
-                    stem TEXT NOT NULL,
-                    ext TEXT NOT NULL,
-                    media_kind TEXT NOT NULL,
-                    has_paired_primary INTEGER NOT NULL DEFAULT 0,
-                    paired_raw_count INTEGER NOT NULL DEFAULT 0,
-                    has_live_photo INTEGER NOT NULL DEFAULT 0,
-                    file_size INTEGER NOT NULL DEFAULT 0,
-                    mtime_ns INTEGER NOT NULL DEFAULT 0,
-                    width INTEGER,
-                    height INTEGER,
-                    date_time TEXT NOT NULL DEFAULT '',
-                    year_month TEXT NOT NULL DEFAULT 'unknown',
-                    photo_day TEXT NOT NULL DEFAULT 'unknown',
-                    sort_key TEXT NOT NULL DEFAULT '0000-00-00T00:00:00',
-                    camera_model TEXT NOT NULL DEFAULT '',
-                    focal_length TEXT NOT NULL DEFAULT '',
-                    city TEXT NOT NULL DEFAULT '',
-                    starred INTEGER NOT NULL DEFAULT 0,
-                    trashed INTEGER NOT NULL DEFAULT 0,
-                    trash_path TEXT,
-                    trash_reason TEXT NOT NULL DEFAULT '',
-                    trashed_at TEXT,
-                    content_hash TEXT NOT NULL DEFAULT '',
-                    updated_at TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS album_photos (
-                    album_id INTEGER NOT NULL,
-                    photo_id INTEGER NOT NULL,
-                    added_at TEXT NOT NULL,
-                    PRIMARY KEY (album_id, photo_id),
-                    FOREIGN KEY (album_id) REFERENCES albums(album_id) ON DELETE CASCADE,
-                    FOREIGN KEY (photo_id) REFERENCES photos(photo_id) ON DELETE CASCADE
-                );
-                CREATE TABLE IF NOT EXISTS artifacts (
-                    artifact_id TEXT PRIMARY KEY,
-                    source_photo_id INTEGER,
-                    parent_artifact_id TEXT,
-                    job_id TEXT,
-                    artifact_kind TEXT NOT NULL,
-                    method TEXT NOT NULL,
-                    title TEXT NOT NULL,
-                    notes TEXT NOT NULL DEFAULT '',
-                    metrics_json TEXT NOT NULL DEFAULT '{}',
-                    script_json TEXT NOT NULL DEFAULT '{}',
-                    files_json TEXT NOT NULL DEFAULT '[]',
-                    storage_dir TEXT NOT NULL,
-                    thumb_rel_path TEXT,
-                    created_at TEXT NOT NULL,
-                    FOREIGN KEY (source_photo_id) REFERENCES photos(photo_id) ON DELETE SET NULL
-                );
-                CREATE TABLE IF NOT EXISTS ro_pending_deletes (
-                    file_path TEXT PRIMARY KEY,
-                    file_name TEXT NOT NULL DEFAULT '',
-                    media_kind TEXT NOT NULL DEFAULT 'image',
-                    reason TEXT NOT NULL DEFAULT '',
-                    created_at TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS mounts (
-                    mount_id TEXT PRIMARY KEY,
-                    label TEXT NOT NULL,
-                    mount_type TEXT NOT NULL,
-                    remote_target TEXT NOT NULL,
-                    mount_point TEXT NOT NULL,
-                    username TEXT NOT NULL DEFAULT '',
-                    password TEXT NOT NULL DEFAULT '',
-                    options TEXT NOT NULL DEFAULT '',
-                    status TEXT NOT NULL DEFAULT 'unmounted',
-                    error_msg TEXT NOT NULL DEFAULT '',
-                    auto_mount INTEGER NOT NULL DEFAULT 1,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS idx_alb_photos_active ON photos(trashed, has_paired_primary, sort_key DESC, photo_id DESC);
-                CREATE INDEX IF NOT EXISTS idx_alb_photos_ym ON photos(trashed, has_paired_primary, year_month, sort_key DESC);
-                CREATE INDEX IF NOT EXISTS idx_alb_photos_pair ON photos(file_dir, stem, trashed);
-                CREATE INDEX IF NOT EXISTS idx_alb_ap_album ON album_photos(album_id);
-                CREATE INDEX IF NOT EXISTS idx_alb_art_source ON artifacts(source_photo_id, created_at DESC);
-                """
-            )
-            p_cols = {r["name"] for r in conn.execute("PRAGMA table_info(photos)").fetchall()}
-            l_cols = {r["name"] for r in conn.execute("PRAGMA table_info(libraries)").fetchall()}
-            if "source_kind" not in l_cols:
-                conn.execute("ALTER TABLE libraries ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'album'")
-                conn.execute("UPDATE libraries SET source_kind = 'phone' WHERE LOWER(root_path) LIKE '%phone%' OR LOWER(label) LIKE '%手机%'")
-                conn.execute("UPDATE libraries SET source_kind = 'camera' WHERE (LOWER(root_path) LIKE '%photo%' AND source_kind = 'album') OR LOWER(label) LIKE '%相机%'")
-            migrations = [
-                ("has_live_photo", "INTEGER NOT NULL DEFAULT 0"),
-                ("trash_reason", "TEXT NOT NULL DEFAULT ''"),
-                ("camera_make", "TEXT NOT NULL DEFAULT ''"),
-                ("lens_model", "TEXT NOT NULL DEFAULT ''"),
-                ("f_number", "TEXT NOT NULL DEFAULT ''"),
-                ("exposure_time", "TEXT NOT NULL DEFAULT ''"),
-                ("iso", "TEXT NOT NULL DEFAULT ''"),
-                ("country_code", "TEXT NOT NULL DEFAULT ''"),
-                ("geo_text", "TEXT NOT NULL DEFAULT ''"),
-                ("latitude", "TEXT NOT NULL DEFAULT ''"),
-                ("longitude", "TEXT NOT NULL DEFAULT ''"),
-                ("content_hash", "TEXT NOT NULL DEFAULT ''"),
-                ("duration_sec", "REAL NOT NULL DEFAULT 0"),
-            ]
-            for col_name, col_def in migrations:
-                if col_name not in p_cols:
-                    conn.execute(f"ALTER TABLE photos ADD COLUMN {col_name} {col_def}")
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_alb_photos_city ON photos(trashed, has_paired_primary, city)"
-            )
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_alb_photos_size_hash ON photos(trashed, file_size, content_hash)"
-            )
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_alb_photos_stem ON photos(trashed, stem)"
-            )
+            migrations.apply(conn, "album")
+
+    def bind_movie_roots_provider(self, provider: Callable[[], list[str]]) -> None:
+        """由装配层把影视域的库根目录来源注入进来。
+
+        相册扫描默认要跳过影视库目录（否则海报、花絮会被当照片索引）。
+        此前这里直接 `SELECT root_path FROM movie_libraries`——相册域读影视域的表，
+        表一改名两边一起坏，且没人说得清这张表有几个所有者。
+        现在改为调用对方的方法；没注入就当作"没有影视库"，不再回退去读表。
+        """
+        self._movie_roots_provider = provider
+
+    def _movie_roots(self) -> list[str]:
+        provider = self._movie_roots_provider
+        if provider is None:
+            return []
+        try:
+            return [str(Path(p).resolve()) for p in provider()]
+        except Exception:  # 影视域异常不能拖垮相册扫描
+            return []
 
     def _seed_default_libraries(self, roots: list[dict[str, str]]) -> None:
         with self._lock, self._connect() as conn:
@@ -1067,16 +955,7 @@ class AlbumStore:
         to_update: list[tuple[Any, ...]] = []
         now = _utc_now_iso()
 
-        movie_roots: list[str] = []
-        if skip_movie_libs:
-            with self._lock, self._connect() as conn:
-                try:
-                    movie_roots = [
-                        str(Path(r["root_path"]).resolve())
-                        for r in conn.execute("SELECT root_path FROM movie_libraries").fetchall()
-                    ]
-                except sqlite3.Error:
-                    movie_roots = []
+        movie_roots: list[str] = self._movie_roots() if skip_movie_libs else []
 
         SCRAPED_ART_NAMES = {"poster.jpg", "poster.jpeg", "poster.png", "fanart.jpg", "fanart.jpeg", "fanart.png", "landscape.jpg", "landscape.png", "folder.jpg", "cover.jpg"}
 

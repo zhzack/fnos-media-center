@@ -56,6 +56,11 @@ jobs:
       - name: 跑测试
         run: pytest -q
 
+      - name: schema 归属检查
+        # 新增 CREATE TABLE 必须在 migrations.DOMAIN_TABLES 里声明归属，
+        # 否则"这张表有几个所有者"又只能靠 grep 回答。
+        run: python scripts/check_schema_registry.py
+
       - name: 部署脚本语法检查
         # deploy.py 只在 Windows 上被执行，但语法错误在任何平台都该拦住。
         run: |

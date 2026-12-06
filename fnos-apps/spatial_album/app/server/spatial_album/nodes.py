@@ -18,6 +18,8 @@ import threading
 import uuid
 from typing import Any
 
+from spatial_album import migrations
+
 SSH_DIR = Path("/root/.ssh")
 SSH_PRIV_KEY = SSH_DIR / "id_ed25519"
 SSH_PUB_KEY = SSH_DIR / "id_ed25519.pub"
@@ -75,31 +77,7 @@ class NodeManager:
 
     def _init_schema(self) -> None:
         with self._lock, self._connect() as conn:
-            conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS compute_nodes (
-                    node_id TEXT PRIMARY KEY,
-                    name TEXT NOT NULL,
-                    host TEXT NOT NULL,
-                    ssh_port INTEGER NOT NULL DEFAULT 22,
-                    username TEXT NOT NULL,
-                    platform TEXT NOT NULL DEFAULT 'linux-cuda',
-                    work_dir TEXT NOT NULL DEFAULT '~/spatial-3d-lab',
-                    status TEXT NOT NULL DEFAULT 'pending',
-                    capabilities_json TEXT NOT NULL DEFAULT '{}',
-                    last_seen_at TEXT NOT NULL DEFAULT '',
-                    created_at TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS node_tokens (
-                    token TEXT PRIMARY KEY,
-                    node_name TEXT NOT NULL,
-                    platform TEXT NOT NULL DEFAULT 'auto',
-                    work_dir TEXT NOT NULL DEFAULT '~/spatial-3d-lab',
-                    created_at TEXT NOT NULL,
-                    used_at TEXT NOT NULL DEFAULT ''
-                );
-                """
-            )
+            migrations.apply(conn, "nodes")
             cnt = conn.execute("SELECT COUNT(*) FROM compute_nodes").fetchone()[0]
             if cnt == 0 and (SSH_DIR / "config").is_file():
                 cfg_txt = (SSH_DIR / "config").read_text(encoding="utf-8", errors="replace")

@@ -17,6 +17,7 @@ import uuid
 from typing import Any
 import xml.etree.ElementTree as ET
 
+from spatial_album import migrations
 from spatial_album.thumbs import VIDEO_EXTS
 
 POSTER_NAMES = ("poster.jpg", "poster.jpeg", "poster.png", "folder.jpg", "cover.jpg")
@@ -119,63 +120,7 @@ class MovieStore:
 
     def _init_schema(self) -> None:
         with self._lock, self._connect() as conn:
-            conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS movie_libraries (
-                    library_id TEXT PRIMARY KEY,
-                    label TEXT NOT NULL,
-                    root_path TEXT UNIQUE NOT NULL,
-                    category TEXT NOT NULL DEFAULT 'movie',
-                    created_at TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS movies (
-                    movie_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    library_id TEXT NOT NULL,
-                    folder_path TEXT UNIQUE NOT NULL,
-                    title TEXT NOT NULL,
-                    original_title TEXT NOT NULL DEFAULT '',
-                    year TEXT NOT NULL DEFAULT '',
-                    rating REAL NOT NULL DEFAULT 0,
-                    runtime_min INTEGER NOT NULL DEFAULT 0,
-                    plot TEXT NOT NULL DEFAULT '',
-                    genres_json TEXT NOT NULL DEFAULT '[]',
-                    director TEXT NOT NULL DEFAULT '',
-                    actors_json TEXT NOT NULL DEFAULT '[]',
-                    poster_path TEXT NOT NULL DEFAULT '',
-                    fanart_path TEXT NOT NULL DEFAULT '',
-                    nfo_path TEXT NOT NULL DEFAULT '',
-                    video_files_json TEXT NOT NULL DEFAULT '[]',
-                    primary_video_path TEXT NOT NULL DEFAULT '',
-                    file_size INTEGER NOT NULL DEFAULT 0,
-                    updated_at TEXT NOT NULL,
-                    FOREIGN KEY (library_id) REFERENCES movie_libraries(library_id) ON DELETE CASCADE
-                );
-                CREATE TABLE IF NOT EXISTS watch_history (
-                    movie_id INTEGER PRIMARY KEY,
-                    video_path TEXT NOT NULL,
-                    position_sec REAL NOT NULL DEFAULT 0,
-                    duration_sec REAL NOT NULL DEFAULT 0,
-                    completed INTEGER NOT NULL DEFAULT 0,
-                    last_watched_at TEXT NOT NULL,
-                    FOREIGN KEY (movie_id) REFERENCES movies(movie_id) ON DELETE CASCADE
-                );
-                CREATE TABLE IF NOT EXISTS playlist_items (
-                    item_id TEXT PRIMARY KEY,
-                    media_kind TEXT NOT NULL,
-                    media_id INTEGER NOT NULL,
-                    episode_index INTEGER NOT NULL DEFAULT 0,
-                    title TEXT NOT NULL,
-                    subtitle TEXT NOT NULL DEFAULT '',
-                    video_path TEXT NOT NULL DEFAULT '',
-                    thumb_url TEXT NOT NULL DEFAULT '',
-                    sort_order INTEGER NOT NULL DEFAULT 0,
-                    created_at TEXT NOT NULL
-                );
-                CREATE INDEX IF NOT EXISTS idx_movies_lib ON movies(library_id, title);
-                CREATE INDEX IF NOT EXISTS idx_movies_year ON movies(year DESC, rating DESC);
-                CREATE INDEX IF NOT EXISTS idx_watch_recent ON watch_history(last_watched_at DESC);
-                """
-            )
+            migrations.apply(conn, "movies")
             # Auto-seed known movie/anime/download folders if movie_libraries is empty
             cnt = conn.execute("SELECT COUNT(*) FROM movie_libraries").fetchone()[0]
             if cnt == 0:
@@ -193,9 +138,16 @@ class MovieStore:
                             (lid, lbl, rpath, cat, now),
                         )
             conn.execute("UPDATE movie_libraries SET category = 'jav' WHERE library_id = 'mov_collection' AND category = 'movie'")
-            cols = {r["name"] for r in conn.execute("PRAGMA table_info(movies)").fetchall()}
-            if "category_override" not in cols:
-                conn.execute("ALTER TABLE movies ADD COLUMN category_override TEXT NOT NULL DEFAULT ''")
+
+    def list_library_roots(self) -> list[str]:
+        """影视库根目录（已 resolve）。相册扫描据此跳过影视目录，避免两域互相踩。
+
+        相册域不再直接 `SELECT ... FROM movie_libraries`——表是影视域的私有资产，
+        跨域要数据就调这个方法。
+        """
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT root_path FROM movie_libraries").fetchall()
+        return [str(Path(r["root_path"]).resolve()) for r in rows]
 
     def list_libraries(self) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:

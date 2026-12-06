@@ -11,6 +11,8 @@ import traceback
 from typing import Any, Callable
 import uuid
 
+from spatial_album import migrations
+
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -63,27 +65,7 @@ class TaskManager:
     def _init_schema(self) -> None:
         now = _utc_now()
         with self._lock, self._connect() as conn:
-            conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS app_tasks (
-                    task_id TEXT PRIMARY KEY,
-                    kind TEXT NOT NULL,
-                    title TEXT NOT NULL,
-                    status TEXT NOT NULL DEFAULT 'running',
-                    progress_pct REAL NOT NULL DEFAULT 0,
-                    current_step TEXT NOT NULL DEFAULT '',
-                    processed INTEGER NOT NULL DEFAULT 0,
-                    total INTEGER NOT NULL DEFAULT 0,
-                    result_json TEXT NOT NULL DEFAULT '{}',
-                    logs_json TEXT NOT NULL DEFAULT '[]',
-                    error_msg TEXT NOT NULL DEFAULT '',
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    finished_at TEXT NOT NULL DEFAULT ''
-                );
-                CREATE INDEX IF NOT EXISTS idx_tasks_created ON app_tasks(created_at DESC);
-                """
-            )
+            migrations.apply(conn, "tasks")
             conn.execute(
                 "UPDATE app_tasks SET status = 'cancelled', error_msg = '服务重启中断', updated_at = ?, finished_at = ? WHERE status = 'running'",
                 (now, now),

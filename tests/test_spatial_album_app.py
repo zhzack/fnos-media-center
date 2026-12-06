@@ -1103,3 +1103,38 @@ def test_storage_disks_browse_and_mounts_management(tmp_path: Path) -> None:
         del_res = client.delete(f"/api/v1/mounts/{mnt_id}").json()
         assert del_res["deleted"] is True
         assert not any(m["mount_id"] == mnt_id for m in client.get("/api/v1/mounts").json()["mounts"])
+
+
+def test_album_rescan_skips_movie_libraries_without_reading_their_table(tmp_path: Path) -> None:
+    """相册扫描要跳过影视库目录，但不能自己去查 `movie_libraries` 表。
+
+    这条用例同时钉住两件事：
+    1. 装配层确实把影视域的方法注入给了相册（`bind_movie_roots_provider`）；
+    2. 行为没变——影视目录里的 jpg 不会被当照片索引。
+    """
+    photos_dir = tmp_path / "photos"
+    movies_dir = tmp_path / "movies"
+    _make_jpg(photos_dir / "IMG_1000.jpg")
+    _make_jpg(movies_dir / "some_movie" / "poster.jpg")
+
+    store = AlbumStore(
+        tmp_path / "data",
+        default_roots=[{"library_id": "main", "label": "图库", "root_path": str(photos_dir)}],
+    )
+    app = create_album_app(store, auto_scan_on_startup=False)
+
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/v1/movies/libraries",
+            json={"label": "影视库", "root_path": str(movies_dir), "category": "movie"},
+        )
+        assert created.status_code == 200, created.text
+
+        assert store._movie_roots_provider is not None, "装配层没有注入影视库根目录来源"
+        assert str(movies_dir.resolve()) in store._movie_roots()
+
+        stats = store.rescan_libraries(import_trim_metadata=False, probe_exif_for_new=False)
+        assert stats["total_active"] == 1
+
+        names = [p["file_name"] for p in client.get("/api/v1/albums/all/photos").json()["photos"]]
+        assert names == ["IMG_1000.jpg"], "影视库目录被当成相册索引了"
