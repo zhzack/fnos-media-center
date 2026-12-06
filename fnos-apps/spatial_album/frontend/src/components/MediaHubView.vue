@@ -167,7 +167,7 @@ async function handleSyncToMovieWall() {
       <strong style="font-size: 14px;">🧲 检索结果 ({{ results.length }})</strong>
       <div v-for="(item, idx) in results" :key="idx" class="row-card">
         <div style="flex: 1; overflow: hidden;">
-          <div style="font-weight: 600; font-size: 13px; color: #f1f5f9;">{{ item.title }}</div>
+          <div style="font-weight: 600; font-size: 13px; color: var(--ui-text-strong);">{{ item.title }}</div>
           <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; align-items: center;">
             <span class="tag art">{{ item.resolution || 'HD' }}</span>
             <span class="tag">{{ item.size }}</span>
@@ -189,7 +189,7 @@ async function handleSyncToMovieWall() {
       <div v-if="!tasks.length" class="sentinel">暂无进行中或近期 Aria2 下载任务</div>
       <div v-for="t in tasks" :key="t.gid" class="row-card">
         <div style="flex: 1; overflow: hidden;">
-          <div style="font-weight: 600; font-size: 13px; color: #f1f5f9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+          <div style="font-weight: 600; font-size: 13px; color: var(--ui-text-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
             {{ t.title || t.gid }}
           </div>
           <div class="meta" style="margin-top: 3px;">

@@ -248,7 +248,7 @@ async function handleAddMountAsLibrary(m: MountItem) {
     <!-- Section 1: Disks Overview & Explorer -->
     <div style="display: flex; flex-direction: column; gap: 8px;">
       <div style="display: flex; align-items: center; justify-content: space-between;">
-        <h3 style="font-size: 14px; font-weight: 700; color: #f1f5f9; display: flex; align-items: center; gap: 8px;">
+        <h3 style="font-size: 14px; font-weight: 700; color: var(--ui-text-strong); display: flex; align-items: center; gap: 8px;">
           <span>💾 宿主机物理硬盘与存储卷</span>
           <span class="meta">(共识别 {{ disks.length }} 个磁盘/存储分区)</span>
         </h3>
@@ -260,7 +260,7 @@ async function handleAddMountAsLibrary(m: MountItem) {
       <div class="disk-grid">
         <div v-for="d in disks" :key="d.mount_point" class="disk-card">
           <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
-            <strong style="font-size: 13px; color: #f1f5f9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+            <strong style="font-size: 13px; color: var(--ui-text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
               {{ d.label }}
             </strong>
             <span
@@ -284,7 +284,7 @@ async function handleAddMountAsLibrary(m: MountItem) {
 
           <div style="display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--muted);">
             <span>已用 {{ formatBytes(d.used_bytes) }} / {{ formatBytes(d.total_bytes) }}</span>
-            <span style="font-weight: 600; color: #cbd5e1;">{{ d.percent_used }}%</span>
+            <span style="font-weight: 600; color: var(--ui-text-soft);">{{ d.percent_used }}%</span>
           </div>
 
           <div style="display: flex; gap: 6px; margin-top: 4px;">
@@ -307,7 +307,7 @@ async function handleAddMountAsLibrary(m: MountItem) {
     <!-- Section 2: Remote Storage Mounts (SMB/NFS) -->
     <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 14px;">
       <div style="display: flex; align-items: center; justify-content: space-between;">
-        <h3 style="font-size: 14px; font-weight: 700; color: #f1f5f9; display: flex; align-items: center; gap: 8px;">
+        <h3 style="font-size: 14px; font-weight: 700; color: var(--ui-text-strong); display: flex; align-items: center; gap: 8px;">
           <span>🔗 远程网络存储与挂载管理 (SMB / CIFS / NFS)</span>
           <span class="meta">支持挂载局域网 Windows 共享、Mac 共享、群晖/外置 NAS</span>
         </h3>
@@ -325,7 +325,7 @@ async function handleAddMountAsLibrary(m: MountItem) {
           <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%;">
             <div style="display: flex; flex-direction: column; gap: 4px; overflow: hidden;">
               <div style="display: flex; align-items: center; gap: 8px;">
-                <strong style="color: #f1f5f9;">{{ m.label }}</strong>
+                <strong style="color: var(--ui-text-strong);">{{ m.label }}</strong>
                 <span class="tag" style="background: rgba(56,189,248,0.15); border-color: var(--accent); color: var(--accent);">
                   {{ m.mount_type.toUpperCase() }}
                 </span>
@@ -344,7 +344,7 @@ async function handleAddMountAsLibrary(m: MountItem) {
                 错误详情: {{ m.error_msg }}
               </div>
 
-              <div v-if="m.is_mounted && m.disk_usage" style="font-size: 11px; color: #a7f3d0;">
+              <div v-if="m.is_mounted && m.disk_usage" style="font-size: 11px; color: var(--ui-ok-soft);">
                 空间容量: 总计 {{ formatBytes(m.disk_usage.total_bytes) }} · 剩余 {{ formatBytes(m.disk_usage.free_bytes) }} (已用 {{ m.disk_usage.percent_used }}%)
               </div>
             </div>
@@ -407,7 +407,7 @@ async function handleAddMountAsLibrary(m: MountItem) {
 
     <!-- Section 3: Active Photo Libraries -->
     <div style="display: flex; flex-direction: column; gap: 8px; margin-top: 14px;">
-      <h3 style="font-size: 14px; font-weight: 700; color: #f1f5f9; display: flex; align-items: center; gap: 8px;">
+      <h3 style="font-size: 14px; font-weight: 700; color: var(--ui-text-strong); display: flex; align-items: center; gap: 8px;">
         <span>📁 当前相册已索引图库目录</span>
         <span class="meta">（所有相片、RAW 与 3D 关联均从以下目录检索）</span>
       </h3>
@@ -440,7 +440,7 @@ async function handleAddMountAsLibrary(m: MountItem) {
           <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%;">
             <div style="display: flex; flex-direction: column; gap: 4px;">
               <div style="display: flex; align-items: center; gap: 8px;">
-                <strong style="color: #f1f5f9;">{{ l.label }}</strong>
+                <strong style="color: var(--ui-text-strong);">{{ l.label }}</strong>
                 <span class="tag">{{ sourceKindText(l.source_kind) }}</span>
                 <span v-if="!l.exists" class="tag" style="color: var(--err); border-color: var(--err);">
                   🔴 路径不可用或未挂载
@@ -450,7 +450,7 @@ async function handleAddMountAsLibrary(m: MountItem) {
               </div>
               <div style="font-size: 12px; color: var(--muted);">
                 {{ l.root_path }}
-                <span v-if="l.mount_note && !l.writable" style="color: #fde68a;">({{ l.mount_note }})</span>
+                <span v-if="l.mount_note && !l.writable" style="color: var(--ui-warn-soft);">({{ l.mount_note }})</span>
               </div>
             </div>
 

@@ -273,7 +273,7 @@ onUnmounted(() => {
     <!-- Topbar -->
     <div class="hv-topbar">
       <div style="display: flex; align-items: center; gap: 10px; overflow: hidden;">
-        <span style="font-weight: 700; font-size: 14px; color: #f1f5f9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+        <span style="font-weight: 700; font-size: 14px; color: var(--ui-text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
           {{ currentPhoto.file_name }}
         </span>
         <span class="pill">{{ currentIndex + 1 }} / {{ photos.length }}</span>
@@ -306,7 +306,7 @@ onUnmounted(() => {
           :href="`/splat-viewer?ply_url=${encodeURIComponent(photo3dPlyUrl)}`"
           target="_blank"
           class="btn-sm"
-          style="background: rgba(56, 189, 248, 0.2); border-color: var(--accent); color: #38bdf8; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; font-weight: 600;"
+          style="background: rgba(56, 189, 248, 0.2); border-color: var(--accent); color: var(--ui-accent); text-decoration: none; display: inline-flex; align-items: center; gap: 4px; font-weight: 600;"
           title="打开 Vision Pro WebGL 3DGS 视差呼吸播放器"
         >
           👓 3D 模型
@@ -314,7 +314,7 @@ onUnmounted(() => {
 
         <button
           class="btn-sm"
-          style="border-color: #38bdf8; color: #38bdf8; display: inline-flex; align-items: center; gap: 4px;"
+          style="border-color: var(--ui-accent); color: var(--ui-accent); display: inline-flex; align-items: center; gap: 4px;"
           title="在 Spatial 3D Lab 工作台根据此图片生成 3D 模型或运镜"
           @click="show3dBridgeModal = true"
         >
@@ -443,7 +443,7 @@ onUnmounted(() => {
         <span style="font-size: 11px; color: var(--muted);">{{ currentPhoto.photo_day }}</span>
       </div>
 
-      <div style="display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: #cbd5e1;">
+      <div style="display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--ui-text-soft);">
         <div v-if="currentPhoto.camera_model">
           相机: <strong>{{ currentPhoto.camera_make ? `${currentPhoto.camera_make} ` : '' }}{{ currentPhoto.camera_model }}</strong>
         </div>
@@ -457,7 +457,7 @@ onUnmounted(() => {
         <div v-if="currentPhoto.city || currentPhoto.geo_text">
           📍 地点: {{ currentPhoto.city }} {{ currentPhoto.geo_text }}
         </div>
-        <div v-if="photo3dPlyUrl" style="color: #38bdf8; font-weight: 600;">
+        <div v-if="photo3dPlyUrl" style="color: var(--ui-accent); font-weight: 600;">
           🧊 关联 3D 高斯模型: 已就绪
         </div>
         <div style="color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
@@ -474,10 +474,10 @@ onUnmounted(() => {
           <button class="modal-close" @click="show3dBridgeModal = false">✕</button>
         </div>
 
-        <div style="display: flex; flex-direction: column; gap: 12px; font-size: 13px; line-height: 1.6; color: #cbd5e1;">
+        <div style="display: flex; flex-direction: column; gap: 12px; font-size: 13px; line-height: 1.6; color: var(--ui-text-soft);">
           <div style="background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 8px; padding: 12px;">
-            <div style="font-weight: 600; color: #38bdf8; margin-bottom: 4px;">📸 当前选中照片</div>
-            <div style="font-size: 12px; color: #f1f5f9; font-family: monospace; word-break: break-all;">
+            <div style="font-weight: 600; color: var(--ui-accent); margin-bottom: 4px;">📸 当前选中照片</div>
+            <div style="font-size: 12px; color: var(--ui-text-strong); font-family: monospace; word-break: break-all;">
               {{ currentPhoto.file_name }}
             </div>
             <div style="font-size: 11px; color: var(--muted); word-break: break-all; margin-top: 4px;">
@@ -486,7 +486,7 @@ onUnmounted(() => {
           </div>
 
           <div>
-            <div style="font-weight: 600; color: #f1f5f9; margin-bottom: 6px;">
+            <div style="font-weight: 600; color: var(--ui-text-strong); margin-bottom: 6px;">
               🖥️ Spatial 3D Lab 算力工作台地址
             </div>
             <div style="display: flex; gap: 8px;">
@@ -504,7 +504,7 @@ onUnmounted(() => {
           </div>
 
           <div style="background: rgba(255, 255, 255, 0.04); border-radius: 8px; padding: 10px 12px; font-size: 12px;">
-            <div style="font-weight: 600; color: #f1f5f9; margin-bottom: 4px;">💡 空间相册与工作台分工</div>
+            <div style="font-weight: 600; color: var(--ui-text-strong); margin-bottom: 4px;">💡 空间相册与工作台分工</div>
             <ol style="padding-left: 18px; margin: 0; display: flex; flex-direction: column; gap: 4px;">
               <li>飞牛相册（当前）负责海量照片存储、管理与 3D 成品集中呈现。</li>
               <li>点击下方按钮在工作台中打开，在「飞牛相册」或「上传生成」标签中进行<strong>预裁剪与 3D 高斯模型重建</strong>。</li>
@@ -528,7 +528,7 @@ onUnmounted(() => {
     </div>
 
     <!-- Filmstrip Bottom -->
-    <div class="hv-filmstrip">
+    <div class="hv-filmstrip sa-scroll--thin">
       <div
         v-for="(p, idx) in photos"
         :key="p.photo_id"
@@ -573,19 +573,19 @@ onUnmounted(() => {
 
 .hv-live-trigger {
   position: absolute; bottom: 84px; left: calc(50% - 75px); transform: translateX(-50%);
-  background: rgba(255, 255, 255, 0.95); color: #090d14; border: none;
+  background: rgba(255, 255, 255, 0.95); color: var(--ui-bg); border: none;
   font-weight: 700; font-size: 12px; padding: 6px 14px; border-radius: 999px;
   box-shadow: 0 4px 16px rgba(0,0,0,0.5); cursor: pointer;
 }
 
 .hv-3d-trigger {
   position: absolute; bottom: 84px; left: calc(50% + 75px); transform: translateX(-50%);
-  background: rgba(56, 189, 248, 0.95); color: #090d14; border: none;
+  background: rgba(56, 189, 248, 0.95); color: var(--ui-bg); border: none;
   font-weight: 700; font-size: 12px; padding: 6px 14px; border-radius: 999px;
   box-shadow: 0 4px 16px rgba(56, 189, 248, 0.4); cursor: pointer; text-decoration: none;
   display: inline-flex; align-items: center; gap: 4px; z-index: 15;
 }
-.hv-3d-trigger:hover { background: #38bdf8; color: #000; }
+.hv-3d-trigger:hover { background: var(--ui-accent); color: #000; }
 
 .hv-hud-exif {
   position: absolute; top: 64px; right: 18px;

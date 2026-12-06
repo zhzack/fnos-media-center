@@ -149,7 +149,7 @@ async function handleRun3D() {
     <!-- Compute Nodes Section -->
     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
       <div>
-        <strong style="font-size: 15px; color: #f1f5f9;">🖥️ 外部 3D 算力节点管理</strong>
+        <strong style="font-size: 15px; color: var(--ui-text-strong);">🖥️ 外部 3D 算力节点管理</strong>
         <span class="meta" style="margin-left: 8px;">支持 Mac Apple Silicon / NVIDIA CUDA / AMD ROCm 多设备接入</span>
       </div>
       <button class="primary" @click="showAddNode = true">+ 接入新算力设备</button>
@@ -158,7 +158,7 @@ async function handleRun3D() {
     <div class="disk-grid">
       <div v-for="n in nodes" :key="n.node_id" class="disk-card">
         <div style="display: flex; justify-content: space-between; align-items: center;">
-          <strong style="color: #f1f5f9;">{{ n.name }}</strong>
+          <strong style="color: var(--ui-text-strong);">{{ n.name }}</strong>
           <span :class="['tag', n.status === 'ready' ? 'art' : (n.status === 'offline' ? '' : 'ro')]">
             {{ n.status }}
           </span>
@@ -203,7 +203,7 @@ async function handleRun3D() {
 
     <!-- Artifacts Gallery -->
     <div style="margin-top: 10px;">
-      <strong style="font-size: 15px; color: #f1f5f9; display: block; margin-bottom: 10px;">🧊 已生成 3D 与视频作品库</strong>
+      <strong style="font-size: 15px; color: var(--ui-text-strong); display: block; margin-bottom: 10px;">🧊 已生成 3D 与视频作品库</strong>
       <ArtifactsView @updated="emit('updated')" />
     </div>
 
@@ -238,14 +238,14 @@ async function handleRun3D() {
             <div>
               <div class="meta" style="margin-bottom: 4px;">macOS / Linux 终端运行（自动配公钥、建环境并回调注册到飞牛）：</div>
               <div style="display: flex; gap: 8px;">
-                <code style="flex: 1; background: #090d14; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); word-break: break-all;">{{ generatedCmds.bash_cmd }}</code>
+                <code style="flex: 1; background: var(--ui-bg); padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); word-break: break-all;">{{ generatedCmds.bash_cmd }}</code>
                 <button class="btn-sm" @click="copyCmd(generatedCmds.bash_cmd)">复制</button>
               </div>
             </div>
             <div>
               <div class="meta" style="margin-bottom: 4px;">Windows PowerShell 运行：</div>
               <div style="display: flex; gap: 8px;">
-                <code style="flex: 1; background: #090d14; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); word-break: break-all;">{{ generatedCmds.ps1_cmd }}</code>
+                <code style="flex: 1; background: var(--ui-bg); padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); word-break: break-all;">{{ generatedCmds.ps1_cmd }}</code>
                 <button class="btn-sm" @click="copyCmd(generatedCmds.ps1_cmd)">复制</button>
               </div>
             </div>
@@ -274,7 +274,7 @@ async function handleRun3D() {
           <button class="primary" :disabled="provisioning" @click="handleProvisionSsh">
             {{ provisioning ? '⏳ 正在连接并配置中...' : '🚀 立即连接并自动配置' }}
           </button>
-          <pre v-if="provisionLog" style="background: #060913; padding: 10px; border-radius: 8px; font-size: 12px; max-height: 220px; overflow: auto; white-space: pre-wrap;">{{ provisionLog }}</pre>
+          <pre v-if="provisionLog" style="background: var(--ui-bg-deep); padding: 10px; border-radius: 8px; font-size: 12px; max-height: 220px; overflow: auto; white-space: pre-wrap;">{{ provisionLog }}</pre>
         </div>
       </div>
     </div>

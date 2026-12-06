@@ -116,7 +116,7 @@ onBeforeUnmount(() => {
               <span class="tag" :style="{ color: statusBadge(t.status).color, borderColor: statusBadge(t.status).color }">
                 {{ statusBadge(t.status).text }}
               </span>
-              <strong style="color: #f8fafc;">{{ t.title }}</strong>
+              <strong style="color: var(--ui-text-bright);">{{ t.title }}</strong>
             </div>
 
             <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted);">
@@ -134,19 +134,19 @@ onBeforeUnmount(() => {
               style="height: 100%; transition: width 0.25s ease;"
               :style="{
                 width: `${t.status === 'done' ? 100 : t.progress_pct}%`,
-                background: t.status === 'error' ? '#f87171' : (t.status === 'done' ? '#34d399' : '#38bdf8'),
+                background: t.status === 'error' ? 'var(--ui-err)' : (t.status === 'done' ? 'var(--ui-ok)' : 'var(--ui-accent)'),
               }"
             ></div>
           </div>
 
-          <div style="font-size: 12px; color: #cbd5e1; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px;">
+          <div style="font-size: 12px; color: var(--ui-text-soft); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px;">
             <span>{{ t.error_msg || t.current_step }}</span>
             <span style="color: var(--muted); font-size: 11px;">
               {{ (t.finished_at || t.created_at).slice(0, 19).replace('T', ' ') }}
             </span>
           </div>
 
-          <div v-if="t.status === 'done' && Object.keys(t.result || {}).length" style="font-size: 12px; color: #a7f3d0; background: rgba(52,211,153,0.08); padding: 6px 10px; border-radius: 6px;">
+          <div v-if="t.status === 'done' && Object.keys(t.result || {}).length" style="font-size: 12px; color: var(--ui-ok-soft); background: rgba(52,211,153,0.08); padding: 6px 10px; border-radius: 6px;">
             结果摘要：
             <span v-if="t.result.added !== undefined">新增 {{ t.result.added }} · 更新 {{ t.result.updated }} · 清理 {{ t.result.pruned }} · 有效 {{ t.result.total_active }}</span>
             <span v-else-if="t.result.upserted !== undefined">共入库 {{ t.result.total_movies }} 部影视</span>
@@ -158,7 +158,7 @@ onBeforeUnmount(() => {
 
           <pre
             v-if="expandedLogs[t.task_id] && t.logs.length"
-            style="margin: 0; padding: 8px 10px; background: #070b12; border: 1px solid var(--border); border-radius: 6px; font-size: 11px; color: #94a3b8; max-height: 180px; overflow-y: auto; white-space: pre-wrap;"
+            style="margin: 0; padding: 8px 10px; background: var(--ui-bg-deep); border: 1px solid var(--border); border-radius: 6px; font-size: 11px; color: var(--ui-muted); max-height: 180px; overflow-y: auto; white-space: pre-wrap;"
           >{{ t.logs.join('\n') }}</pre>
         </div>
       </div>

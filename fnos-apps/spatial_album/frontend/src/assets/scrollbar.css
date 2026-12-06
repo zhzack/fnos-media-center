@@ -1,0 +1,83 @@
+/* 全项目统一滚动条规范
+ *
+ * 用法一（默认）：任意滚动容器自动生效，无需改代码，全局兜底统一深色细滚动条。
+ * 用法二（组件）：<ScrollArea direction="x" thin>...</ScrollArea>，已全局注册。
+ * 用法三（工具类）：class="sa-scroll sa-scroll--y sa-scroll--thin"
+ *
+ * 可调变量：在任意容器上覆盖 --sa-scrollbar-* 即可局部定制。
+ */
+/* 统一取 theme.css 的 --ui-scrollbar-* 令牌，局部仍可覆盖 --sa-scrollbar-* */
+:root {
+  --sa-scrollbar-size: var(--ui-scrollbar-size);
+  --sa-scrollbar-size-thin: var(--ui-scrollbar-size-thin);
+  --sa-scrollbar-track: var(--ui-scrollbar-track);
+  --sa-scrollbar-thumb: var(--ui-scrollbar-thumb);
+  --sa-scrollbar-thumb-hover: var(--ui-scrollbar-thumb-hover);
+  --sa-scrollbar-thumb-active: var(--ui-scrollbar-thumb-active);
+}
+
+/* Firefox / 标准属性 */
+*,
+*::before,
+*::after {
+  scrollbar-width: thin;
+  scrollbar-color: var(--sa-scrollbar-thumb) transparent;
+}
+
+/* Chromium / WebKit / Safari */
+*::-webkit-scrollbar {
+  width: var(--sa-scrollbar-size);
+  height: var(--sa-scrollbar-size);
+}
+*::-webkit-scrollbar-track {
+  background: var(--sa-scrollbar-track);
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--sa-scrollbar-thumb);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--sa-scrollbar-thumb-hover);
+  background-clip: padding-box;
+}
+*::-webkit-scrollbar-thumb:active {
+  background: var(--sa-scrollbar-thumb-active);
+  background-clip: padding-box;
+}
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* 可复用的滚动容器工具类 */
+.sa-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.sa-scroll--x {
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+}
+.sa-scroll--y {
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+.sa-scroll--both {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+/* 局部修饰 */
+.sa-scroll--thin {
+  --sa-scrollbar-size: var(--sa-scrollbar-size-thin);
+}
+.sa-scroll--hidden {
+  scrollbar-width: none;
+}
+.sa-scroll--hidden::-webkit-scrollbar {
+  display: none;
+}

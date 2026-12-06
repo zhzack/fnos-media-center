@@ -108,7 +108,7 @@ async function handleSubmit() {
       </div>
 
       <div style="display: flex; flex-direction: column; gap: 6px;">
-        <span style="font-size: 12px; color: #cbd5e1; font-weight: 600;">快捷选择已挂载硬盘 / 目标相册目录：</span>
+        <span style="font-size: 12px; color: var(--ui-text-soft); font-weight: 600;">快捷选择已挂载硬盘 / 目标相册目录：</span>
         <div style="display: flex; flex-wrap: wrap; gap: 6px;">
           <button
             v-for="l in libraries"

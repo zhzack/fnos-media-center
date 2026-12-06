@@ -345,7 +345,7 @@ async function open3dViewerForPhoto(p: Photo) {
 
       <label
         class="chk-lbl"
-        style="border: 1px solid rgba(248,113,113,0.35); padding: 4px 8px; border-radius: 8px; color: #fca5a5;"
+        style="border: 1px solid rgba(248,113,113,0.35); padding: 4px 8px; border-radius: 8px; color: var(--ui-err-soft);"
         :style="{ background: directPermanentDelete ? 'rgba(248,113,113,0.22)' : '' }"
       >
         <input v-model="directPermanentDelete" type="checkbox" />
@@ -395,7 +395,7 @@ async function open3dViewerForPhoto(p: Photo) {
           @click="handleCardClick(p, photos.indexOf(p))"
         >
           <div class="badges-tl">
-            <span v-if="p.media_kind === 'video'" class="tag" style="background: rgba(14, 165, 233, 0.88); color: #fff; border-color: #38bdf8;">
+            <span v-if="p.media_kind === 'video'" class="tag" style="background: rgba(14, 165, 233, 0.88); color: #fff; border-color: var(--ui-accent);">
               🎬 {{ formatDuration(p.duration_sec) || '视频' }}
             </span>
             <span v-if="p.has_live_photo" class="tag live">◉ LIVE</span>

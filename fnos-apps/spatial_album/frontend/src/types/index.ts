@@ -288,6 +288,7 @@ export interface RemoteJob3D {
 export interface AppSettings {
   http_proxy: string;
   tmdb_api_key: string;
+  javinfo_api_key: string;
   media_hub_url: string;
   default_hide_raw: boolean;
   auto_skip_movie_libs: boolean;

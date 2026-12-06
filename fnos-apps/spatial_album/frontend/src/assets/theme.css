@@ -1,0 +1,126 @@
+/**
+ * 全项目统一设计令牌（Design Tokens）
+ * 底层引用开源项目 Open Props (MIT) 的圆角 / 间距 / 字体 / 动效令牌，
+ * 项目语义色板在此集中定义；换肤只需改本文件。
+ *
+ * 加载顺序（见 main.ts）：
+ *   open-props → theme.css → styles.css → scrollbar.css
+ */
+:root {
+  /* ---------- 语义色板 ---------- */
+  --ui-bg: #090d14;
+  --ui-bg-deep: #05080f;
+  --ui-surface: #101724;
+  --ui-surface-2: #162032;
+  --ui-surface-3: #1e293b;
+  --ui-surface-sunken: #0c121e;
+  --ui-surface-deep: #0f172a;
+  --ui-surface-alt: #161f33;
+  --ui-border-alt: #2a3750;
+  --ui-purple: #a855f7;
+  --ui-purple-soft: #d8b4fe;
+  --ui-border: #1e293b;
+  --ui-border-strong: #334155;
+  --ui-text: #e2e8f0;
+  --ui-text-strong: #f1f5f9;
+  --ui-text-bright: #f8fafc;
+  --ui-text-soft: #cbd5e1;
+  --ui-muted: #94a3b8;
+  --ui-faint: #64748b;
+  --ui-inverse: #ffffff;
+  --ui-accent: #38bdf8;
+  --ui-accent-soft: #7dd3fc;
+  --ui-accent-strong: #0284c7;
+  --ui-accent-strong-hover: #0369a1;
+  --ui-accent-rgb: 56, 189, 248;
+  --ui-ok: #34d399;
+  --ui-ok-soft: #a7f3d0;
+  --ui-warn: #fbbf24;
+  --ui-warn-soft: #fde68a;
+  --ui-err: #f87171;
+  --ui-err-soft: #fca5a5;
+  --ui-err-bright: #fecaca;
+
+  /* ---------- 圆角 / 间距（复用 Open Props） ---------- */
+  --ui-radius-xs: var(--radius-1, 2px);
+  --ui-radius-sm: var(--radius-2, 5px);
+  --ui-radius-md: 8px;
+  --ui-radius-lg: 12px;
+  --ui-radius-pill: 999px;
+  --ui-space-1: var(--size-1, 4px);
+  --ui-space-2: var(--size-2, 8px);
+  --ui-space-3: var(--size-3, 16px);
+  --ui-space-4: var(--size-4, 20px);
+
+  /* ---------- 阴影 / 动效 / 字体 ---------- */
+  --ui-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35);
+  --ui-shadow-md: 0 12px 30px rgba(0, 0, 0, 0.55);
+  --ui-shadow-lg: 0 20px 50px rgba(0, 0, 0, 0.7);
+  --ui-ease: var(--ease-3, cubic-bezier(0.25, 0, 0.3, 1));
+  /* 复用 Open Props 的 system-ui 栈，并补齐中文回退 */
+  --ui-font: var(--font-system-ui, system-ui), "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+
+  /* ---------- 层级 ---------- */
+  --ui-z-header: 50;
+  --ui-z-float: 60;
+  --ui-z-modal: 100;
+  --ui-z-toast: 120;
+
+  /* ---------- 滚动条 ---------- */
+  --ui-scrollbar-size: 8px;
+  --ui-scrollbar-size-thin: 5px;
+  --ui-scrollbar-track: rgba(148, 163, 184, 0.08);
+  --ui-scrollbar-thumb: rgba(148, 163, 184, 0.32);
+  --ui-scrollbar-thumb-hover: rgba(56, 189, 248, 0.65);
+  --ui-scrollbar-thumb-active: rgba(56, 189, 248, 0.85);
+
+  /* ---------- 兼容别名：历史组件继续使用这些变量名 ---------- */
+  --bg: var(--ui-bg);
+  --surface: var(--ui-surface);
+  --surface2: var(--ui-surface-2);
+  --border: var(--ui-border);
+  --text: var(--ui-text);
+  --muted: var(--ui-muted);
+  --accent: var(--ui-accent);
+  --accent-rgb: var(--ui-accent-rgb);
+  --warn: var(--ui-warn);
+  --err: var(--ui-err);
+  --ok: var(--ui-ok);
+  --card-size: 178px;
+}
+
+/* ---------- 统一的基础视觉行为 ---------- */
+:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 1px;
+}
+
+/* ---------- 可复用基础类（新组件优先使用） ---------- */
+.ui-panel {
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+}
+.ui-panel-raised {
+  box-shadow: var(--ui-shadow-md);
+}
+.ui-panel-sunken {
+  background: var(--ui-surface-sunken);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+}
+.ui-divider {
+  height: 1px;
+  background: var(--ui-border);
+}
+.ui-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ui-text-strong);
+}
+.ui-subtitle {
+  font-size: 12px;
+  color: var(--ui-muted);
+}
+.ui-muted { color: var(--ui-muted); }
+.ui-accent { color: var(--ui-accent); }

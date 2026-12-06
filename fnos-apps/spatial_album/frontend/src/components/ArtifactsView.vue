@@ -149,12 +149,12 @@ function getVideoUrl(a: Artifact): string | null {
 
         <!-- Download Files -->
         <div>
-          <h4 style="font-size: 13px; margin-bottom: 6px; color: #f1f5f9;">产物文件列表：</h4>
+          <h4 style="font-size: 13px; margin-bottom: 6px; color: var(--ui-text-strong);">产物文件列表：</h4>
           <div style="display: flex; flex-direction: column; gap: 6px;">
             <div
               v-for="f in selectedArtifact.files"
               :key="f.rel_path"
-              style="display: flex; align-items: center; justify-content: space-between; background: #0c121e; padding: 8px 12px; border-radius: 6px; border: 1px solid var(--border);"
+              style="display: flex; align-items: center; justify-content: space-between; background: var(--ui-surface-sunken); padding: 8px 12px; border-radius: 6px; border: 1px solid var(--border);"
             >
               <span style="font-size: 12px; font-family: monospace;">{{ f.filename }} ({{ formatBytes(f.size_bytes) }})</span>
               <a :href="`${f.url}?download=1`" :download="f.filename" style="color: var(--accent); font-size: 12px; text-decoration: none;">

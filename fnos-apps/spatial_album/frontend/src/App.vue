@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import HeaderNav from './components/HeaderNav.vue';
 import PhotoBrowser from './components/PhotoBrowser.vue';
 import MoviesWallView from './components/MoviesWallView.vue';
@@ -18,7 +18,40 @@ import type { Stats, DuplicateSummary, Photo } from './types';
 
 const { loadAppSettings } = useSettings();
 
-const activeTab = ref('photos');
+const VALID_TABS = ['photos', 'videos', 'movies', 'hub', 'studio3d', 'duplicates', 'trash', 'settings'];
+const ACTIVE_TAB_KEY = 'spatial_album_active_tab';
+
+function tabFromHash(): string {
+  return window.location.hash.replace(/^#\/?/, '').split(/[?&]/)[0];
+}
+
+function initialTab(): string {
+  let stored = '';
+  try {
+    stored = localStorage.getItem(ACTIVE_TAB_KEY) || '';
+  } catch {}
+  const candidate = tabFromHash() || stored;
+  return VALID_TABS.includes(candidate) ? candidate : 'photos';
+}
+
+function syncTabState(tab: string) {
+  try {
+    localStorage.setItem(ACTIVE_TAB_KEY, tab);
+  } catch {}
+  const hash = `#/${tab}`;
+  if (window.location.hash !== hash) {
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${hash}`);
+  }
+}
+
+function onHashChange() {
+  const tab = tabFromHash();
+  if (VALID_TABS.includes(tab) && tab !== activeTab.value) {
+    activeTab.value = tab;
+  }
+}
+
+const activeTab = ref(initialTab());
 const stats = ref<Stats | null>(null);
 const dupSummary = ref<DuplicateSummary | null>(null);
 const showHelp = ref(false);
@@ -50,9 +83,17 @@ async function refreshStats() {
   } catch {}
 }
 
+watch(activeTab, syncTabState);
+
 onMounted(() => {
+  syncTabState(activeTab.value);
+  window.addEventListener('hashchange', onHashChange);
   loadAppSettings();
   refreshStats();
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('hashchange', onHashChange);
 });
 
 function handleOpenPhoto(photo: Photo, allPhotos: Photo[], index: number) {

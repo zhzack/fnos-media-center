@@ -73,7 +73,7 @@ function handleSelectCurrent(addNow = false) {
 
       <div v-if="error" style="color: var(--err); font-size: 12px;">{{ error }}</div>
 
-      <div style="min-height: 240px; max-height: 380px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; background: #0c121e; padding: 6px;">
+      <div style="min-height: 240px; max-height: 380px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--ui-surface-sunken); padding: 6px;">
         <div v-if="loading" style="padding: 24px; text-align: center; color: var(--muted);">正在读取目录...</div>
         <div v-else>
           <div
@@ -93,7 +93,7 @@ function handleSelectCurrent(addNow = false) {
           >
             <div style="display: flex; align-items: center; gap: 8px; overflow: hidden; text-overflow: ellipsis;">
               <span>{{ f.is_disk_root ? '💾' : '📁' }}</span>
-              <span style="color: #f1f5f9; font-weight: 500;">{{ f.name }}</span>
+              <span style="color: var(--ui-text-strong); font-weight: 500;">{{ f.name }}</span>
             </div>
             <span v-if="f.has_children" style="color: var(--muted); font-size: 11px;">下级目录 &gt;</span>
           </div>

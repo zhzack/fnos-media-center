@@ -22,6 +22,7 @@ export const DEFAULT_SHORTCUTS: Record<string, string> = {
 const appSettings = ref<AppSettings>({
   http_proxy: 'http://127.0.0.1:7897',
   tmdb_api_key: '',
+  javinfo_api_key: '',
   media_hub_url: 'http://127.0.0.1:8090',
   default_hide_raw: true,
   auto_skip_movie_libs: true,

@@ -209,18 +209,18 @@ function computeSelectedBytes() {
             <span
               v-if="grp.kind === 'exact'"
               class="tag art"
-              style="background: rgba(56,189,248,0.18); border-color: #38bdf8; color: #7dd3fc;"
+              style="background: rgba(56,189,248,0.18); border-color: var(--ui-accent); color: var(--ui-accent-soft);"
             >
               MD5 完全一致
             </span>
             <span
               v-else-if="grp.kind === 'name_copy'"
               class="tag raw"
-              style="background: rgba(251,191,36,0.15); border-color: #fbbf24; color: #fde68a;"
+              style="background: rgba(251,191,36,0.15); border-color: var(--ui-warn); color: var(--ui-warn-soft);"
             >
               衍生副本命名
             </span>
-            <span v-else class="tag" style="background: rgba(168,85,247,0.18); border-color: #a855f7; color: #d8b4fe;">
+            <span v-else class="tag" style="background: rgba(168,85,247,0.18); border-color: var(--ui-purple); color: var(--ui-purple-soft);">
               内容相同+副本
             </span>
 

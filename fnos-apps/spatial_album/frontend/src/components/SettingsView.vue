@@ -204,7 +204,7 @@ async function triggerBatchJavOrganize() {
   <div class="pane">
     <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
       <div>
-        <h2 style="margin: 0; font-size: 18px; color: #f8fafc;">⚙️ 系统设置 · 播放偏好 · 存储挂载与规则</h2>
+        <h2 style="margin: 0; font-size: 18px; color: var(--ui-text-bright);">⚙️ 系统设置 · 播放偏好 · 存储挂载与规则</h2>
         <div style="font-size: 12px; color: var(--muted); margin-top: 2px;">
           所有播放习惯、快捷键、Live 图行为、网络代理、刮削规则与磁盘挂载统一在此配置
         </div>
@@ -236,7 +236,7 @@ async function triggerBatchJavOrganize() {
     <!-- SubTab 1: Playback, Live Photo & Shortcut Preferences -->
     <div v-if="subTab === 'playback'" style="display: flex; flex-direction: column; gap: 12px;">
       <div class="row-card" style="flex-direction: column; align-items: stretch; gap: 12px;">
-        <strong style="color: #f1f5f9;">🎞️ 看图器与视频播放默认行为</strong>
+        <strong style="color: var(--ui-text-strong);">🎞️ 看图器与视频播放默认行为</strong>
 
         <div style="display: flex; flex-wrap: wrap; gap: 18px;">
           <label class="chk-lbl">
@@ -295,7 +295,7 @@ async function triggerBatchJavOrganize() {
       <div class="row-card" style="flex-direction: column; align-items: stretch; gap: 12px;">
         <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
           <div style="display: flex; align-items: center; gap: 12px;">
-            <strong style="color: #f1f5f9;">⌨️ 视频播放全局快捷键配置</strong>
+            <strong style="color: var(--ui-text-strong);">⌨️ 视频播放全局快捷键配置</strong>
             <label class="chk-lbl">
               <input v-model="appSettings.enable_video_shortcuts" type="checkbox" />
               <span>启用播放器键盘快捷键</span>
@@ -311,7 +311,7 @@ async function triggerBatchJavOrganize() {
             class="row-card"
             style="padding: 8px 10px; background: var(--surface2);"
           >
-            <span style="font-size: 12px; color: #cbd5e1;">{{ labelText }}</span>
+            <span style="font-size: 12px; color: var(--ui-text-soft);">{{ labelText }}</span>
             <button
               class="btn-sm"
               style="min-width: 76px; font-family: monospace;"
@@ -329,7 +329,7 @@ async function triggerBatchJavOrganize() {
 
     <!-- SubTab 2: Scraper & Proxy & Isolation Rules -->
     <div v-if="subTab === 'scraper'" class="row-card" style="flex-direction: column; align-items: stretch; gap: 12px;">
-      <strong style="color: #f1f5f9;">🌐 网络代理、刮削数据源与目录隔离规则</strong>
+      <strong style="color: var(--ui-text-strong);">🌐 网络代理、刮削数据源与目录隔离规则</strong>
       <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px;">
         <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted);">
           <span>Clash / HTTP 代理地址 (用于 TMDB / R18.dev / Jikan / DMM)</span>
@@ -338,6 +338,17 @@ async function triggerBatchJavOrganize() {
         <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted);">
           <span>TMDB API Key</span>
           <input v-model="appSettings.tmdb_api_key" type="text" placeholder="TMDB v3 API Key" />
+        </label>
+        <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted);">
+          <span>javinfo.dev API Key（JAV 番号刮削，优先于 R18/DMM）</span>
+          <input v-model="appSettings.javinfo_api_key" type="text" placeholder="x-javinfo-key，留空则跳过该源" />
+          <span style="font-size: 11px; color: var(--muted);">
+            在
+            <a href="https://javinfo.dev" target="_blank" rel="noreferrer" style="color: var(--ui-accent-soft);">javinfo.dev</a>
+            注册后到
+            <a href="https://app.javinfo.dev" target="_blank" rel="noreferrer" style="color: var(--ui-accent-soft);">app.javinfo.dev</a>
+            取 Key（按次计费，约 $0.0008/次，未命中不收费）
+          </span>
         </label>
         <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted);">
           <span>Media Hub 搜片下载服务地址</span>
@@ -369,7 +380,7 @@ async function triggerBatchJavOrganize() {
       <!-- Quick Subfolder Category Assignment for Photo & Movie -->
       <div class="row-card" style="flex-direction: column; align-items: stretch; gap: 10px;">
         <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
-          <strong style="color: #f1f5f9;">📷 相册大类子目录归档管理 ({{ photoLibs.length }})</strong>
+          <strong style="color: var(--ui-text-strong);">📷 相册大类子目录归档管理 ({{ photoLibs.length }})</strong>
           <div style="display: flex; gap: 8px; align-items: center;">
             <select v-model="pickerSourceKind">
               <option value="phone">📱 手机备份</option>
@@ -399,7 +410,7 @@ async function triggerBatchJavOrganize() {
               <span class="tag" style="margin-right: 8px;">
                 {{ l.source_kind === 'phone' ? '📱 手机备份' : (l.source_kind === 'camera' ? '📷 相机拍摄' : '🖼️ 一般相册') }}
               </span>
-              <strong style="color: #f1f5f9;">{{ l.label }}</strong>
+              <strong style="color: var(--ui-text-strong);">{{ l.label }}</strong>
               <div style="font-size: 12px; color: var(--muted);">{{ l.root_path }}</div>
             </div>
             <button class="btn-sm" @click="startEditPhotoLib(l)">✏️ 修改配置</button>
@@ -409,7 +420,7 @@ async function triggerBatchJavOrganize() {
 
       <div class="row-card" style="flex-direction: column; align-items: stretch; gap: 10px;">
         <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
-          <strong style="color: #f1f5f9;">🍿 影视大类子目录归档管理 ({{ movieLibs.length }})</strong>
+          <strong style="color: var(--ui-text-strong);">🍿 影视大类子目录归档管理 ({{ movieLibs.length }})</strong>
           <div style="display: flex; gap: 8px; align-items: center;">
             <select v-model="pickerCategory">
               <option value="movie">🎥 电影</option>
@@ -441,7 +452,7 @@ async function triggerBatchJavOrganize() {
               <span class="tag" style="margin-right: 8px;">
                 {{ m.category === 'series' ? '📺 剧集' : (m.category === 'anime' ? '🌸 动漫' : (m.category === 'jav' ? '🔞 JAV' : '🎥 电影')) }}
               </span>
-              <strong style="color: #f1f5f9;">{{ m.label }}</strong>
+              <strong style="color: var(--ui-text-strong);">{{ m.label }}</strong>
               <span class="pill" style="margin-left: 8px;">{{ m.movie_count }} 部</span>
               <div style="font-size: 12px; color: var(--muted);">{{ m.root_path }}</div>
             </div>
@@ -453,7 +464,7 @@ async function triggerBatchJavOrganize() {
 
     <!-- SubTab 4: Quick Batch Background Tasks -->
     <div v-if="subTab === 'tasks'" class="row-card" style="flex-direction: column; align-items: stretch; gap: 10px;">
-      <strong style="color: #f1f5f9;">🚀 后台批量任务与整理</strong>
+      <strong style="color: var(--ui-text-strong);">🚀 后台批量任务与整理</strong>
       <div style="display: flex; gap: 10px; flex-wrap: wrap;">
         <button class="btn-sm" @click="triggerAlbumScanTask">📷 后台扫描相册图库</button>
         <button class="btn-sm" @click="triggerMovieScanTask">🎬 后台扫描影视库</button>
