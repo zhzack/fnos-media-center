@@ -52,7 +52,7 @@ DOCKER_IMAGE = "alpine:3.19"
 # 用「向上查找」代替 `APP_DIR.parents[1]`，因为后者把目录层数当成契约：
 # 一旦包从 fnos-apps/spatial_album 移到 apps/album（多一层或少一层），
 # parents[1] 会静默指向错误位置，表现为「部署成功但 nas_config 读不到」。
-_LAB_MARKERS = ("pyproject.toml", "fnos-apps")
+_LAB_MARKERS = ("pyproject.toml", "AGENTS.md")
 
 
 # ---------------------------------------------------------------- 基础工具
@@ -261,18 +261,50 @@ def local_modules() -> list[Path]:
     return mods
 
 
+def local_shared_packages() -> dict[str, list[Path]]:
+    """收集需随相册后端一起同步到 REMOTE_APP/server/ 的共享包（media_core / media_clients）。"""
+    pkg_root = lab_root() / "packages"
+    out: dict[str, list[Path]] = {}
+    for pkg in ("media_core", "media_clients"):
+        pkg_dir = pkg_root / pkg
+        files = sorted(p for p in pkg_dir.glob("*.py") if p.is_file())
+        if not files:
+            fail(f"共享包目录为空：{pkg_dir}")
+        empty = [p.name for p in files if p.stat().st_size == 0]
+        if empty:
+            fail(f"共享包 {pkg} 存在空模块，拒绝发布：{', '.join(empty)}")
+        out[pkg] = files
+    return out
+
+
 def upload(keep: list[Path], mods: list[Path]) -> None:
     log("upload", f"静态资源 {len(keep) + 1} 个 → {REMOTE_STATIC}")
     targets = [STATIC_DIR / "index.html", *keep]
     for p in targets:
         scp_down_up([p], "/tmp/")
 
-    log("upload", f"后端 {len(mods)} 个 .py → {REMOTE_SERVER}（目录枚举）")
+    shared_pkgs = local_shared_packages()
+    shared_count = sum(len(v) for v in shared_pkgs.values())
+    log("upload", f"后端 {len(mods)} 个 .py → {REMOTE_SERVER}，共享包 {shared_count} 个 .py → {REMOTE_APP}/server/")
     for p in mods:
         scp_down_up([p], "/tmp/")
 
     names_py = " ".join(p.name for p in mods)
     names_static = " ".join(p.name for p in targets)
+    pkg_cmds: list[str] = []
+    pkg_tmp_files: list[str] = []
+    for pkg, files in shared_pkgs.items():
+        remote_pkg = f"{REMOTE_APP}/server/{pkg}"
+        pkg_cmds.append(f"mkdir -p {remote_pkg}")
+        for p in files:
+            tmp_name = f"_pkg_{pkg}__{p.name}"
+            scp_down_up([p], f"/tmp/{tmp_name}")
+            pkg_tmp_files.append(tmp_name)
+            pkg_cmds.append(f"cp -f \"/tmp/{tmp_name}\" \"{remote_pkg}/{p.name}\"")
+        pkg_cmds.append(f"chmod 0664 {remote_pkg}/*.py")
+
+    pkg_shell = "; ".join(pkg_cmds)
+    rm_tmp = " ".join(pkg_tmp_files)
     root_sh(
         f"set -e; "
         f"cd /tmp; "
@@ -282,8 +314,9 @@ def upload(keep: list[Path], mods: list[Path]) -> None:
         f"  else cp -f \"$f\" {REMOTE_STATIC}/assets/; fi; "
         f"done; "
         f"for f in {names_py}; do cp -f \"$f\" {REMOTE_SERVER}/; done; "
+        f"{pkg_shell}; "
         f"chmod 0664 {REMOTE_STATIC}/index.html {REMOTE_STATIC}/assets/* {REMOTE_SERVER}/*.py; "
-        f"rm -f {names_static} {names_py} /tmp/index-*.js /tmp/index-*.css /tmp/es-*.js; "
+        f"rm -f {names_static} {names_py} {rm_tmp} /tmp/index-*.js /tmp/index-*.css /tmp/es-*.js; "
         f"echo uploaded"
     )
 
@@ -291,6 +324,23 @@ def upload(keep: list[Path], mods: list[Path]) -> None:
 def remote_module_names() -> set[str]:
     out = root_sh(f"cd {REMOTE_SERVER} && ls -1 *.py 2>/dev/null")
     return {ln.strip() for ln in out.splitlines() if ln.strip().endswith(".py")}
+
+
+def compare_shared_packages(*, strict: bool = True) -> None:
+    """比对本地 packages/media_* 与远端 REMOTE_APP/server/media_* 的文件集合。"""
+    step = "verify" if strict else "check"
+    for pkg, files in local_shared_packages().items():
+        local = {p.name for p in files}
+        out = root_sh(f"cd {REMOTE_APP}/server/{pkg} 2>/dev/null && ls -1 *.py 2>/dev/null || true")
+        remote = {ln.strip() for ln in out.splitlines() if ln.strip().endswith(".py")}
+        missing = sorted(local - remote)
+        if missing:
+            msg = f"远端共享包 {pkg} 缺少模块：{missing}（本地 {len(local)} / 远端 {len(remote)}）"
+            if strict:
+                fail(msg)
+            log(step, "待上传 —— " + msg)
+        else:
+            log(step, f"共享包 {pkg} 一致：{len(local)} 个（本地 = 远端）")
 
 
 def compare_modules(mods: list[Path], *, strict: bool = True) -> None:
@@ -441,6 +491,7 @@ def main() -> None:
 
     if args.check_only:
         compare_modules(mods, strict=False)
+        compare_shared_packages(strict=False)
         verify_remote_import()
         log("check", "只读检查完成：未上传、未改版本号、未重启")
         return
@@ -462,6 +513,7 @@ def main() -> None:
                        + ("…" if len(pruned) > 4 else ""))
     upload(keep, mods)
     compare_modules(mods)
+    compare_shared_packages(strict=True)
     stale = cleanup_remote_assets(keep)
     log("cleanup", f"远端清理过期资源 {len(stale)} 个" if stale else "远端无过期资源")
 

@@ -50,7 +50,7 @@ DOCKER_IMAGE = "alpine:3.19"
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8"]
 
 # 同步范围：目录里有什么就传什么（与相册的白名单相反，这里没有「注册」这一步）
-SYNC_DIRS = ("src/spatial_lab", "viewer")
+SYNC_DIRS = ("src/spatial_lab", "packages/media_core", "packages/media_clients", "viewer")
 SKIP_DIRS = {"__pycache__", ".pytest_cache"}
 SKIP_SUFFIX = {".pyc", ".pyo"}
 

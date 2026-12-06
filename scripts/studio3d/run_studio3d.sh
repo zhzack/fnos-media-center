@@ -12,6 +12,8 @@ set -eu
 
 APP_ROOT="${SPATIAL_LAB_ROOT:-/vol1/@appdata/spatial-3d-lab}"
 SRC_DIR="${APP_ROOT}/src"
+PKG_DIR="${APP_ROOT}/packages"
+PY_PATH="${SRC_DIR}:${PKG_DIR}"
 PY="${SPATIAL_LAB_PYTHON:-/vol1/@appdata/spatial_album/.venv/bin/python}"
 VIEWER="${APP_ROOT}/viewer/index.html"
 # 用 mktemp 而不是固定路径：服务以 root 跑、手工排查常以普通用户跑，
@@ -40,8 +42,8 @@ if [ ! -f "${VIEWER}" ]; then
     log "WARN 缺少 ${VIEWER}：工作台首页会 404，API 仍可用"
 fi
 
-if ! PYTHONPATH="${SRC_DIR}" "${PY}" -c 'import spatial_lab.api_app' 2>"${ERR_FILE}"; then
-    log "FATAL 模块导入失败（PYTHONPATH=${SRC_DIR}）："
+if ! PYTHONPATH="${PY_PATH}" "${PY}" -c 'import spatial_lab.api_app' 2>"${ERR_FILE}"; then
+    log "FATAL 模块导入失败（PYTHONPATH=${PY_PATH}）："
     [ "${ERR_FILE}" = /dev/null ] || sed 's/^/       /' "${ERR_FILE}" >&2
     exit 78
 fi
@@ -49,4 +51,4 @@ fi
 
 log "自检通过，启动 uvicorn：port=${SPATIAL_LAB_PORT:-8765}"
 
-exec env PYTHONPATH="${SRC_DIR}" "${PY}" -m spatial_lab.api_app
+exec env PYTHONPATH="${PY_PATH}" "${PY}" -m spatial_lab.api_app
