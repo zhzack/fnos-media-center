@@ -379,12 +379,30 @@ CI 落地后基线：**40 passed / 3 skipped / 1 xfailed**（无构建产物时 
 
 ### M7a 纯搬迁（1 人日，可提前到 M2 之后）
 
-- [ ] 按 §4.3 执行 `git mv`，包名不变、包内结构不变。
-- [ ] 改 `deploy.py` 的路径常量（若 M3.5 已做显式推导，此处应为零改动）。
-- [ ] 改 systemd unit 的 `PYTHONPATH`（`/vol1/@appdata/spatial-3d-lab/src` 不受影响，但要确认 `WorkingDirectory`）。
-- [ ] 改 README/文档中的路径引用。
+- [x] 按 §4.3 执行 `git mv`，包名不变、包内结构不变。
+- [x] 改 `deploy.py` 的路径常量（若 M3.5 已做显式推导，此处应为零改动）。
+- [x] 改 systemd unit 的 `PYTHONPATH`（`/vol1/@appdata/spatial-3d-lab/src` 不受影响，但要确认 `WorkingDirectory`）。
+- [x] 改 README/文档中的路径引用。
 
 验收：`git diff --stat -M` 全是 rename；测试结果与 M0 基线逐字一致；`curl :8765` 与 `:8810` 均 200。
+
+**执行记录（2026-12-06）**
+
+| 项 | 结果 |
+|---|---|
+| 搬迁规模 | 133 个 rename（132×R100 + `deploy.py` R098，后者只改注释） |
+| `deploy.py` | **零逻辑改动**，只改注释——`lab_root()` 在 M3.5 已改为向上查找 `pyproject.toml` + `AGENTS.md` |
+| systemd unit | 未改。`run_studio3d.sh` 的 `APP_ROOT` 是 NAS 绝对路径（`/vol1/@appdata/spatial-3d-lab`），与仓库结构无关 |
+| 基线 | 83 passed / 3 skipped / 1 xfailed（搬迁前 82/3/1，多的 1 条是新加的远端布局用例）；模拟 CI 82/4/1 |
+| 静态检查 | check_doc_links 49 条全通；check_schema_registry 5 域 16 表；ruff F821 全通 |
+| 部署干跑 | 相册 17 模块 + 共享包 8 个，远端 import 通过；3D 同步清单 25 文件，落点 `src/` + `packages/` + `viewer/` |
+
+**两个计划外发现**
+
+1. **`SYNC_DIRS` 不能直接改路径。** `deploy_studio3d.py` 原本用 `p.relative_to(REPO_ROOT)` 当归档内路径，搬迁后照搬会让源码落到 `REMOTE_ROOT/apps/studio3d/src/...`，而 `run_studio3d.sh` 的 `PYTHONPATH=src:packages` 找不到——**md5 校验、备份、重启全都"成功"，服务起来 ModuleNotFoundError**。改为 `(仓库内源, 归档内落点)` 二元组，并加用例 `test_studio3d_payload_keeps_remote_layout_out_of_repo_structure` 钉住。
+2. **8765 线上仍是 M4 之前的代码。** `deploy_studio3d.py --check` 报 `nas_adapter.py` 与两个共享包在远端缺失。M4/M5/M6 只部署过 8810，3D 侧从未同步。M7a 部署时会一并带上（会重启 8765）。
+
+**仍未消除的层数耦合（留给 M7b）**：`api_app.main()` 在没设 `SPATIAL_LAB_ROOT` 时用 `parents[2]` 反推项目根；`run_studio3d.sh` 自己算 `APP_ROOT` 但没导出。两边当前都指向正确位置（仓库内是 `apps/studio3d/`，NAS 上是 `REMOTE_ROOT`），但都是层数巧合。修法：`run_studio3d.sh` 的 `exec env` 加上 `SPATIAL_LAB_ROOT="${APP_ROOT}"`。
 
 ### M7b 内部重排（2–3 人日，最后）
 
