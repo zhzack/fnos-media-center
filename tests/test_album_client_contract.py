@@ -247,3 +247,36 @@ def test_health_degrades_instead_of_raising(tmp_path: Path) -> None:
     assert payload["configured"] is True
     assert payload["reachable"] is False
     assert "error" in payload
+
+
+def test_nas_adapter_routes_all_reads_via_album_api(
+    album_app: TestClient,
+    client: RemoteAlbumClient,
+    tmp_path: Path,
+) -> None:
+    """开启 album_api 时，status/albums/locations/timeline/photos/browse 都走 8810 HTTP，不碰直连。"""
+    from spatial_lab.nas_adapter import NasPhotoAdapter
+
+    class _FailLegacy:
+        def __getattr__(self, name: str):
+            raise AssertionError(f"启用 album_api 后不应再调用 legacy_manager.{name}")
+
+    adapter = NasPhotoAdapter(client, _FailLegacy())
+    assert adapter.is_album_api_enabled() is True
+    assert adapter.get_status()["mode"] == "album_api"
+    albums = adapter.list_albums()
+    assert albums["status"]["mode"] == "album_api"
+    assert len(albums["albums"]) >= 1
+    locs = adapter.list_locations()
+    assert locs["unknown_count"] == 2
+    assert isinstance(locs["locations"], list)
+    assert adapter.get_timeline()["mode"] == "album_api"
+    photos = adapter.list_photos(limit=10)
+    assert photos["mode"] == "album_api"
+    browsed = adapter.browse(limit=10)
+    assert browsed["mode"] == "album_api"
+    assert len(browsed["photos"]) == len(photos["photos"])
+    assert adapter.refresh_accessibility()["mode"] == "album_api"
+    kind, content = adapter.fetch_thumbnail(photos["photos"][0]["ref"])
+    assert kind == "bytes"
+    assert bytes(content).startswith(b"\xff\xd8")

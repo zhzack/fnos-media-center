@@ -217,32 +217,12 @@ def create_api_app(
 
     # --- Standalone fnOS Album App API Integration & Legacy SMB fallback ---
 
-    def _album_api_enabled() -> bool:
-        return bool(manager.album_client.load_config().base_url)
+    from spatial_lab.nas_adapter import NasPhotoAdapter
+
+    nas_adapter = NasPhotoAdapter(manager.album_client, manager.nas_manager)
 
     def _build_nas_status() -> dict[str, object]:
-        if _album_api_enabled():
-            h = manager.album_client.health()
-            stats = h.get("stats") or {}
-            return {
-                "mode": "album_api",
-                "configured": True,
-                "reachable": bool(h.get("reachable")),
-                "album_api_url": h.get("base_url", ""),
-                "auto_publish": bool(h.get("auto_publish", True)),
-                "stats": stats,
-                "error": h.get("error"),
-                "roots": [],
-                "album_index": {
-                    "synced": bool(h.get("reachable")),
-                    "photo_count": stats.get("active_photos", 0),
-                    "paired_raw_hidden": stats.get("paired_raw_hidden", 0),
-                    "model_3d_count": stats.get("model_3d_count", 0),
-                    "video_export_count": stats.get("video_export_count", 0),
-                },
-            }
-        legacy = manager.nas_manager.get_status()
-        return {"mode": "legacy_smb", **legacy}
+        return nas_adapter.get_status()
 
     @app.get("/api/album/config")
     def album_api_status() -> dict[str, object]:
@@ -321,7 +301,7 @@ def create_api_app(
         offset: int = Query(default=0, ge=0),
     ) -> dict[str, object]:
         try:
-            return manager.nas_manager.browse_folder(
+            return nas_adapter.browse(
                 root_id=root_id,
                 rel_path=rel_path,
                 query=query,
@@ -334,35 +314,28 @@ def create_api_app(
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"浏览飞牛相册失败: {exc}") from exc
 
     @app.get("/api/nas/albums")
     def nas_albums(hide_paired_raw: bool = True) -> dict[str, object]:
-        st = _build_nas_status()
-        if _album_api_enabled():
-            try:
-                res = manager.album_client.list_albums(hide_paired_raw=hide_paired_raw)
-                return {"status": st, **res}
-            except Exception as exc:
-                raise HTTPException(status_code=502, detail=f"获取飞牛相册列表失败: {exc}") from exc
-        return {
-            "status": st,
-            "albums": manager.nas_manager.list_albums(),
-        }
+        try:
+            return nas_adapter.list_albums(hide_paired_raw=hide_paired_raw)
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"获取飞牛相册列表失败: {exc}") from exc
 
     @app.get("/api/nas/locations")
     def nas_locations(
         album_id: str | None = None,
         hide_paired_raw: bool = True,
     ) -> dict[str, object]:
-        if _album_api_enabled():
-            try:
-                return manager.album_client.list_locations(
-                    album_id=(album_id or "all"),
-                    hide_paired_raw=hide_paired_raw,
-                )
-            except Exception as exc:
-                raise HTTPException(status_code=502, detail=f"获取飞牛相册位置分类失败: {exc}") from exc
-        return {"total_with_location": 0, "unknown_count": 0, "locations": []}
+        try:
+            return nas_adapter.list_locations(
+                album_id=album_id,
+                hide_paired_raw=hide_paired_raw,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"获取飞牛相册位置分类失败: {exc}") from exc
 
     @app.get("/api/nas/timeline")
     def nas_timeline(
@@ -372,25 +345,16 @@ def create_api_app(
         only_accessible: bool = True,
         hide_paired_raw: bool = True,
     ) -> dict[str, object]:
-        if _album_api_enabled():
-            try:
-                res = manager.album_client.get_timeline(
-                    album_id=(album_id or "all"),
-                    location=location,
-                    query=query,
-                    hide_paired_raw=hide_paired_raw,
-                )
-                res.setdefault("synced", True)
-                res["mode"] = "album_api"
-                return res
-            except Exception as exc:
-                raise HTTPException(status_code=502, detail=f"获取飞牛时间轴失败: {exc}") from exc
-        legacy_album_id = int(album_id) if album_id and album_id.isdigit() else None
-        return manager.nas_manager.list_timeline_buckets(
-            album_id=legacy_album_id,
-            query=query,
-            only_accessible=only_accessible,
-        )
+        try:
+            return nas_adapter.get_timeline(
+                album_id=album_id,
+                location=location,
+                query=query,
+                only_accessible=only_accessible,
+                hide_paired_raw=hide_paired_raw,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"获取飞牛时间轴失败: {exc}") from exc
 
     @app.get("/api/nas/photos")
     def nas_album_photos(
@@ -405,38 +369,25 @@ def create_api_app(
         limit: int = Query(default=60, ge=1, le=200),
         offset: int = Query(default=0, ge=0),
     ) -> dict[str, object]:
-        if _album_api_enabled():
-            try:
-                res = manager.album_client.list_photos(
-                    album_id=(album_id or "all"),
-                    year_month=year_month,
-                    photo_day=photo_day,
-                    location=location,
-                    query=query,
-                    hide_paired_raw=hide_paired_raw,
-                    only_with_3d=only_with_3d,
-                    offset=offset,
-                    limit=limit,
-                )
-                res.setdefault("synced", True)
-                res["mode"] = "album_api"
-                return res
-            except Exception as exc:
-                raise HTTPException(status_code=502, detail=f"读取飞牛相册照片失败: {exc}") from exc
-        legacy_album_id = int(album_id) if album_id and album_id.isdigit() else None
-        return manager.nas_manager.list_album_photos(
-            album_id=legacy_album_id,
-            year_month=year_month,
-            photo_day=photo_day,
-            query=query,
-            only_accessible=only_accessible,
-            limit=limit,
-            offset=offset,
-        )
+        try:
+            return nas_adapter.list_photos(
+                album_id=album_id,
+                year_month=year_month,
+                photo_day=photo_day,
+                location=location,
+                query=query,
+                only_accessible=only_accessible,
+                hide_paired_raw=hide_paired_raw,
+                only_with_3d=only_with_3d,
+                limit=limit,
+                offset=offset,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"读取飞牛相册照片失败: {exc}") from exc
 
     @app.post("/api/nas/refresh-accessibility")
     def nas_refresh_accessibility() -> dict[str, object]:
-        return {"result": manager.nas_manager.refresh_album_accessibility()}
+        return nas_adapter.refresh_accessibility()
 
     @app.post("/api/nas/sync-albums")
     def nas_sync_albums(req: NasSyncAlbumsRequest) -> dict[str, object]:
@@ -459,24 +410,20 @@ def create_api_app(
 
     @app.get("/api/nas/thumbnail")
     def nas_thumbnail(ref: str, max_edge: int = Query(default=384, ge=64, le=1024)) -> Response:
-        if ref.startswith("album:"):
-            try:
-                pid = int(ref.split(":", 1)[1])
-                img_bytes = manager.album_client.fetch_thumbnail_bytes(pid, max_edge=max_edge)
-                return Response(content=img_bytes, media_type="image/jpeg")
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            except Exception as exc:
-                raise HTTPException(status_code=502, detail=f"获取相册缩略图失败: {exc}") from exc
         try:
-            thumb_path = manager.nas_manager.get_or_create_thumbnail(ref, max_edge=max_edge)
-            return FileResponse(thumb_path, media_type="image/jpeg")
+            kind, data = nas_adapter.fetch_thumbnail(ref, max_edge=max_edge)
+            if kind == "bytes":
+                return Response(content=data, media_type="image/jpeg")  # type: ignore[arg-type]
+            return FileResponse(data, media_type="image/jpeg")  # type: ignore[arg-type]
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         except (KeyError, FileNotFoundError) as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            status_code = 502 if ref.startswith("album:") else 400
+            raise HTTPException(status_code=status_code, detail=f"获取缩略图失败: {exc}") from exc
 
     @app.post("/api/preview-image")
     async def preview_uploaded_image(

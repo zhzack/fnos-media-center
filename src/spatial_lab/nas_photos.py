@@ -24,14 +24,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from media_core.dates import format_date_label, format_month_label, normalize_photo_date
+
 SUPPORTED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".heic", ".heif"}
 RAW_INFO_EXTS = {".dng", ".orf", ".arw", ".cr2", ".cr3", ".nef", ".raf"}
-
-_EXIF_DT_RE = re.compile(
-    r"^(\d{4})[:\-/](\d{1,2})[:\-/](\d{1,2})(?:[T\s]+(\d{1,2}:\d{2}:\d{2}))?"
-)
-_CN_PATH_DATE_RE = re.compile(r"(\d{4})年(\d{1,2})月(\d{1,2})日")
-_COMPACT_NAME_DATE_RE = re.compile(r"(?:^|[^0-9])(19\d{2}|20\d{2})([01]\d)([0-3]\d)(?:[-_T ]?(\d{6}))?")
 
 
 def _normalize_photo_date(
@@ -40,54 +36,15 @@ def _normalize_photo_date(
     file_name: str | None = None,
 ) -> tuple[str, str, str]:
     """Normalize EXIF/folder/filename timestamps into `(year_month, photo_day, sort_key)`."""
-    dt = (date_time or "").strip()
-    m = _EXIF_DT_RE.match(dt)
-    if m:
-        year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        if 1970 <= year <= 2100 and 1 <= month <= 12 and 1 <= day <= 31:
-            tpart = m.group(4) or "00:00:00"
-            ym = f"{year:04d}-{month:02d}"
-            pday = f"{year:04d}-{month:02d}-{day:02d}"
-            return ym, pday, f"{pday}T{tpart}"
-
-    for cand in (file_name or "", file_path or ""):
-        cm = _CN_PATH_DATE_RE.search(cand)
-        if cm:
-            year, month, day = int(cm.group(1)), int(cm.group(2)), int(cm.group(3))
-            if 1970 <= year <= 2100 and 1 <= month <= 12 and 1 <= day <= 31:
-                ym = f"{year:04d}-{month:02d}"
-                pday = f"{year:04d}-{month:02d}-{day:02d}"
-                return ym, pday, f"{pday}T00:00:00"
-
-        nm = _COMPACT_NAME_DATE_RE.search(cand)
-        if nm:
-            year, month, day = int(nm.group(1)), int(nm.group(2)), int(nm.group(3))
-            if 1970 <= year <= 2100 and 1 <= month <= 12 and 1 <= day <= 31:
-                raw_t = nm.group(4)
-                tpart = f"{raw_t[0:2]}:{raw_t[2:4]}:{raw_t[4:6]}" if raw_t else "00:00:00"
-                ym = f"{year:04d}-{month:02d}"
-                pday = f"{year:04d}-{month:02d}-{day:02d}"
-                return ym, pday, f"{pday}T{tpart}"
-
-    return "unknown", "unknown", "0000-00-00T00:00:00"
+    return normalize_photo_date(date_time, file_path=file_path, file_name=file_name)
 
 
 def _format_date_label(photo_day: str) -> str:
-    if not photo_day or photo_day == "unknown":
-        return "未知日期"
-    parts = photo_day.split("-")
-    if len(parts) == 3:
-        return f"{parts[0]}年{parts[1]}月{parts[2]}日"
-    return photo_day
+    return format_date_label(photo_day)
 
 
 def _format_month_label(year_month: str) -> str:
-    if not year_month or year_month == "unknown":
-        return "未知日期"
-    parts = year_month.split("-")
-    if len(parts) == 2:
-        return f"{parts[0]}年{parts[1]}月"
-    return year_month
+    return format_month_label(year_month)
 
 _HEIF_REGISTERED = False
 
