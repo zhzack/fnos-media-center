@@ -551,6 +551,14 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
             raise HTTPException(status_code=404, detail="影片不存在")
         return {"ok": True, "movie": updated}
 
+    @app.post("/api/v1/movies/{movie_id}/clean-filenames")
+    def clean_movie_filenames(movie_id: int) -> dict[str, Any]:
+        _get_visible_movie(movie_id)
+        res = movie_store.clean_movie_filenames(movie_id)
+        if not res:
+            raise HTTPException(status_code=404, detail="影片不存在")
+        return {"ok": True, **res}
+
     @app.delete("/api/v1/movies/{movie_id}")
     def delete_movie_item(movie_id: int, delete_files: bool = False) -> dict[str, Any]:
         try:

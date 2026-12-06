@@ -6,7 +6,7 @@ import os
 import re
 from typing import Any
 
-from media_core.codes import JAV_CODE_RE
+from media_core.codes import JAV_CODE_RE, parse_jav_code
 
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".avi", ".mov", ".ts", ".wmv", ".iso", ".flv", ".rmvb"}
 SUBTITLE_EXTENSIONS = {".srt", ".ass", ".ssa", ".vtt", ".sub", ".idx"}
@@ -65,6 +65,57 @@ _IGNORE_CN_WORDS = {
 }
 
 
+_AD_PREFIX_DOMAIN_RE = re.compile(
+    r"^(?:www\.)?[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+){1,3}\s*@\s*",
+    re.IGNORECASE,
+)
+_AD_PREFIX_BRACKET_RE = re.compile(
+    r"^(?:\[[^\]]*(?:\.[A-Za-z]{2,6}|@\w+|4k\d+|hd\d+|98t|thzu|sis\d+|1024)[^\]]*\]"
+    r"|【[^】]*(?:\.[A-Za-z]{2,6}|@\w+|4k\d+|hd\d+|98t|thzu|sis\d+|1024)[^】]*】)\s*[-_.@]?\s*",
+    re.IGNORECASE,
+)
+_AD_PREFIX_SITE_SEP_RE = re.compile(
+    r"^(?:www\.[A-Za-z0-9-]+\.[A-Za-z]{2,6}|[A-Za-z0-9-]+\.(?:com|net|org|cc|cn|tv|me|io|vip|xyz|top|info|club))\s*[-_＠@]\s*",
+    re.IGNORECASE,
+)
+
+
+def strip_ad_prefix(raw: str) -> str:
+    """Remove leading site/domain advertisement tags like `4k688.com@` or `[thzu.cc]`."""
+    text = str(raw or "").strip()
+    for _ in range(3):
+        updated = _AD_PREFIX_DOMAIN_RE.sub("", text)
+        updated = _AD_PREFIX_BRACKET_RE.sub("", updated)
+        updated = _AD_PREFIX_SITE_SEP_RE.sub("", updated)
+        updated = updated.strip(" _-") if updated != text else updated
+        if updated == text:
+            break
+        text = updated
+    return text or str(raw or "").strip()
+
+
+def suggest_clean_video_filename(filename: str) -> str:
+    """Return a clean video/subtitle filename with site-ad prefixes removed cleanly."""
+    base, ext = os.path.splitext(str(filename or "").strip())
+    if not base:
+        return filename
+    cleaned_stem = strip_ad_prefix(base)
+    parsed = parse_jav_code(cleaned_stem)
+    if parsed and cleaned_stem != base:
+        _, code = parsed
+        # If cleaning left extra non-code ad chatter around the JAV code, preserve clean code + suffix
+        idx = cleaned_stem.upper().find(code.upper())
+        if idx >= 0:
+            tail = cleaned_stem[idx + len(code) :].strip(" ._-")
+            # Keep meaningful subtitle/part suffixes like ch, C, UC, CD1, -1, 4K
+            if tail and re.fullmatch(r"(?:ch|c|u|uc|cd\d+|pt\d+|\d+)", tail, re.IGNORECASE):
+                suffix = f"-{tail}" if tail.upper() in {"C", "U", "UC"} or tail.upper().startswith(("CD", "PT")) else tail
+                return f"{code}{suffix}{ext}"
+            if not tail:
+                return f"{code}{ext}"
+    return f"{cleaned_stem}{ext}"
+
+
 def is_mac_junk(filename: str) -> bool:
     """Return True for macOS AppleDouble (`._*`) or `.DS_Store` junk files."""
     base = os.path.basename(filename)
@@ -73,7 +124,7 @@ def is_mac_junk(filename: str) -> bool:
 
 def clean_release_title(raw: str) -> tuple[str, str, str]:
     """Strip release tags and extract `(clean_title, year, inferred_kind)`."""
-    text = raw.strip()
+    text = strip_ad_prefix(raw.strip())
     inferred_kind = ""
     if JAV_CODE_RE.search(text):
         inferred_kind = "jav"
@@ -124,7 +175,8 @@ def split_query_variants(clean_q: str, raw_q: str) -> list[str]:
 
 def clean_title_noise(text: str) -> str:
     """Remove release group/codec/subtitle noise tokens and punctuation from a filename."""
-    cleaned = re.sub(r"^(?:\[.*?\]|【.*?】)", " ", text)
+    cleaned = strip_ad_prefix(text)
+    cleaned = re.sub(r"^(?:\[.*?\]|【.*?】)", " ", cleaned)
     for pat in COMPILED_CLEAN_PATTERNS:
         cleaned = pat.sub(" ", cleaned)
     cleaned = re.sub(r"[\._\-\(\)\[\]【】★☆]+", " ", cleaned)

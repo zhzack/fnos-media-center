@@ -1291,6 +1291,20 @@ async function handleClearScrape(m: MovieItem) {
   }
 }
 
+async function handleCleanFilenames(m: MovieItem) {
+  try {
+    const res = await movieApi.cleanMovieFilenames(m.movie_id);
+    if (res.movie) applyUpdatedMovieToLists(res.movie);
+    if (res.renamed_count > 0) {
+      showToast(`已去除广告前缀并规范重命名 ${res.renamed_count} 个视频文件`, 'ok', 3000);
+    } else {
+      showToast('当前视频文件名已规范，无需修改', 'info', 2200);
+    }
+  } catch (err: any) {
+    showToast('清理文件名失败: ' + err.message, 'error');
+  }
+}
+
 async function handleDeleteMovie(m: MovieItem, deleteFiles: boolean) {
   const warnText = deleteFiles
     ? `⚠️ 危险操作：确认彻底删除「${m.title}」的硬盘目录与所有视频文件？\n路径：${m.folder_path}`
@@ -1474,6 +1488,7 @@ onUnmounted(() => {
       @set-category="handleSetMovieCategory"
       @set-marks="handleSetMarks"
       @clear-scrape="handleClearScrape"
+      @clean-filenames="handleCleanFilenames"
       @delete-movie="handleDeleteMovie"
       @show-actor="openActorPage($event, activeMovie)"
       @clear-actor="activeActor = ''; actorMovies = []"

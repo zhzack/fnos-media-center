@@ -30,6 +30,7 @@ const emit = defineEmits<{
   (e: 'set-category', movie: MovieItem, category: string): void;
   (e: 'set-marks', movie: MovieItem, payload: { liked?: boolean; watched?: boolean; user_rating?: number }): void;
   (e: 'clear-scrape', movie: MovieItem): void;
+  (e: 'clean-filenames', movie: MovieItem): void;
   (e: 'delete-movie', movie: MovieItem, deleteFiles: boolean): void;
   (e: 'show-actor', actor: string): void;
   (e: 'clear-actor'): void;
@@ -51,6 +52,11 @@ let fanartTimer: number | null = null;
 
 const isWatched = computed(() => Boolean(props.movie.watched || props.movie.watch?.completed));
 const ratingScores = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+const hasDirtyFilename = computed(() =>
+  (props.movie.videos || []).some((v) =>
+    /(?:@|\.(?:com|net|org|cc|tv|me|io|vip)@|^\[[^\]]*\.[^\]]+\])/i.test(v.name || '')
+  )
+);
 
 function stopFanartTimer() {
   if (fanartTimer !== null) {
@@ -376,6 +382,13 @@ onBeforeUnmount(stopFanartTimer);
               <div class="mdp-menu-divider"></div>
               <button
                 class="mdp-menu-item"
+                title="移除视频文件名中的网站广告前缀（如 4k688.com@）"
+                @click="moreMenuOpen = false; emit('clean-filenames', movie)"
+              >
+                ✂️ 规范清理视频文件名
+              </button>
+              <button
+                class="mdp-menu-item"
                 title="删除错配的 NFO/海报并恢复视频原始文件名"
                 @click="moreMenuOpen = false; emit('clear-scrape', movie)"
               >
@@ -462,14 +475,24 @@ onBeforeUnmount(stopFanartTimer);
       <section v-if="movie.videos.length > 0" class="mdp-section">
         <div class="mdp-section-head">
           <h2>选集 / 视频文件 ({{ movie.videos.length }})</h2>
-          <label class="chk-lbl">
-            <input
-              :checked="autoPlayNext"
-              type="checkbox"
-              @change="emit('update:autoPlayNext', ($event.target as HTMLInputElement).checked)"
-            />
-            <span>播完自动下一集 / 下一待播</span>
-          </label>
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <button
+              v-if="hasDirtyFilename"
+              class="btn-sm"
+              title="自动去除 4k688.com@ 等广告前缀并同步重命名配套字幕"
+              @click="emit('clean-filenames', movie)"
+            >
+              ✂️ 去广告重命名
+            </button>
+            <label class="chk-lbl">
+              <input
+                :checked="autoPlayNext"
+                type="checkbox"
+                @change="emit('update:autoPlayNext', ($event.target as HTMLInputElement).checked)"
+              />
+              <span>播完自动下一集 / 下一待播</span>
+            </label>
+          </div>
         </div>
         <div class="mdp-episodes-grid">
           <div

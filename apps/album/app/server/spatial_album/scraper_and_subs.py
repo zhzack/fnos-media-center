@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+import hashlib
 import html as html_lib
 import json
 import logging
@@ -36,6 +37,8 @@ from media_core.titles import (
     SEASON_RE as _SEASON_RE,
     clean_release_title as _clean_search_query,
     split_query_variants as _split_query_variants,
+    strip_ad_prefix,
+    suggest_clean_video_filename,
 )
 
 # 同一番号在批量整理里可能查多次，缓存一下避免重复计费（每次 /movie 约 $0.0008）
@@ -225,6 +228,8 @@ def _http_download(url: str, dst: Path, *, config: ScraperConfig | None = None) 
             with httpx.Client(timeout=15.0, proxy=proxy, follow_redirects=True) as cli:
                 r = cli.get(url, headers=headers)
                 if r.status_code == 200 and len(r.content) > 1024:
+                    if dst.is_file() and hashlib.sha1(dst.read_bytes()).digest() == hashlib.sha1(r.content).digest():
+                        return True
                     dst.write_bytes(r.content)
                     return True
         except Exception as exc:
@@ -812,8 +817,16 @@ def apply_candidate_to_folder(
     fanart_file = folder / (f"{stem}-fanart.jpg" if is_root_file else "fanart.jpg")
     nfo_file = folder / (f"{stem}.nfo" if is_root_file else "movie.nfo")
 
-    poster_ok = _http_download(meta.get("poster_url", ""), poster_file, config=cfg)
-    fanart_ok = _http_download(meta.get("fanart_url", ""), fanart_file, config=cfg)
+    poster_url = str(meta.get("poster_url") or "")
+    fanart_url = str(meta.get("fanart_url") or "")
+    poster_ok = _http_download(poster_url, poster_file, config=cfg)
+    if fanart_url and fanart_url == poster_url and poster_ok and poster_file.is_file():
+        fanart_bytes = poster_file.read_bytes()
+        if not fanart_file.is_file() or fanart_file.read_bytes() != fanart_bytes:
+            fanart_file.write_bytes(fanart_bytes)
+        fanart_ok = True
+    else:
+        fanart_ok = _http_download(fanart_url, fanart_file, config=cfg)
 
     # For wide JAV covers downloaded as both poster & fanart, crop right 2:3 front cover to poster.jpg
     if meta.get("media_type") == "jav" and poster_ok:
@@ -829,6 +842,24 @@ def apply_candidate_to_folder(
                     im.crop((w - front_w, 0, w, h)).save(poster_file, quality=95)
         except Exception:
             pass
+
+    # Clean up redundant identical copies (e.g. legacy landscape.jpg / <CODE>-fanart.jpg) in folder mode
+    if not is_root_file and fanart_file.is_file():
+        f_sha = hashlib.sha1(fanart_file.read_bytes()).digest()
+        p_sha = hashlib.sha1(poster_file.read_bytes()).digest() if poster_file.is_file() else b""
+        for entry in list(folder.iterdir()):
+            if not entry.is_file() or entry.resolve() in {poster_file.resolve(), fanart_file.resolve()}:
+                continue
+            low = entry.name.lower()
+            if not low.endswith((".jpg", ".jpeg", ".png", ".webp")):
+                continue
+            if low in {"landscape.jpg", "backdrop.jpg", "folder.jpg", "cover.jpg"} or low.endswith(("-fanart.jpg", "-poster.jpg")):
+                try:
+                    e_sha = hashlib.sha1(entry.read_bytes()).digest()
+                    if e_sha == f_sha or (p_sha and e_sha == p_sha):
+                        entry.unlink()
+                except OSError:
+                    pass
 
     xml_bytes = build_movie_nfo_bytes(
         meta,
@@ -902,52 +933,47 @@ def organize_jav_movie(
     target_dir.mkdir(parents=True, exist_ok=True)
 
     new_video_paths: list[Path] = []
-    if target_dir.resolve() != folder.resolve():
-        for vp in video_paths:
-            if not vp.is_file():
-                continue
-            dst_v = target_dir / vp.name
-            if not dst_v.exists():
-                shutil.move(str(vp), str(dst_v))
-                new_video_paths.append(dst_v)
+    same_dir = target_dir.resolve() == folder.resolve()
+    for vp in video_paths:
+        if not vp.is_file():
+            continue
+        clean_vname = suggest_clean_video_filename(vp.name)
+        clean_vstem = Path(clean_vname).stem
+        old_vstem = vp.stem
+        dst_v = target_dir / clean_vname
+
+        if dst_v.resolve() != vp.resolve() and not dst_v.exists():
+            shutil.move(str(vp), str(dst_v))
+            final_vp = dst_v
+        elif not same_dir:
+            fallback_dst = target_dir / vp.name
+            if not fallback_dst.exists():
+                shutil.move(str(vp), str(fallback_dst))
+                final_vp = fallback_dst
             else:
-                new_video_paths.append(vp)
-            # Also move matching subtitles in source directory
-            for sub in list(vp.parent.iterdir()):
-                if sub.is_file() and sub.suffix.lower() in SUB_EXTS and sub.stem.lower().startswith(vp.stem.lower()):
-                    dst_s = target_dir / sub.name
-                    if not dst_s.exists():
-                        shutil.move(str(sub), str(dst_s))
-        # Clean up empty leftover source folder if not root
-        if not is_root_file and folder.is_dir() and folder.resolve() != lib_root.resolve():
-            try:
-                if not any(folder.iterdir()):
-                    folder.rmdir()
-            except OSError:
-                pass
-    else:
-        new_video_paths = [vp for vp in video_paths if vp.is_file()]
+                final_vp = vp
+        else:
+            final_vp = vp
+        new_video_paths.append(final_vp)
 
-    eff_primary = new_video_paths[0] if new_video_paths else (target_dir / primary.name)
+        # Move / rename matching subtitles in source directory
+        for sub in list(vp.parent.iterdir()):
+            if sub.is_file() and sub.suffix.lower() in SUB_EXTS and sub.stem.lower().startswith(old_vstem.lower()):
+                tail = sub.stem[len(old_vstem) :]
+                dst_s = target_dir / f"{clean_vstem}{tail}{sub.suffix}"
+                if dst_s.resolve() != sub.resolve() and not dst_s.exists():
+                    shutil.move(str(sub), str(dst_s))
+
+    # Clean up empty leftover source folder if not root
+    if not same_dir and not is_root_file and folder.is_dir() and folder.resolve() != lib_root.resolve():
+        try:
+            if not any(folder.iterdir()):
+                folder.rmdir()
+        except OSError:
+            pass
+
+    eff_primary = new_video_paths[0] if new_video_paths else (target_dir / suggest_clean_video_filename(primary.name))
     meta = apply_candidate_to_folder(target_dir, eff_primary, candidate, is_root_file=False, config=cfg)
-
-    # Also write Kodi/Feiniu code-named sidecar files (<CODE>.nfo, <CODE>-poster.jpg, landscape.jpg)
-    poster_p = target_dir / "poster.jpg"
-    fanart_p = target_dir / "fanart.jpg"
-    nfo_p = target_dir / "movie.nfo"
-    if poster_p.is_file():
-        code_poster = target_dir / f"{code}-poster.jpg"
-        if not code_poster.exists():
-            shutil.copy2(str(poster_p), str(code_poster))
-    if fanart_p.is_file():
-        for extra_name in (f"{code}-fanart.jpg", "landscape.jpg"):
-            ep = target_dir / extra_name
-            if not ep.exists():
-                shutil.copy2(str(fanart_p), str(ep))
-    if nfo_p.is_file():
-        code_nfo = target_dir / f"{code}.nfo"
-        if not code_nfo.exists():
-            shutil.copy2(str(nfo_p), str(code_nfo))
 
     return {
         "series": series,

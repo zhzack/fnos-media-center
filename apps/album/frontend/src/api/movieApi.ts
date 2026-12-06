@@ -86,6 +86,9 @@ export const movieApi = {
       clear_artwork: clearArtwork,
     }),
 
+  cleanMovieFilenames: (movieId: number) =>
+    postJson<{ ok: boolean; renamed_count: number; movie: any }>(`/api/v1/movies/${movieId}/clean-filenames`, {}),
+
   getActorProfile: (name: string) =>
     apiRequest<{ actor: ActorProfile }>(`/api/v1/movies/actor?name=${encodeURIComponent(name)}`),
 

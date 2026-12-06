@@ -235,3 +235,57 @@ def test_user_marks_rating_actor_profile_and_clear_scrape(tmp_path: Path):
         assert video_file.is_file()
         assert not nfo_file.exists()
         assert not poster_file.exists()
+
+
+def test_ad_prefix_filename_cleanup_and_duplicate_fanart_dedup(tmp_path: Path):
+    from media_core.titles import strip_ad_prefix, suggest_clean_video_filename
+
+    assert strip_ad_prefix("4k688.com@FWAY-104") == "FWAY-104"
+    assert suggest_clean_video_filename("4k688.com@FWAY-104.mp4") == "FWAY-104.mp4"
+    assert suggest_clean_video_filename("hhd800.com@MIDA-573ch.mkv") == "MIDA-573ch.mkv"
+    assert suggest_clean_video_filename("[ThZu.Cc]IPZZ-991-C.mp4") == "IPZZ-991-C.mp4"
+
+    lib = tmp_path / "jav"
+    folder = lib / "FWAY-104"
+    folder.mkdir(parents=True)
+    dirty_video = folder / "4k688.com@FWAY-104.mp4"
+    dirty_video.write_bytes(b"\x00" * 128)
+    dirty_sub = folder / "4k688.com@FWAY-104.srt"
+    dirty_sub.write_text("1\n00:00:01,000 --> 00:00:03,000\nhi\n", encoding="utf-8")
+
+    # Save 3 identical horizontal fanart copies + 1 slightly re-saved copy of the exact same visual image
+    base_img = Image.new("RGB", (640, 360), (20, 40, 60))
+    for x in range(0, 640, 40):
+        for y in range(360):
+            base_img.putpixel((x, y), ((x * 3) % 255, (y * 2) % 255, 180))
+    base_img.save(folder / "fanart.jpg", format="JPEG", quality=95)
+    base_img.save(folder / "FWAY-104-fanart.jpg", format="JPEG", quality=95)
+    base_img.save(folder / "landscape.jpg", format="JPEG", quality=92)
+
+    store = AlbumStore(tmp_path / "data")
+    app = create_album_app(store, auto_scan_on_startup=False)
+    mstore: MovieStore = app.state.movie_store
+    mstore.add_library("JAV", str(lib), "jav")
+    mstore.rescan()
+
+    with TestClient(app) as client:
+        res = client.get("/api/v1/movies").json()
+        movie = res["movies"][0]
+        # Rescan automatically stripped `4k688.com@` from unscraped title!
+        assert movie["title"] == "FWAY-104"
+        mid = movie["movie_id"]
+
+        # Duplicate horizontal fanarts collapsed to 1!
+        fanarts = client.get(f"/api/v1/movies/{mid}/fanarts").json()["items"]
+        assert len(fanarts) == 1
+
+        # Clean video filename + subtitle on disk via endpoint
+        clean_res = client.post(f"/api/v1/movies/{mid}/clean-filenames")
+        assert clean_res.status_code == 200
+        body = clean_res.json()
+        assert body["renamed_count"] == 1
+        assert body["movie"]["videos"][0]["name"] == "FWAY-104.mp4"
+        assert (folder / "FWAY-104.mp4").is_file()
+        assert (folder / "FWAY-104.srt").is_file()
+        assert not dirty_video.exists()
+        assert not dirty_sub.exists()

@@ -20,6 +20,7 @@ import uuid
 from typing import Any
 import xml.etree.ElementTree as ET
 
+from media_core.titles import strip_ad_prefix, suggest_clean_video_filename
 from spatial_album import migrations
 from spatial_album.thumbs import VIDEO_EXTS
 
@@ -361,7 +362,7 @@ class MovieStore:
                         fanart = _find_sidecar(dpath, vp.stem, (), "fanart")
                         seen_folders.add(str(vp))
                         records.append((
-                            lid, str(vp), meta.get("title") or vp.stem, meta.get("original_title", ""),
+                            lid, str(vp), meta.get("title") or strip_ad_prefix(vp.stem), meta.get("original_title", ""),
                             meta.get("year", ""), meta.get("rating", 0.0), meta.get("runtime_min", 0),
                             meta.get("plot", ""), json.dumps(meta.get("genres", []), ensure_ascii=False),
                             meta.get("director", ""), json.dumps(meta.get("actors", []), ensure_ascii=False),
@@ -385,7 +386,8 @@ class MovieStore:
                 meta = _parse_nfo(nfo_path) if nfo_path.is_file() else {}
                 poster = _find_sidecar(dpath, p_stem, POSTER_NAMES, "poster")
                 fanart = _find_sidecar(dpath, p_stem, FANART_NAMES, "fanart")
-                clean_title = meta.get("title") or re.sub(r"\(\d{4}\)$", "", dpath.name).strip()
+                fallback_name = strip_ad_prefix(re.sub(r"\(\d{4}\)$", "", dpath.name).strip()) or strip_ad_prefix(p_stem)
+                clean_title = meta.get("title") or fallback_name
                 yr = meta.get("year") or (re.search(r"\((\d{4})\)", dpath.name).group(1) if re.search(r"\((\d{4})\)", dpath.name) else "")
 
                 records.append((
@@ -1029,6 +1031,32 @@ class MovieStore:
 
         found: list[Path] = []
         seen: set[Path] = set()
+        seen_hashes: set[bytes] = set()
+        seen_sigs: list[tuple[int, tuple[int, int, int]]] = []
+
+        def _compute_sig(p: Path) -> tuple[int, tuple[int, int, int]] | None:
+            try:
+                from PIL import Image
+
+                with Image.open(p) as im:
+                    small = im.convert("RGB").resize((9, 8), Image.Resampling.BILINEAR)
+                    rgb_bytes = small.tobytes()
+                    gray_bytes = small.convert("L").tobytes()
+                val = 0
+                for row_idx in range(8):
+                    off = row_idx * 9
+                    for col_idx in range(8):
+                        if gray_bytes[off + col_idx] > gray_bytes[off + col_idx + 1]:
+                            val |= 1 << (row_idx * 8 + col_idx)
+                n_px = len(rgb_bytes) // 3 or 1
+                mean_rgb = (
+                    sum(rgb_bytes[0::3]) // n_px,
+                    sum(rgb_bytes[1::3]) // n_px,
+                    sum(rgb_bytes[2::3]) // n_px,
+                )
+                return val, mean_rgb
+            except Exception:
+                return None
 
         def _add_if_valid(p: Path) -> None:
             if not p.is_file() or p.suffix.lower() not in LANDSCAPE_IMAGE_EXTS:
@@ -1037,9 +1065,28 @@ class MovieStore:
                 rp = p.resolve()
             except OSError:
                 rp = p
-            if rp not in seen:
-                seen.add(rp)
-                found.append(p)
+            if rp in seen:
+                return
+            try:
+                sha = hashlib.sha1(p.read_bytes()).digest()
+            except OSError:
+                return
+            if sha in seen_hashes:
+                return
+            sig = _compute_sig(p)
+            if sig is not None:
+                dhash, mean_rgb = sig
+                if dhash.bit_count() >= 4:
+                    for prev_dhash, prev_rgb in seen_sigs:
+                        if prev_dhash.bit_count() < 4:
+                            continue
+                        rgb_diff = sum(abs(a - b) for a, b in zip(mean_rgb, prev_rgb))
+                        if (dhash ^ prev_dhash).bit_count() <= 4 and rgb_diff <= 24:
+                            return
+                seen_sigs.append(sig)
+            seen.add(rp)
+            seen_hashes.add(sha)
+            found.append(p)
 
         if row["fanart_path"]:
             _add_if_valid(Path(row["fanart_path"]))
@@ -1400,10 +1447,10 @@ class MovieStore:
                             pass
 
             if is_root_file:
-                raw_title = raw_folder.stem or primary_vp.stem or str(movie_id)
+                raw_title = strip_ad_prefix(raw_folder.stem or primary_vp.stem) or str(movie_id)
                 raw_year = re.search(r"\((\d{4})\)", raw_folder.stem).group(1) if re.search(r"\((\d{4})\)", raw_folder.stem) else ""
             else:
-                raw_title = re.sub(r"\(\d{4}\)$", "", raw_folder.name).strip() or primary_vp.stem or raw_folder.name
+                raw_title = strip_ad_prefix(re.sub(r"\(\d{4}\)$", "", raw_folder.name).strip()) or strip_ad_prefix(primary_vp.stem) or raw_folder.name
                 raw_year = re.search(r"\((\d{4})\)", raw_folder.name).group(1) if re.search(r"\((\d{4})\)", raw_folder.name) else ""
 
             now = _utc_now()
@@ -1567,3 +1614,126 @@ class MovieStore:
             "acted_movies": acted,
             "directed_movies": directed,
         }
+
+    def clean_movie_filenames(self, movie_id: int) -> dict[str, Any] | None:
+        """Strip ad/domain prefixes from video filenames (and matching subtitles/sidecars) on disk."""
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT m.*, ml.root_path AS lib_root FROM movies m JOIN movie_libraries ml ON ml.library_id = m.library_id WHERE m.movie_id = ?",
+                (movie_id,),
+            ).fetchone()
+            if not row:
+                return None
+
+            lib_root = Path(str(row["lib_root"] or "")).resolve()
+            raw_folder = Path(str(row["folder_path"] or ""))
+            videos = json.loads(row["video_files_json"] or "[]")
+            if not videos:
+                return {"renamed_count": 0, "movie": self.get_movie(movie_id)}
+
+            is_root_file = raw_folder.is_file() or (
+                len(videos) == 1 and str(raw_folder) == str(videos[0].get("path") or "")
+            )
+            renamed_count = 0
+            new_videos: list[dict[str, Any]] = []
+            new_folder_path = str(row["folder_path"])
+            new_poster = str(row["poster_path"] or "")
+            new_fanart = str(row["fanart_path"] or "")
+            new_nfo = str(row["nfo_path"] or "")
+            old_to_new: dict[str, str] = {}
+
+            for v in videos:
+                vp = Path(str(v.get("path") or ""))
+                if not vp.is_file():
+                    new_videos.append(v)
+                    continue
+                try:
+                    rvp = vp.resolve()
+                    if lib_root not in rvp.parents and rvp.parent != lib_root:
+                        new_videos.append(v)
+                        continue
+                except OSError:
+                    new_videos.append(v)
+                    continue
+
+                clean_name = suggest_clean_video_filename(vp.name)
+                if clean_name == vp.name or not clean_name:
+                    new_videos.append(v)
+                    continue
+
+                dst_vp = vp.parent / clean_name
+                if dst_vp.exists():
+                    new_videos.append(v)
+                    continue
+
+                old_stem = vp.stem
+                new_stem = dst_vp.stem
+                vp.rename(dst_vp)
+                renamed_count += 1
+                old_to_new[str(vp)] = str(dst_vp)
+                new_videos.append({"name": dst_vp.name, "path": str(dst_vp), "size": int(v.get("size") or 0)})
+
+                # Rename companion subtitles and root-file sidecars sharing the old stem
+                for sibling in list(dst_vp.parent.iterdir()):
+                    if not sibling.is_file() or sibling == dst_vp:
+                        continue
+                    sib_low = sibling.name.lower()
+                    if not sib_low.startswith(old_stem.lower()):
+                        continue
+                    ext_low = sibling.suffix.lower()
+                    if ext_low in SUBTITLE_CLEAN_EXTS or (
+                        is_root_file and (ext_low == ".nfo" or ext_low in LANDSCAPE_IMAGE_EXTS)
+                    ):
+                        tail = sibling.stem[len(old_stem) :]
+                        dst_sib = dst_vp.parent / f"{new_stem}{tail}{sibling.suffix}"
+                        if not dst_sib.exists():
+                            try:
+                                sibling.rename(dst_sib)
+                                if str(sibling) == new_poster:
+                                    new_poster = str(dst_sib)
+                                if str(sibling) == new_fanart:
+                                    new_fanart = str(dst_sib)
+                                if str(sibling) == new_nfo:
+                                    new_nfo = str(dst_sib)
+                            except OSError:
+                                pass
+
+                if is_root_file and str(vp) == str(raw_folder):
+                    new_folder_path = str(dst_vp)
+
+            if renamed_count > 0:
+                primary_vp = new_videos[0]["path"]
+                now = _utc_now()
+                clean_title = str(row["title"] or "")
+                if not new_nfo:
+                    clean_title = strip_ad_prefix(clean_title) or Path(primary_vp).stem
+
+                conn.execute(
+                    """
+                    UPDATE movies SET
+                        folder_path = ?, title = ?, video_files_json = ?, primary_video_path = ?,
+                        poster_path = ?, fanart_path = ?, nfo_path = ?, updated_at = ?
+                    WHERE movie_id = ?
+                    """,
+                    (
+                        new_folder_path,
+                        clean_title,
+                        json.dumps(new_videos, ensure_ascii=False),
+                        primary_vp,
+                        new_poster,
+                        new_fanart,
+                        new_nfo,
+                        now,
+                        movie_id,
+                    ),
+                )
+                for old_p, new_p in old_to_new.items():
+                    conn.execute(
+                        "UPDATE watch_history SET video_path = ? WHERE movie_id = ? AND video_path = ?",
+                        (new_p, movie_id, old_p),
+                    )
+                    conn.execute(
+                        "UPDATE playlist_items SET video_path = ? WHERE media_kind = 'movie' AND media_id = ? AND video_path = ?",
+                        (new_p, movie_id, old_p),
+                    )
+        return {"renamed_count": renamed_count, "movie": self.get_movie(movie_id)}
