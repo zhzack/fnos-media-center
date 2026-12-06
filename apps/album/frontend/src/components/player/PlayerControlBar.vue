@@ -267,30 +267,30 @@ defineExpose({ closePopovers });
         </button>
 
         <button
-          class="pvp-ctl-btn"
+          class="pvp-ctl-btn pvp-ctl-text"
           title="画中画"
           @click="emit('toggle-pip')"
         >
-          ⧉
+          ⧉ 画中画
         </button>
 
         <button
           v-if="showTheaterButton && !isAnyFullscreen"
-          class="pvp-ctl-btn"
+          class="pvp-ctl-btn pvp-ctl-text"
           :class="{ active: theaterMode }"
-          :title="theaterMode ? '退出影院模式 (T)' : '影院模式 (T)'"
+          :title="theaterMode ? '退出影院模式 (T)' : '影院模式：上方大图 + 下方列表 (T)'"
           @click="emit('toggle-theater')"
         >
-          {{ theaterMode ? '▣' : '▬' }}
+          {{ theaterMode ? '▣ 退出影院' : '▬ 影院' }}
         </button>
 
         <button
-          class="pvp-ctl-btn"
+          class="pvp-ctl-btn pvp-ctl-text"
           :class="{ active: isAnyFullscreen }"
-          :title="isAnyFullscreen ? '退出全屏 (F)' : '全屏 (F)'"
+          :title="isAnyFullscreen ? '退出全屏 (F / Esc)' : '全屏播放 (F)'"
           @click="emit('toggle-fullscreen')"
         >
-          {{ isAnyFullscreen ? '⮌' : '⛶' }}
+          {{ isAnyFullscreen ? '✕ 退出全屏' : '⛶ 全屏' }}
         </button>
       </div>
     </div>

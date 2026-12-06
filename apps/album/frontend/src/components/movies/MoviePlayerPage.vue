@@ -198,38 +198,42 @@ defineExpose({
       </template>
     </div>
 
-    <!-- 主播放区（支持普通双栏 / 影院宽屏模式 / 全屏与完整播放器增强） -->
+    <!-- 主播放区：标准模式(左视频右列表) / YouTube 影院模式(上宽屏大视频下列表) / 真实全屏(100vh铺满) -->
     <div
       id="movie-player-stage"
       class="mpp-stage"
-      :class="{ 'theater-active': theaterMode, 'with-playlist': showPlayerPlaylist && !theaterMode }"
+      :class="{
+        'theater-active': theaterMode,
+        'with-playlist': showPlayerPlaylist && !theaterMode,
+        'theater-with-playlist': showPlayerPlaylist && theaterMode,
+      }"
     >
-      <div class="mpp-player-col">
-        <div class="mpp-video-box">
-          <ProVideoPlayer
-            ref="playerRef"
-            :src="`/api/v1/movies/${movie.movie_id}/stream?index=${activeEpIdx}`"
-            media-kind="movie"
-            :media-id="movie.movie_id"
-            :episode-index="activeEpIdx"
-            :initial-time="initialSeekTime"
-            :poster="withPosterBust(movie.fanart_url || movie.poster_url, movie.movie_id, posterBump)"
-            :title="movie.title"
-            :autoplay="true"
-            fullscreen-target-id="movie-player-stage"
-            :playlist-open="stageFullscreen && showPlayerPlaylist"
-            :show-theater-button="true"
-            :theater-mode="theaterMode"
-            @timeupdate="(c, d) => emit('timeupdate', c, d)"
-            @pause="(c, d) => emit('pause', c, d)"
-            @ended="(d) => emit('ended', d)"
-            @prev="emit('prev')"
-            @next="emit('next')"
-            @toggle-playlist="emit('toggle-playlist')"
-            @toggle-theater="theaterMode = !theaterMode"
-          />
-        </div>
+      <div class="mpp-video-box">
+        <ProVideoPlayer
+          ref="playerRef"
+          :src="`/api/v1/movies/${movie.movie_id}/stream?index=${activeEpIdx}`"
+          media-kind="movie"
+          :media-id="movie.movie_id"
+          :episode-index="activeEpIdx"
+          :initial-time="initialSeekTime"
+          :poster="withPosterBust(movie.fanart_url || movie.poster_url, movie.movie_id, posterBump)"
+          :title="movie.title"
+          :autoplay="true"
+          fullscreen-target-id="movie-player-stage"
+          :playlist-open="stageFullscreen && showPlayerPlaylist"
+          :show-theater-button="true"
+          :theater-mode="theaterMode"
+          @timeupdate="(c, d) => emit('timeupdate', c, d)"
+          @pause="(c, d) => emit('pause', c, d)"
+          @ended="(d) => emit('ended', d)"
+          @prev="emit('prev')"
+          @next="emit('next')"
+          @toggle-playlist="emit('toggle-playlist')"
+          @toggle-theater="theaterMode = !theaterMode"
+        />
+      </div>
 
+      <div class="mpp-below-col">
         <div class="mpp-nav-bar">
           <button class="btn-sm" title="上一个 (PageUp / B)" @click="emit('prev')">⏮ 上一个</button>
           <button class="btn-sm" title="下一个 (PageDown / N)" @click="emit('next')">⏭ 下一个</button>
@@ -255,28 +259,42 @@ defineExpose({
             连播
           </label>
         </div>
+
+        <div class="mpp-summary-card">
+          <div class="mpp-summary-head">
+            <h2>{{ displayTitle }}</h2>
+            <div class="mpp-summary-tags">
+              <span v-if="movie.year">{{ movie.year }}</span>
+              <span v-if="movie.rating > 0" class="gold">★ {{ movie.rating }}</span>
+              <span v-if="movie.user_rating && movie.user_rating > 0" class="sky">我 {{ movie.user_rating }} 分</span>
+              <span v-for="g in movie.genres.slice(0, 4)" :key="g" class="tag">{{ g }}</span>
+            </div>
+          </div>
+          <p v-if="movie.plot" class="mpp-summary-plot">{{ movie.plot }}</p>
+        </div>
       </div>
 
-      <PlaylistSidePane
-        v-if="showPlayerPlaylist"
-        :active-movie="movie"
-        :active-ep-idx="activeEpIdx"
-        :playlist="playlist"
-        :current-key="currentKey"
-        :current-entries-count="currentEntriesCount"
-        :visible-history="visibleHistory"
-        :history-expanded="historyExpanded"
-        :history-category="historyCategory"
-        :history-categories="historyCategories"
-        :poster-bump="posterBump"
-        @play-episode="emit('play-episode', $event)"
-        @play-playlist-item="emit('play-playlist-item', $event)"
-        @move-playlist-item="(i, d) => emit('move-playlist-item', i, d)"
-        @remove-playlist-item="emit('remove-playlist-item', $event)"
-        @update:history-expanded="emit('update:historyExpanded', $event)"
-        @update:history-category="emit('update:historyCategory', $event)"
-        @play-history-movie="emit('play-history-movie', $event)"
-      />
+      <div v-if="showPlayerPlaylist" class="mpp-side-col">
+        <PlaylistSidePane
+          :active-movie="movie"
+          :active-ep-idx="activeEpIdx"
+          :playlist="playlist"
+          :current-key="currentKey"
+          :current-entries-count="currentEntriesCount"
+          :visible-history="visibleHistory"
+          :history-expanded="historyExpanded"
+          :history-category="historyCategory"
+          :history-categories="historyCategories"
+          :poster-bump="posterBump"
+          @play-episode="emit('play-episode', $event)"
+          @play-playlist-item="emit('play-playlist-item', $event)"
+          @move-playlist-item="(i, d) => emit('move-playlist-item', i, d)"
+          @remove-playlist-item="emit('remove-playlist-item', $event)"
+          @update:history-expanded="emit('update:historyExpanded', $event)"
+          @update:history-category="emit('update:historyCategory', $event)"
+          @play-history-movie="emit('play-history-movie', $event)"
+        />
+      </div>
     </div>
   </div>
 </template>
@@ -441,50 +459,88 @@ defineExpose({
 
 .mpp-stage {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    'video'
+    'below';
   gap: 14px;
-  padding: 12px 20px 24px;
+  padding: 12px 20px 28px;
   flex: 1;
+  align-content: start;
 }
 
+/* 标准模式：左侧视频+控制信息，右侧播放列表 */
 .mpp-stage.with-playlist {
-  grid-template-columns: minmax(0, 1fr) 310px;
+  grid-template-columns: minmax(0, 1fr) 330px;
+  grid-template-areas:
+    'video side'
+    'below side';
 }
 
+/* 影院模式：上方全宽大视频，下方控制/简介 + 下方播放列表 */
 .mpp-stage.theater-active {
-  grid-template-columns: 1fr;
-  padding: 0 0 24px;
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    'video'
+    'below'
+    'side';
+  padding: 0 0 28px;
+  gap: 14px;
 }
 
-.mpp-player-col {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+.mpp-stage.theater-with-playlist {
+  grid-template-columns: minmax(0, 1fr) 360px;
+  grid-template-areas:
+    'video video'
+    'below side';
 }
 
 .mpp-video-box {
+  grid-area: video;
   background: #000;
   border-radius: 10px;
   overflow: hidden;
+  min-width: 0;
+}
+
+.mpp-below-col {
+  grid-area: below;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mpp-side-col {
+  grid-area: side;
+  min-width: 0;
 }
 
 .mpp-stage.theater-active .mpp-video-box {
   border-radius: 0;
+  width: 100%;
 }
 
-.mpp-stage.theater-active :deep(.pvp-video) {
-  max-height: 82vh !important;
+.mpp-stage.theater-active :deep(.pvp-root) {
+  border-radius: 0;
+  border-left: none;
+  border-right: none;
 }
 
-.mpp-stage.theater-active .mpp-nav-bar {
-  margin: 0 20px;
+.mpp-stage.theater-active :deep(.pvp-stage) {
+  height: clamp(440px, 76vh, 860px);
 }
 
-.mpp-stage.theater-active :deep(.playlist-pane) {
-  margin: 0 20px;
-  max-height: 360px;
+.mpp-stage.theater-active .mpp-below-col {
+  padding-left: 20px;
+}
+
+.mpp-stage.theater-active .mpp-side-col {
+  padding-right: 20px;
+}
+
+.mpp-stage.theater-active:not(.theater-with-playlist) .mpp-below-col {
+  padding-right: 20px;
 }
 
 .mpp-nav-bar {
@@ -498,23 +554,111 @@ defineExpose({
   border: 1px solid rgba(148, 163, 184, 0.16);
 }
 
+.mpp-summary-card {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mpp-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mpp-summary-head h2 {
+  margin: 0;
+  font-size: 16px;
+  color: #fff;
+}
+
+.mpp-summary-tags {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.mpp-summary-tags .gold { color: #fbbf24; font-weight: 600; }
+.mpp-summary-tags .sky { color: #38bdf8; font-weight: 600; }
+
+.mpp-summary-plot {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: rgba(203, 213, 225, 0.82);
+}
+
 .mpp-pl-counter {
   font-size: 12px;
   color: var(--ui-accent-soft);
   padding: 0 4px;
 }
 
+/* 原生全屏模式：铺满 100vw × 100vh，隐藏下方栏 */
 .mpp-stage:fullscreen,
 .mpp-stage:-webkit-full-screen {
   width: 100vw;
   height: 100vh;
   background: #000;
   padding: 0;
+  gap: 0;
+  display: flex !important;
+  flex-direction: column;
+}
+
+.mpp-stage:fullscreen .mpp-below-col,
+.mpp-stage:-webkit-full-screen .mpp-below-col {
+  display: none;
+}
+
+.mpp-stage:fullscreen .mpp-video-box,
+.mpp-stage:-webkit-full-screen .mpp-video-box {
+  flex: 1;
+  width: 100%;
+  height: 100vh;
+  border-radius: 0;
+}
+
+.mpp-stage:fullscreen :deep(.pvp-root),
+.mpp-stage:-webkit-full-screen :deep(.pvp-root),
+.mpp-stage:fullscreen :deep(.pvp-stage),
+.mpp-stage:-webkit-full-screen :deep(.pvp-stage) {
+  height: 100% !important;
+}
+
+.mpp-stage:fullscreen .mpp-side-col,
+.mpp-stage:-webkit-full-screen .mpp-side-col {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  bottom: 84px;
+  width: 310px;
+  z-index: 40;
+  padding: 0;
 }
 
 @media (max-width: 1020px) {
-  .mpp-stage.with-playlist {
+  .mpp-stage.with-playlist,
+  .mpp-stage.theater-with-playlist {
     grid-template-columns: 1fr;
+    grid-template-areas:
+      'video'
+      'below'
+      'side';
+  }
+
+  .mpp-stage.theater-active .mpp-below-col,
+  .mpp-stage.theater-active .mpp-side-col {
+    padding: 0 12px;
   }
 
   .mpp-topbar {

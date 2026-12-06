@@ -878,9 +878,6 @@ function onPlaylistKeyDown(ev: KeyboardEvent) {
   } else if (ev.key === 'p' || ev.key === 'P') {
     ev.preventDefault();
     togglePlayerPlaylist();
-  } else if ((ev.key === 't' || ev.key === 'T') && activeMovie.value) {
-    ev.preventDefault();
-    playerPageRef.value?.toggleTheater();
   }
 }
 

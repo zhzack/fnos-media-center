@@ -18,6 +18,20 @@ const emit = defineEmits<{
 const loading = ref(false);
 const profile = ref<ActorProfile | null>(null);
 const bioExpanded = ref(false);
+const viewMode = ref<'grid' | 'list'>((() => {
+  try {
+    return localStorage.getItem('spatial_album_actor_view') === 'list' ? 'list' : 'grid';
+  } catch {
+    return 'grid';
+  }
+})());
+
+function setViewMode(mode: 'grid' | 'list') {
+  viewMode.value = mode;
+  try {
+    localStorage.setItem('spatial_album_actor_view', mode);
+  } catch {}
+}
 
 const initials = computed(() => {
   const clean = (props.actorName || '').trim();
@@ -132,6 +146,24 @@ watch(
             >
               ▶ 连播全部作品 ({{ allActorMovies.length }})
             </button>
+            <div class="map-view-switch" role="group" aria-label="视图切换">
+              <button
+                class="btn-sm"
+                :class="{ active: viewMode === 'grid' }"
+                title="海报墙视图"
+                @click="setViewMode('grid')"
+              >
+                ▦ 海报墙
+              </button>
+              <button
+                class="btn-sm"
+                :class="{ active: viewMode === 'list' }"
+                title="详细列表视图"
+                @click="setViewMode('list')"
+              >
+                ☰ 列表
+              </button>
+            </div>
           </div>
         </div>
       </section>
@@ -142,14 +174,44 @@ watch(
           <h2>作为演员</h2>
           <span class="map-sec-count">共 {{ profile.acted_movies.length }} 部</span>
         </div>
-        <div class="poster-grid">
+
+        <div v-if="viewMode === 'list'" class="map-list">
+          <div
+            v-for="m in profile.acted_movies"
+            :key="`acted-list-${m.movie_id}`"
+            class="map-list-row"
+            @click="emit('open-movie', m)"
+          >
+            <img :src="withPosterBust(m.poster_url, m.movie_id, posterBump)" class="map-list-thumb" loading="lazy" />
+            <div class="map-list-body">
+              <div class="map-list-title">
+                <strong>{{ m.title }}</strong>
+                <span v-if="m.original_title && m.original_title !== m.title" class="map-list-orig">{{ m.original_title }}</span>
+              </div>
+              <div class="map-list-meta">
+                <span>{{ categoryLabel(m.category) }}</span>
+                <span v-if="m.year">{{ m.year }}</span>
+                <span v-if="m.runtime_min">{{ m.runtime_min }} 分钟</span>
+                <span v-if="m.rating > 0" class="gold">★ {{ m.rating }}</span>
+                <span v-if="m.user_rating && m.user_rating > 0" class="sky">我 {{ m.user_rating }} 分</span>
+                <span v-if="m.liked" class="red">❤️ 喜欢</span>
+                <span v-if="m.watched || m.watch?.completed" class="green">✓ 已观看</span>
+                <span v-for="g in m.genres.slice(0, 3)" :key="g" class="map-list-tag">{{ g }}</span>
+              </div>
+              <p v-if="m.plot" class="map-list-plot">{{ m.plot }}</p>
+            </div>
+            <button class="primary btn-sm map-list-play" @click.stop="emit('open-movie', m)">查看 / 播放</button>
+          </div>
+        </div>
+
+        <div v-else class="map-poster-grid">
           <div
             v-for="m in profile.acted_movies"
             :key="`acted-${m.movie_id}`"
-            class="poster-card"
+            class="map-poster-card"
             @click="emit('open-movie', m)"
           >
-            <div class="poster-wrap">
+            <div class="map-poster-wrap">
               <img :src="withPosterBust(m.poster_url, m.movie_id, posterBump)" loading="lazy" />
               <div class="badges-tl">
                 <span v-if="m.rating > 0" class="tag" style="background: rgba(245, 158, 11, 0.92); color: #0b101b;">
@@ -164,9 +226,9 @@ watch(
                 <span v-if="m.watched || m.watch?.completed" class="tag" style="background: rgba(16, 185, 129, 0.88); color: #fff;">✓</span>
               </div>
             </div>
-            <div class="poster-meta">
-              <div class="poster-title" :title="m.title">{{ m.title }}</div>
-              <div class="poster-sub">
+            <div class="map-poster-meta">
+              <div class="map-poster-title" :title="m.title">{{ m.title }}</div>
+              <div class="map-poster-sub">
                 <span>{{ m.year || categoryLabel(m.category) }}</span>
               </div>
             </div>
@@ -180,14 +242,44 @@ watch(
           <h2>作为导演</h2>
           <span class="map-sec-count">共 {{ profile.directed_movies.length }} 部</span>
         </div>
-        <div class="poster-grid">
+
+        <div v-if="viewMode === 'list'" class="map-list">
+          <div
+            v-for="m in profile.directed_movies"
+            :key="`dir-list-${m.movie_id}`"
+            class="map-list-row"
+            @click="emit('open-movie', m)"
+          >
+            <img :src="withPosterBust(m.poster_url, m.movie_id, posterBump)" class="map-list-thumb" loading="lazy" />
+            <div class="map-list-body">
+              <div class="map-list-title">
+                <strong>{{ m.title }}</strong>
+                <span v-if="m.original_title && m.original_title !== m.title" class="map-list-orig">{{ m.original_title }}</span>
+              </div>
+              <div class="map-list-meta">
+                <span>{{ categoryLabel(m.category) }}</span>
+                <span v-if="m.year">{{ m.year }}</span>
+                <span v-if="m.runtime_min">{{ m.runtime_min }} 分钟</span>
+                <span v-if="m.rating > 0" class="gold">★ {{ m.rating }}</span>
+                <span v-if="m.user_rating && m.user_rating > 0" class="sky">我 {{ m.user_rating }} 分</span>
+                <span v-if="m.liked" class="red">❤️ 喜欢</span>
+                <span v-if="m.watched || m.watch?.completed" class="green">✓ 已观看</span>
+                <span v-for="g in m.genres.slice(0, 3)" :key="g" class="map-list-tag">{{ g }}</span>
+              </div>
+              <p v-if="m.plot" class="map-list-plot">{{ m.plot }}</p>
+            </div>
+            <button class="primary btn-sm map-list-play" @click.stop="emit('open-movie', m)">查看 / 播放</button>
+          </div>
+        </div>
+
+        <div v-else class="map-poster-grid">
           <div
             v-for="m in profile.directed_movies"
             :key="`dir-${m.movie_id}`"
-            class="poster-card"
+            class="map-poster-card"
             @click="emit('open-movie', m)"
           >
-            <div class="poster-wrap">
+            <div class="map-poster-wrap">
               <img :src="withPosterBust(m.poster_url, m.movie_id, posterBump)" loading="lazy" />
               <div class="badges-tl">
                 <span v-if="m.rating > 0" class="tag" style="background: rgba(245, 158, 11, 0.92); color: #0b101b;">
@@ -202,9 +294,9 @@ watch(
                 <span v-if="m.watched || m.watch?.completed" class="tag" style="background: rgba(16, 185, 129, 0.88); color: #fff;">✓</span>
               </div>
             </div>
-            <div class="poster-meta">
-              <div class="poster-title" :title="m.title">{{ m.title }}</div>
-              <div class="poster-sub">
+            <div class="map-poster-meta">
+              <div class="map-poster-title" :title="m.title">{{ m.title }}</div>
+              <div class="map-poster-sub">
                 <span>{{ m.year || categoryLabel(m.category) }}</span>
               </div>
             </div>
@@ -360,7 +452,18 @@ watch(
 .map-actions {
   display: flex;
   gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
   padding-top: 4px;
+}
+
+.map-view-switch {
+  display: inline-flex;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.2);
 }
 
 .map-section {
@@ -384,5 +487,161 @@ watch(
 .map-sec-count {
   font-size: 12px;
   color: var(--muted);
+}
+
+/* 海报网格样式（独立作用域确保水平网格排列与固定比例封面） */
+.map-poster-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 14px;
+}
+
+.map-poster-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.map-poster-card:hover {
+  border-color: var(--accent);
+  transform: translateY(-2px);
+}
+
+.map-poster-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  background: #0d131f;
+  overflow: hidden;
+}
+
+.map-poster-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.map-poster-meta {
+  padding: 8px 10px 9px;
+}
+
+.map-poster-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ui-text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.map-poster-sub {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* 列表模式样式 */
+.map-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.map-list-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.map-list-row:hover {
+  border-color: var(--accent);
+  background: rgba(30, 41, 59, 0.85);
+}
+
+.map-list-thumb {
+  width: 64px;
+  aspect-ratio: 2 / 3;
+  border-radius: 7px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: #0d131f;
+}
+
+.map-list-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.map-list-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  color: #fff;
+}
+
+.map-list-orig {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.map-list-meta {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.map-list-meta .gold { color: #fbbf24; font-weight: 600; }
+.map-list-meta .sky { color: #38bdf8; font-weight: 600; }
+.map-list-meta .red { color: #f87171; }
+.map-list-meta .green { color: #34d399; }
+
+.map-list-tag {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.map-list-plot {
+  margin: 0;
+  font-size: 12px;
+  color: rgba(203, 213, 225, 0.72);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.map-list-play {
+  flex-shrink: 0;
+}
+
+@media (max-width: 680px) {
+  .map-poster-grid {
+    grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  }
+
+  .map-list-play {
+    display: none;
+  }
 }
 </style>
