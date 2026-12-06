@@ -1,0 +1,174 @@
+"""Injectable, mockable TMDB API v3 client shared across album & organizer tools."""
+
+from __future__ import annotations
+
+from typing import Any, Callable
+from urllib.parse import quote
+
+import httpx
+
+TMDB_IMAGE_BASE_POSTER = "https://image.tmdb.org/t/p/w500"
+TMDB_IMAGE_BASE_ORIGINAL = "https://image.tmdb.org/t/p/original"
+
+
+class TmdbClient:
+    """Thin TMDB HTTP v3 client parameterized by explicit `api_key` and `proxy`."""
+
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        proxy: str | None = None,
+        timeout: float = 6.0,
+        get_json: Callable[[str], Any] | None = None,
+    ) -> None:
+        self.api_key = (api_key or "").strip()
+        self.proxy = (proxy or "").strip() or None
+        self.timeout = timeout
+        self._get_json = get_json
+
+    def _fetch_json(self, url: str) -> Any | None:
+        if self._get_json is not None:
+            return self._get_json(url)
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0 Safari/537.36",
+            "Accept": "application/json, text/plain, */*",
+        }
+        proxies: tuple[str | None, ...] = (self.proxy, None) if self.proxy else (None,)
+        for proxy in proxies:
+            try:
+                with httpx.Client(timeout=self.timeout, proxy=proxy, follow_redirects=True) as cli:
+                    r = cli.get(url, headers=headers)
+                    if r.status_code == 200:
+                        return r.json()
+            except Exception:
+                continue
+        return None
+
+    def search(
+        self,
+        query: str,
+        year: str = "",
+        endpoint: str = "multi",
+        *,
+        languages: tuple[str, ...] = ("zh-CN", "en-US"),
+        limit: int = 8,
+    ) -> list[dict[str, Any]]:
+        """Search TMDB (`multi`, `movie`, or `tv`) and normalize candidate dictionaries."""
+        q = (query or "").strip()
+        if not self.api_key or not q:
+            return []
+
+        out: list[dict[str, Any]] = []
+        for lang in languages:
+            url = (
+                f"https://api.themoviedb.org/3/search/{endpoint}"
+                f"?api_key={self.api_key}&query={quote(q)}&language={lang}"
+            )
+            if year and endpoint in ("movie", "tv"):
+                url += f"&{'year' if endpoint == 'movie' else 'first_air_date_year'}={quote(year)}"
+            data = self._fetch_json(url)
+            if not data or not data.get("results"):
+                continue
+            for item in data["results"]:
+                mtype = item.get("media_type") or endpoint
+                if mtype not in ("movie", "tv"):
+                    continue
+                rdate = item.get("release_date") or item.get("first_air_date") or ""
+                iyr = rdate[:4] if len(rdate) >= 4 else ""
+                if year and iyr and iyr != year:
+                    continue
+                poster_p = item.get("poster_path")
+                back_p = item.get("backdrop_path")
+                out.append({
+                    "source": "tmdb",
+                    "source_id": item.get("id"),
+                    "media_type": mtype,
+                    "title": (item.get("title") or item.get("name") or "").strip(),
+                    "original_title": (item.get("original_title") or item.get("original_name") or "").strip(),
+                    "year": iyr,
+                    "rating": round(float(item.get("vote_average") or 0), 1),
+                    "overview": (item.get("overview") or "").strip(),
+                    "poster_url": f"{TMDB_IMAGE_BASE_POSTER}{poster_p}" if poster_p else "",
+                    "fanart_url": f"{TMDB_IMAGE_BASE_ORIGINAL}{back_p}" if back_p else "",
+                })
+                if len(out) >= limit:
+                    return out
+            if out:
+                return out
+        return out
+
+    def search_raw_movie(
+        self,
+        query: str,
+        year: str | None = None,
+        *,
+        language: str = "zh-CN",
+    ) -> dict[str, Any] | None:
+        """Search TMDB movies and return the top raw item, falling back without year filter."""
+        q = (query or "").strip()
+        if not self.api_key or not q:
+            return None
+        base = f"https://api.themoviedb.org/3/search/movie?api_key={self.api_key}&query={quote(q)}&language={language}"
+        if year:
+            data = self._fetch_json(f"{base}&year={quote(str(year))}")
+            if data and data.get("results"):
+                return data["results"][0]
+        data = self._fetch_json(base)
+        if data and data.get("results"):
+            return data["results"][0]
+        return None
+
+    def get_details(
+        self,
+        item_id: int | str,
+        media_type: str = "movie",
+        *,
+        language: str = "zh-CN",
+    ) -> dict[str, Any] | None:
+        """Fetch full TMDB item details including `credits`."""
+        if not self.api_key or not item_id:
+            return None
+        mtype = "tv" if media_type == "tv" else "movie"
+        url = (
+            f"https://api.themoviedb.org/3/{mtype}/{item_id}"
+            f"?api_key={self.api_key}&append_to_response=credits&language={language}"
+        )
+        det = self._fetch_json(url)
+        return det if isinstance(det, dict) else None
+
+    def enrich_candidate(self, cand: dict[str, Any]) -> dict[str, Any]:
+        """Enrich a normalized TMDB search candidate with director, cast, genres, and runtime."""
+        sid = cand.get("source_id")
+        if cand.get("source") != "tmdb" or not sid:
+            return cand
+        mtype = "tv" if cand.get("media_type") == "tv" else "movie"
+        det = self.get_details(sid, media_type=mtype)
+        if not det:
+            return cand
+
+        credits = det.get("credits") or {}
+        directors = [c["name"] for c in credits.get("crew", []) if c.get("job") == "Director" and c.get("name")]
+        if not directors and det.get("created_by"):
+            directors = [c["name"] for c in det["created_by"] if c.get("name")]
+        actors = [c["name"] for c in credits.get("cast", [])[:10] if c.get("name")]
+        genres = [g["name"] for g in det.get("genres", []) if g.get("name")]
+        ep_rt = det.get("episode_run_time")
+        runtime = det.get("runtime") or (ep_rt[0] if isinstance(ep_rt, list) and ep_rt else 0) or 0
+        rdate = det.get("release_date") or det.get("first_air_date") or ""
+        poster_p = det.get("poster_path")
+        back_p = det.get("backdrop_path")
+        return {
+            **cand,
+            "title": (det.get("title") or det.get("name") or cand.get("title") or "").strip(),
+            "original_title": (det.get("original_title") or det.get("original_name") or cand.get("original_title") or "").strip(),
+            "year": rdate[:4] if len(rdate) >= 4 else cand.get("year", ""),
+            "rating": round(float(det.get("vote_average") or cand.get("rating") or 0), 1),
+            "runtime_min": int(runtime),
+            "overview": (det.get("overview") or cand.get("overview") or "").strip(),
+            "genres": genres,
+            "directors": directors,
+            "actors": actors,
+            "poster_url": f"{TMDB_IMAGE_BASE_POSTER}{poster_p}" if poster_p else cand.get("poster_url", ""),
+            "fanart_url": f"{TMDB_IMAGE_BASE_ORIGINAL}{back_p}" if back_p else cand.get("fanart_url", ""),
+        }

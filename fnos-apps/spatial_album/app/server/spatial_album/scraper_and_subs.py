@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 import html as html_lib
 import json
 import os
@@ -11,69 +12,77 @@ import re
 import shutil
 from typing import Any
 from urllib.parse import quote
-import xml.etree.ElementTree as ET
-from xml.dom import minidom
 
 import httpx
 
-TMDB_API_KEY = os.environ.get("TMDB_API_KEY", "f090bb54758cabf231fb605d3e3e0468")
-PROXY_URL = os.environ.get("SPATIAL_HTTP_PROXY", "http://127.0.0.1:7897")
-# javinfo.dev 聚合 API（POST /movie，需 x-javinfo-key），一个 Key 可查 fanza/dmm/javdb/javbus 等
-JAVINFO_API_KEY = os.environ.get("JAVINFO_API_KEY", "")
-JAVINFO_API_BASE = os.environ.get("JAVINFO_API_BASE", "https://api.javinfo.dev")
+from media_clients.tmdb import (
+    TMDB_IMAGE_BASE_ORIGINAL as TMDB_ORIGINAL,
+    TMDB_IMAGE_BASE_POSTER as TMDB_POSTER,
+    TmdbClient,
+)
+from media_core.codes import (
+    CARIB_CODE_RE,
+    FC2_CODE_RE,
+    JAV_CODE_RE,
+    JAV_IGNORE_PREFIXES,
+    parse_jav_code,
+)
+from media_core.nfo import build_movie_nfo_bytes
+from media_core.titles import (
+    NOISE_RE as _NOISE_RE,
+    SEASON_RE as _SEASON_RE,
+    clean_release_title as _clean_search_query,
+    split_query_variants as _split_query_variants,
+)
+
 # 同一番号在批量整理里可能查多次，缓存一下避免重复计费（每次 /movie 约 $0.0008）
 _JAVINFO_CACHE: dict[str, list[dict[str, Any]]] = {}
-TMDB_POSTER = "https://image.tmdb.org/t/p/w500"
-TMDB_ORIGINAL = "https://image.tmdb.org/t/p/original"
 SUB_EXTS = {".vtt", ".srt", ".ass", ".ssa"}
-JAV_CODE_RE = re.compile(r"\b([A-Za-z]{2,6})[-_ ]?(\d{2,5})\b")
-FC2_CODE_RE = re.compile(r"FC2[-_]?(?:PPV)?[-_]?(\d{5,7})", re.IGNORECASE)
-CARIB_CODE_RE = re.compile(r"(\d{6})[-_](\d{3})")
-JAV_IGNORE_PREFIXES = {
-    "HTTP", "HTTPS", "PAGE", "SIZE", "PART", "DISC", "TRACK", "EP", "CD", "BD", "DVD",
-    "DDP", "ATMOS", "H264", "X264", "X265", "HEVC", "AVC", "AAC", "FLAC", "WEB", "NF",
-    "TV", "OVA", "OP", "ED", "SP", "PV", "CM", "MA10P", "RAW", "FLUX", "PSYCHD", "AMZN",
-}
+
+
+@dataclass
+class ScraperConfig:
+    """Explicit runtime configuration for network scrapers (keys, proxy, endpoints)."""
+
+    http_proxy: str = ""
+    tmdb_api_key: str = ""
+    javinfo_api_key: str = ""
+    javinfo_api_base: str = "https://api.javinfo.dev"
+
+    @classmethod
+    def from_settings(cls, settings: dict[str, Any] | None = None) -> "ScraperConfig":
+        cfg = settings or {}
+        proxy = cfg.get("http_proxy")
+        tmdb_key = cfg.get("tmdb_api_key")
+        jav_key = cfg.get("javinfo_api_key")
+        return cls(
+            http_proxy=str(proxy if proxy is not None else os.environ.get("SPATIAL_HTTP_PROXY", "")).strip(),
+            tmdb_api_key=str(tmdb_key if tmdb_key else os.environ.get("TMDB_API_KEY", "")).strip(),
+            javinfo_api_key=str(jav_key if jav_key is not None else os.environ.get("JAVINFO_API_KEY", "")).strip(),
+            javinfo_api_base=os.environ.get("JAVINFO_API_BASE", "https://api.javinfo.dev").strip() or "https://api.javinfo.dev",
+        )
+
+
+_DEFAULT_CONFIG = ScraperConfig.from_settings()
+
+
+def _resolve_config(config: ScraperConfig | None = None) -> ScraperConfig:
+    return config if config is not None else _DEFAULT_CONFIG
+
 
 def configure_scraper(
     *,
     http_proxy: str | None = None,
     tmdb_api_key: str | None = None,
     javinfo_api_key: str | None = None,
-) -> None:
-    global PROXY_URL, TMDB_API_KEY, JAVINFO_API_KEY
+) -> ScraperConfig:
     if http_proxy is not None:
-        PROXY_URL = http_proxy.strip()
+        _DEFAULT_CONFIG.http_proxy = http_proxy.strip()
     if tmdb_api_key is not None and tmdb_api_key.strip():
-        TMDB_API_KEY = tmdb_api_key.strip()
+        _DEFAULT_CONFIG.tmdb_api_key = tmdb_api_key.strip()
     if javinfo_api_key is not None:
-        JAVINFO_API_KEY = javinfo_api_key.strip()
-
-
-def parse_jav_code(name: str) -> tuple[str, str] | None:
-    """Extract (series_prefix, standard_code) from filenames/folders, ignoring tech tokens."""
-    clean = re.sub(r"[\(\[][0-9a-fA-F]{8}[\)\]]", "", name).strip()
-    clean = re.sub(r"^.*?@", "", clean).strip()
-    clean = re.sub(r"^[\[【][^\]】]*[\]】]", "", clean).strip()
-    m_fc2 = FC2_CODE_RE.search(clean)
-    if m_fc2:
-        return "FC2", f"FC2-PPV-{m_fc2.group(1)}"
-    m_carib = CARIB_CODE_RE.search(clean)
-    if m_carib:
-        return "CARIB", f"{m_carib.group(1)}-{m_carib.group(2)}"
-    for m in JAV_CODE_RE.finditer(clean):
-        pref = m.group(1).upper()
-        if pref not in JAV_IGNORE_PREFIXES:
-            return pref, f"{pref}-{m.group(2)}"
-    return None
-_NOISE_RE = re.compile(
-    r"\b(?:2160p|1080p|720p|480p|4k|8k|3d|hsbs|hou|sbs|web[-_. ]?dl|webrip|bluray|bdrip|remux|hdr10?|dv|"
-    r"dolby|atmos|ddp?5(?:[. ]?1)?|dts[-_. ]?hd|ma|aac|flac|h[. ]?264|h[. ]?265|x264|x265|hevc|avc|10bit|ma10p|"
-    r"nf|amzn|dsnp|hmax|atvp|flux|psychd|vcb[-_. ]?studio|varyg|yts|rarbg|chd|wiki|hdc|dual|multi|"
-    r"proper|repack|extended|uncut|unrated|directors?[-_. ]?cut|imax)\b",
-    re.IGNORECASE,
-)
-_SEASON_RE = re.compile(r"\bS\d{1,2}(?:NF|E\d{1,3})?\b|\bE\d{1,3}\b|\bSeason\s*\d+\b|第[一二三四五六七八九十\d]+季", re.IGNORECASE)
+        _DEFAULT_CONFIG.javinfo_api_key = javinfo_api_key.strip()
+    return _DEFAULT_CONFIG
 
 
 def _read_text_auto(path: Path) -> str:
@@ -167,12 +176,20 @@ def render_subtitle_as_vtt(sub_path: Path, offset_sec: float = 0.0) -> str:
     return "\n".join(out)
 
 
-def _http_get_json(url: str, timeout: float = 6.0, proxy_first: bool = False, ua: str = "") -> Any | None:
+def _http_get_json(
+    url: str,
+    timeout: float = 6.0,
+    proxy_first: bool = False,
+    ua: str = "",
+    *,
+    config: ScraperConfig | None = None,
+) -> Any | None:
+    cfg = _resolve_config(config)
     headers = {
         "User-Agent": ua or "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0 Safari/537.36",
         "Accept": "application/json, text/plain, */*",
     }
-    p_url = PROXY_URL or None
+    p_url = cfg.http_proxy or None
     proxies = (p_url, None) if (proxy_first and p_url) else ((None, p_url) if p_url else (None,))
     seen_p: list[str | None] = []
     for pr in proxies:
@@ -189,45 +206,12 @@ def _http_get_json(url: str, timeout: float = 6.0, proxy_first: bool = False, ua
     return None
 
 
-def _clean_search_query(raw: str) -> tuple[str, str, str]:
-    """Strip resolution/codec/group release tags and extract (clean_title, year, inferred_kind)."""
-    text = raw.strip()
-    inferred_kind = ""
-    if JAV_CODE_RE.search(text):
-        inferred_kind = "jav"
-    if _SEASON_RE.search(text):
-        inferred_kind = inferred_kind or "tv"
-
-    # Remove bracketed release tags like [VCB-Studio] / 【1080p】 unless only a 4-digit year
-    cleaned = re.sub(r"[\[【][^\]】]*[\]】]", " ", text)
-    cleaned = re.sub(r"\((?!\d{4}\))[^)]*\)", " ", cleaned)
-    cleaned = re.sub(r"[._]+", " ", cleaned)
-
-    # Extract standalone release year (1940-2029)
-    year_found = ""
-    ym = re.findall(r"\b(19[4-9]\d|20[0-2]\d)\b", cleaned)
-    if ym:
-        year_found = ym[-1]
-
-    # Cut off scene suffix starting at season/tech marker if separated by dots
-    cut_m = re.search(r"[. _](?:S\d{1,2}(?:NF|E\d{1,3})?|1080p|2160p|720p|WEB[-_. ]?DL|BluRay|BDRip)[. _]", cleaned, re.I)
-    if cut_m and cut_m.start() > 2:
-        cleaned = cleaned[: cut_m.start()]
-    cleaned = _SEASON_RE.sub(" ", cleaned)
-    cleaned = _NOISE_RE.sub(" ", cleaned)
-    if year_found:
-        cleaned = re.sub(rf"\b{year_found}\b", " ", cleaned)
-    # Strip trailing isolated hyphen tokens like " -PSYCHD" or " -FLUX"
-    cleaned = re.sub(r"\s*-\s*[A-Za-z0-9]*$", "", cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip(" -_")
-    return (cleaned or text, year_found, inferred_kind)
-
-
-def _http_download(url: str, dst: Path) -> bool:
+def _http_download(url: str, dst: Path, *, config: ScraperConfig | None = None) -> bool:
     if not url:
         return False
+    cfg = _resolve_config(config)
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0 Safari/537.36"}
-    proxies = (PROXY_URL, None) if PROXY_URL else (None,)
+    proxies = (cfg.http_proxy, None) if cfg.http_proxy else (None,)
     for proxy in proxies:
         try:
             with httpx.Client(timeout=15.0, proxy=proxy, follow_redirects=True) as cli:
@@ -240,7 +224,7 @@ def _http_download(url: str, dst: Path) -> bool:
     return False
 
 
-def _search_r18_jav(code_query: str) -> list[dict[str, Any]]:
+def _search_r18_jav(code_query: str, *, config: ScraperConfig | None = None) -> list[dict[str, Any]]:
     """Query R18.dev open JSON API for structured JAV metadata and cover URLs."""
     m = JAV_CODE_RE.search(code_query)
     if not m:
@@ -254,7 +238,7 @@ def _search_r18_jav(code_query: str) -> list[dict[str, Any]]:
         f"https://r18.dev/videos/vod/movies/detail/-/combined=1{prefix}00{num}/json",
     ]
     for url in urls:
-        data = _http_get_json(url, timeout=5.0, proxy_first=True, ua="curl/8.5.0")
+        data = _http_get_json(url, timeout=5.0, proxy_first=True, ua="curl/8.5.0", config=config)
         if not isinstance(data, dict) or not (data.get("title") or data.get("title_ja") or data.get("title_en")):
             continue
         title = (data.get("title_ja") or data.get("title") or data.get("title_en") or clean_code).strip()
@@ -310,14 +294,17 @@ def _http_post_json(
     timeout: float = 8.0,
     headers: dict[str, str] | None = None,
     proxy_first: bool = False,
+    *,
+    config: ScraperConfig | None = None,
 ) -> Any | None:
+    cfg = _resolve_config(config)
     base_headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0 Safari/537.36",
         "Accept": "application/json, text/plain, */*",
     }
     if headers:
         base_headers.update({k: v for k, v in headers.items() if v})
-    p_url = PROXY_URL or None
+    p_url = cfg.http_proxy or None
     proxies = (p_url, None) if (proxy_first and p_url) else ((None, p_url) if p_url else (None,))
     seen_p: list[str | None] = []
     for pr in proxies:
@@ -334,13 +321,14 @@ def _http_post_json(
     return None
 
 
-def _search_javinfo(code_query: str) -> list[dict[str, Any]]:
+def _search_javinfo(code_query: str, *, config: ScraperConfig | None = None) -> list[dict[str, Any]]:
     """javinfo.dev 聚合接口：POST /movie，用 x-javinfo-key 鉴权。
 
     官方文档：https://javinfo.dev （API 主机 https://api.javinfo.dev，也可走 RapidAPI）。
     未配置 Key 时静默跳过，不影响后面 r18.dev / DMM 的兜底。
     """
-    if not JAVINFO_API_KEY:
+    cfg = _resolve_config(config)
+    if not cfg.javinfo_api_key:
         return []
     m = JAV_CODE_RE.search(code_query)
     code = f"{m.group(1).upper()}-{m.group(2)}" if m else code_query.strip().upper()
@@ -350,11 +338,12 @@ def _search_javinfo(code_query: str) -> list[dict[str, Any]]:
         return [dict(item) for item in _JAVINFO_CACHE[code]]
 
     data = _http_post_json(
-        f"{JAVINFO_API_BASE}/movie",
+        f"{cfg.javinfo_api_base}/movie",
         {"q": code},
         timeout=9.0,
-        headers={"x-javinfo-key": JAVINFO_API_KEY},
+        headers={"x-javinfo-key": cfg.javinfo_api_key},
         proxy_first=False,
+        config=cfg,
     )
     if not isinstance(data, dict):
         return []
@@ -398,12 +387,13 @@ def _search_javinfo(code_query: str) -> list[dict[str, Any]]:
     return out
 
 
-def _search_jav_candidate(code_query: str) -> list[dict[str, Any]]:
+def _search_jav_candidate(code_query: str, *, config: ScraperConfig | None = None) -> list[dict[str, Any]]:
     """Try javinfo.dev (if key configured), R18.dev, then DMM/FANZA directly for JAV codes."""
-    cands = _search_javinfo(code_query)
+    cfg = _resolve_config(config)
+    cands = _search_javinfo(code_query, config=cfg)
     if cands:
         return cands
-    cands = _search_r18_jav(code_query)
+    cands = _search_r18_jav(code_query, config=cfg)
     if cands:
         return cands
     m = JAV_CODE_RE.search(code_query)
@@ -417,7 +407,8 @@ def _search_jav_candidate(code_query: str) -> list[dict[str, Any]]:
     }
     cookies = {"age_check_done": "1"}
 
-    for proxy in ("http://127.0.0.1:7897", None):
+    proxies: tuple[str | None, ...] = (cfg.http_proxy, None) if cfg.http_proxy else (None,)
+    for proxy in proxies:
         try:
             with httpx.Client(timeout=3.5, proxy=proxy, follow_redirects=True, cookies=cookies) as cli:
                 detail_html = ""
@@ -498,49 +489,26 @@ def _search_jav_candidate(code_query: str) -> list[dict[str, Any]]:
     return []
 
 
-def _search_tmdb(q: str, year: str = "", endpoint: str = "multi") -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
-    for lang in ("zh-CN", "en-US"):
-        url = f"https://api.themoviedb.org/3/search/{endpoint}?api_key={TMDB_API_KEY}&query={quote(q)}&language={lang}"
-        if year and endpoint in ("movie", "tv"):
-            url += f"&{'year' if endpoint == 'movie' else 'first_air_date_year'}={quote(year)}"
-        data = _http_get_json(url, timeout=5.0, proxy_first=True)
-        if not data or not data.get("results"):
-            continue
-        for item in data["results"]:
-            mtype = item.get("media_type") or endpoint
-            if mtype not in ("movie", "tv"):
-                continue
-            rdate = item.get("release_date") or item.get("first_air_date") or ""
-            iyr = rdate[:4] if len(rdate) >= 4 else ""
-            if year and iyr and iyr != year:
-                continue
-            poster_p = item.get("poster_path")
-            back_p = item.get("backdrop_path")
-            out.append({
-                "source": "tmdb",
-                "source_id": item.get("id"),
-                "media_type": mtype,
-                "title": (item.get("title") or item.get("name") or "").strip(),
-                "original_title": (item.get("original_title") or item.get("original_name") or "").strip(),
-                "year": iyr,
-                "rating": round(float(item.get("vote_average") or 0), 1),
-                "overview": (item.get("overview") or "").strip(),
-                "poster_url": f"{TMDB_POSTER}{poster_p}" if poster_p else "",
-                "fanart_url": f"{TMDB_ORIGINAL}{back_p}" if back_p else "",
-            })
-            if len(out) >= 8:
-                return out
-        if out:
-            return out
-    return out
+def _tmdb_client(config: ScraperConfig | None = None) -> TmdbClient:
+    cfg = _resolve_config(config)
+    return TmdbClient(api_key=cfg.tmdb_api_key, proxy=cfg.http_proxy or None)
 
 
-def _search_bangumi(q: str, year: str = "") -> list[dict[str, Any]]:
+def _search_tmdb(
+    q: str,
+    year: str = "",
+    endpoint: str = "multi",
+    *,
+    config: ScraperConfig | None = None,
+) -> list[dict[str, Any]]:
+    return _tmdb_client(config).search(q, year=year, endpoint=endpoint)
+
+
+def _search_bangumi(q: str, year: str = "", *, config: ScraperConfig | None = None) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for subj_type in (2, 6):
         url = f"https://api.bgm.tv/search/subject/{quote(q)}?type={subj_type}&responseGroup=medium&max_results=6"
-        data = _http_get_json(url, timeout=5.0, proxy_first=False)
+        data = _http_get_json(url, timeout=5.0, proxy_first=False, config=config)
         items = data.get("list") if isinstance(data, dict) else None
         if not items:
             continue
@@ -569,8 +537,8 @@ def _search_bangumi(q: str, year: str = "") -> list[dict[str, Any]]:
     return out[:6]
 
 
-def _search_tvmaze(q: str, year: str = "") -> list[dict[str, Any]]:
-    data = _http_get_json(f"https://api.tvmaze.com/search/shows?q={quote(q)}", timeout=5.0, proxy_first=False)
+def _search_tvmaze(q: str, year: str = "", *, config: ScraperConfig | None = None) -> list[dict[str, Any]]:
+    data = _http_get_json(f"https://api.tvmaze.com/search/shows?q={quote(q)}", timeout=5.0, proxy_first=False, config=config)
     if not isinstance(data, list):
         return []
     out: list[dict[str, Any]] = []
@@ -601,8 +569,8 @@ def _search_tvmaze(q: str, year: str = "") -> list[dict[str, Any]]:
     return out
 
 
-def _search_jikan(q: str, year: str = "") -> list[dict[str, Any]]:
-    data = _http_get_json(f"https://api.jikan.moe/v4/anime?q={quote(q)}&limit=5", timeout=5.0, proxy_first=True)
+def _search_jikan(q: str, year: str = "", *, config: ScraperConfig | None = None) -> list[dict[str, Any]]:
+    data = _http_get_json(f"https://api.jikan.moe/v4/anime?q={quote(q)}&limit=5", timeout=5.0, proxy_first=True, config=config)
     items = data.get("data") if isinstance(data, dict) else None
     if not isinstance(items, list):
         return []
@@ -629,11 +597,11 @@ def _search_jikan(q: str, year: str = "") -> list[dict[str, Any]]:
     return out
 
 
-def _search_itunes(q: str, year: str = "") -> list[dict[str, Any]]:
+def _search_itunes(q: str, year: str = "", *, config: ScraperConfig | None = None) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for country in ("cn", "us"):
         url = f"https://itunes.apple.com/search?term={quote(q)}&entity=movie&country={country}&limit=5"
-        data = _http_get_json(url, timeout=5.0, proxy_first=(country == "us"))
+        data = _http_get_json(url, timeout=5.0, proxy_first=(country == "us"), config=config)
         results = data.get("results") if isinstance(data, dict) else None
         if not results:
             continue
@@ -663,8 +631,8 @@ def _search_itunes(q: str, year: str = "") -> list[dict[str, Any]]:
     return out
 
 
-def _search_douban(q: str, year: str = "") -> list[dict[str, Any]]:
-    db = _http_get_json(f"https://movie.douban.com/j/subject_suggest?q={quote(q)}", timeout=5.0, proxy_first=False)
+def _search_douban(q: str, year: str = "", *, config: ScraperConfig | None = None) -> list[dict[str, Any]]:
+    db = _http_get_json(f"https://movie.douban.com/j/subject_suggest?q={quote(q)}", timeout=5.0, proxy_first=False, config=config)
     if not isinstance(db, list):
         return []
     out: list[dict[str, Any]] = []
@@ -690,30 +658,16 @@ def _search_douban(q: str, year: str = "") -> list[dict[str, Any]]:
     return out
 
 
-def _split_query_variants(clean_q: str, raw_q: str) -> list[str]:
-    """Generate clean search variants, including CJK-only / English-only slices for bilingual titles."""
-    variants: list[str] = []
-    for cand in (clean_q, raw_q):
-        c = cand.strip()
-        if c and c not in variants:
-            variants.append(c)
-    cjk = re.findall(r"[\u4e00-\u9fff\u3040-\u30ff]+", clean_q)
-    ascii_words = re.findall(r"[A-Za-z0-9][A-Za-z0-9'&: -]*", clean_q)
-    cjk_str = " ".join(cjk).strip()
-    ascii_str = " ".join(w.strip() for w in ascii_words if len(w.strip()) >= 2).strip()
-    for extra in (cjk_str, ascii_str):
-        if extra and len(extra) >= 2 and extra not in variants:
-            variants.append(extra)
-    return variants[:3]
-
-
 def search_network_candidates(
     query: str,
     year: str = "",
     source: str = "auto",
     media_hint: str = "",
+    *,
+    config: ScraperConfig | None = None,
 ) -> list[dict[str, Any]]:
     """Search TMDB, Bangumi, TVMaze, Jikan, iTunes, Douban, R18.dev, and DMM in parallel."""
+    cfg = _resolve_config(config)
     raw_q = query.strip()
     if not raw_q:
         return []
@@ -727,10 +681,10 @@ def search_network_candidates(
 
     if source == "javinfo":
         # 只查 javinfo.dev（设置里配了 API Key 才有结果）
-        return _search_javinfo(jav_parsed[1] if jav_parsed else raw_q)
+        return _search_javinfo(jav_parsed[1] if jav_parsed else raw_q, config=cfg)
 
     if source == "jav" or (source == "auto" and (jav_parsed is not None or hint == "jav")):
-        jav_res = _search_jav_candidate(jav_parsed[1] if jav_parsed else raw_q)
+        jav_res = _search_jav_candidate(jav_parsed[1] if jav_parsed else raw_q, config=cfg)
         if source == "jav" or jav_res:
             return jav_res
 
@@ -743,31 +697,31 @@ def search_network_candidates(
     tmdb_ep = "tv" if source == "tmdb" and hint in ("series", "tv") else ("movie" if source == "tmdb" and hint == "movie" else "multi")
 
     if source == "tmdb":
-        tasks.append(("tmdb", lambda: _search_tmdb(primary_q, explicit_year, tmdb_ep)))
+        tasks.append(("tmdb", lambda: _search_tmdb(primary_q, explicit_year, tmdb_ep, config=cfg)))
         if alt_q:
-            tasks.append(("tmdb_alt", lambda: _search_tmdb(alt_q, explicit_year, "multi")))
+            tasks.append(("tmdb_alt", lambda: _search_tmdb(alt_q, explicit_year, "multi", config=cfg)))
     elif source == "bangumi":
-        tasks.append(("bangumi", lambda: _search_bangumi(primary_q, explicit_year)))
+        tasks.append(("bangumi", lambda: _search_bangumi(primary_q, explicit_year, config=cfg)))
         if alt_q:
-            tasks.append(("bangumi_alt", lambda: _search_bangumi(alt_q, explicit_year)))
+            tasks.append(("bangumi_alt", lambda: _search_bangumi(alt_q, explicit_year, config=cfg)))
     elif source == "tvmaze":
-        tasks.append(("tvmaze", lambda: _search_tvmaze(primary_q, explicit_year)))
+        tasks.append(("tvmaze", lambda: _search_tvmaze(primary_q, explicit_year, config=cfg)))
     elif source == "jikan":
-        tasks.append(("jikan", lambda: _search_jikan(primary_q, explicit_year)))
+        tasks.append(("jikan", lambda: _search_jikan(primary_q, explicit_year, config=cfg)))
     elif source == "itunes":
-        tasks.append(("itunes", lambda: _search_itunes(primary_q, explicit_year)))
+        tasks.append(("itunes", lambda: _search_itunes(primary_q, explicit_year, config=cfg)))
     elif source == "douban":
-        tasks.append(("douban", lambda: _search_douban(primary_q, explicit_year)))
+        tasks.append(("douban", lambda: _search_douban(primary_q, explicit_year, config=cfg)))
     else:
-        tasks.append(("tmdb", lambda: _search_tmdb(primary_q, explicit_year, "multi")))
+        tasks.append(("tmdb", lambda: _search_tmdb(primary_q, explicit_year, "multi", config=cfg)))
         if alt_q and alt_q != primary_q:
-            tasks.append(("tmdb_alt", lambda: _search_tmdb(alt_q, explicit_year, "multi")))
-        tasks.append(("bangumi", lambda: _search_bangumi(primary_q, explicit_year)))
-        tasks.append(("tvmaze", lambda: _search_tvmaze(primary_q, explicit_year)))
-        tasks.append(("douban", lambda: _search_douban(primary_q, explicit_year)))
-        tasks.append(("itunes", lambda: _search_itunes(primary_q, explicit_year)))
+            tasks.append(("tmdb_alt", lambda: _search_tmdb(alt_q, explicit_year, "multi", config=cfg)))
+        tasks.append(("bangumi", lambda: _search_bangumi(primary_q, explicit_year, config=cfg)))
+        tasks.append(("tvmaze", lambda: _search_tvmaze(primary_q, explicit_year, config=cfg)))
+        tasks.append(("douban", lambda: _search_douban(primary_q, explicit_year, config=cfg)))
+        tasks.append(("itunes", lambda: _search_itunes(primary_q, explicit_year, config=cfg)))
         if hint in ("anime", "series", "tv"):
-            tasks.append(("jikan", lambda: _search_jikan(primary_q, explicit_year)))
+            tasks.append(("jikan", lambda: _search_jikan(primary_q, explicit_year, config=cfg)))
 
     candidates: list[dict[str, Any]] = []
     with ThreadPoolExecutor(max_workers=min(7, max(1, len(tasks)))) as pool:
@@ -782,7 +736,7 @@ def search_network_candidates(
     if source == "auto" and not any(c["source"] == "tmdb" for c in candidates):
         db_entries = [c for c in candidates if c["source"] == "douban"]
         for dbe in db_entries[:2]:
-            for t in _search_tmdb(dbe["title"], explicit_year):
+            for t in _search_tmdb(dbe["title"], explicit_year, config=cfg):
                 candidates.insert(0, t)
 
     # Deduplicate same source+id and gently boost items matching detected_year
@@ -800,11 +754,11 @@ def search_network_candidates(
     return unique[:24]
 
 
-def _enrich_candidate(cand: dict[str, Any]) -> dict[str, Any]:
+def _enrich_candidate(cand: dict[str, Any], *, config: ScraperConfig | None = None) -> dict[str, Any]:
     src = cand.get("source")
     sid = cand.get("source_id")
     if src == "bangumi" and sid:
-        det = _http_get_json(f"https://api.bgm.tv/v0/subjects/{sid}", timeout=5.0)
+        det = _http_get_json(f"https://api.bgm.tv/v0/subjects/{sid}", timeout=5.0, config=config)
         if isinstance(det, dict):
             tags = [t.get("name", "") for t in (det.get("tags") or [])[:8] if isinstance(t, dict) and t.get("name")]
             imgs = det.get("images") or {}
@@ -822,40 +776,20 @@ def _enrich_candidate(cand: dict[str, Any]) -> dict[str, Any]:
 
     if src != "tmdb" or not sid:
         return cand
-    mtype = "tv" if cand.get("media_type") == "tv" else "movie"
-    url = f"https://api.themoviedb.org/3/{mtype}/{sid}?api_key={TMDB_API_KEY}&append_to_response=credits&language=zh-CN"
-    det = _http_get_json(url, timeout=6.0, proxy_first=True)
-    if not det:
-        return cand
-    credits = det.get("credits") or {}
-    directors = [c["name"] for c in credits.get("crew", []) if c.get("job") == "Director"]
-    if not directors and det.get("created_by"):
-        directors = [c["name"] for c in det["created_by"] if c.get("name")]
-    actors = [c["name"] for c in credits.get("cast", [])[:10] if c.get("name")]
-    genres = [g["name"] for g in det.get("genres", []) if g.get("name")]
-    runtime = det.get("runtime") or ((det.get("episode_run_time") or [0])[0] if isinstance(det.get("episode_run_time"), list) else 0) or 0
-    rdate = det.get("release_date") or det.get("first_air_date") or ""
-    poster_p = det.get("poster_path")
-    back_p = det.get("backdrop_path")
-    return {
-        **cand,
-        "title": (det.get("title") or det.get("name") or cand.get("title") or "").strip(),
-        "original_title": (det.get("original_title") or det.get("original_name") or cand.get("original_title") or "").strip(),
-        "year": rdate[:4] if len(rdate) >= 4 else cand.get("year", ""),
-        "rating": round(float(det.get("vote_average") or cand.get("rating") or 0), 1),
-        "runtime_min": int(runtime),
-        "overview": (det.get("overview") or cand.get("overview") or "").strip(),
-        "genres": genres,
-        "directors": directors,
-        "actors": actors,
-        "poster_url": f"{TMDB_POSTER}{poster_p}" if poster_p else cand.get("poster_url", ""),
-        "fanart_url": f"{TMDB_ORIGINAL}{back_p}" if back_p else cand.get("fanart_url", ""),
-    }
+    return _tmdb_client(config).enrich_candidate(cand)
 
 
-def apply_candidate_to_folder(folder: Path, primary_video: Path, candidate: dict[str, Any], is_root_file: bool = False) -> dict[str, Any]:
+def apply_candidate_to_folder(
+    folder: Path,
+    primary_video: Path,
+    candidate: dict[str, Any],
+    is_root_file: bool = False,
+    *,
+    config: ScraperConfig | None = None,
+) -> dict[str, Any]:
     """Download poster/fanart, write standard movie.nfo (or <stem>.nfo), and return saved metadata."""
-    meta = _enrich_candidate(candidate)
+    cfg = _resolve_config(config)
+    meta = _enrich_candidate(candidate, config=cfg)
     folder.mkdir(parents=True, exist_ok=True)
     stem = primary_video.stem
 
@@ -863,8 +797,8 @@ def apply_candidate_to_folder(folder: Path, primary_video: Path, candidate: dict
     fanart_file = folder / (f"{stem}-fanart.jpg" if is_root_file else "fanart.jpg")
     nfo_file = folder / (f"{stem}.nfo" if is_root_file else "movie.nfo")
 
-    poster_ok = _http_download(meta.get("poster_url", ""), poster_file)
-    fanart_ok = _http_download(meta.get("fanart_url", ""), fanart_file)
+    poster_ok = _http_download(meta.get("poster_url", ""), poster_file, config=cfg)
+    fanart_ok = _http_download(meta.get("fanart_url", ""), fanart_file, config=cfg)
 
     # For wide JAV covers downloaded as both poster & fanart, crop right 2:3 front cover to poster.jpg
     if meta.get("media_type") == "jav" and poster_ok:
@@ -881,26 +815,13 @@ def apply_candidate_to_folder(folder: Path, primary_video: Path, candidate: dict
         except Exception:
             pass
 
-    root = ET.Element("movie")
-    ET.SubElement(root, "title").text = meta.get("title", stem)
-    ET.SubElement(root, "originaltitle").text = meta.get("original_title", "")
-    ET.SubElement(root, "year").text = meta.get("year", "")
-    if meta.get("rating"):
-        ET.SubElement(root, "rating").text = str(meta["rating"])
-    if meta.get("runtime_min"):
-        ET.SubElement(root, "runtime").text = str(meta["runtime_min"])
-    ET.SubElement(root, "plot").text = meta.get("overview", "")
-    for d in meta.get("directors", []):
-        ET.SubElement(root, "director").text = d
-    for g in meta.get("genres", []):
-        ET.SubElement(root, "genre").text = g
-    for a in meta.get("actors", []):
-        ae = ET.SubElement(root, "actor")
-        ET.SubElement(ae, "name").text = a
-    ET.SubElement(root, "poster").text = poster_file.name
-    ET.SubElement(root, "fanart").text = fanart_file.name
-
-    xml_bytes = minidom.parseString(ET.tostring(root, encoding="utf-8")).toprettyxml(indent="  ", encoding="utf-8")
+    xml_bytes = build_movie_nfo_bytes(
+        meta,
+        poster_name=poster_file.name,
+        fanart_name=fanart_file.name,
+        stem_fallback=stem,
+        include_extended=False,
+    )
     nfo_file.write_bytes(xml_bytes)
 
     return {
@@ -926,15 +847,17 @@ def organize_jav_movie(
     *,
     is_root_file: bool = False,
     organize_inplace: bool = True,
+    config: ScraperConfig | None = None,
 ) -> dict[str, Any]:
     """Extract JAV code, organize into <lib_root>/<SERIES>/<CODE>/, and generate dual posters & NFOs."""
+    cfg = _resolve_config(config)
     primary = video_paths[0]
     parsed = parse_jav_code(primary.stem) or parse_jav_code(folder.name)
     if not parsed:
         raise ValueError(f"未能从「{primary.name}」提取有效 JAV 番号")
     series, code = parsed
 
-    cands = _search_jav_candidate(code)
+    cands = _search_jav_candidate(code, config=cfg)
     candidate = cands[0] if cands else {
         "source": "local",
         "source_id": code,
@@ -983,7 +906,7 @@ def organize_jav_movie(
         new_video_paths = [vp for vp in video_paths if vp.is_file()]
 
     eff_primary = new_video_paths[0] if new_video_paths else (target_dir / primary.name)
-    meta = apply_candidate_to_folder(target_dir, eff_primary, candidate, is_root_file=False)
+    meta = apply_candidate_to_folder(target_dir, eff_primary, candidate, is_root_file=False, config=cfg)
 
     # Also write Kodi/Feiniu code-named sidecar files (<CODE>.nfo, <CODE>-poster.jpg, landscape.jpg)
     poster_p = target_dir / "poster.jpg"

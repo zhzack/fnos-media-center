@@ -18,13 +18,20 @@ import time
 import argparse
 import urllib.request
 import urllib.parse
+from pathlib import Path
 from typing import Dict, List, Optional, Any, Tuple
-from movie_parser import parse_movie_filename, is_movie_file, is_mac_junk
 
-# 默认 TMDB 公用只读 API Key (来自官方 Kodi Scraper)
-DEFAULT_TMDB_API_KEY = "f090bb54758cabf231fb605d3e3e0468"
-TMDB_IMAGE_BASE_POSTER = "https://image.tmdb.org/t/p/w500"
-TMDB_IMAGE_BASE_ORIGINAL = "https://image.tmdb.org/t/p/original"
+_REPO_PKG_DIR = Path(__file__).resolve().parents[2] / "packages"
+if _REPO_PKG_DIR.is_dir() and str(_REPO_PKG_DIR) not in sys.path:
+    sys.path.insert(0, str(_REPO_PKG_DIR))
+
+from media_clients.tmdb import (
+    TMDB_IMAGE_BASE_ORIGINAL,
+    TMDB_IMAGE_BASE_POSTER,
+    TmdbClient,
+)
+from media_core.nfo import build_movie_nfo as _build_shared_movie_nfo
+from movie_parser import parse_movie_filename, is_movie_file, is_mac_junk
 
 # 默认扫描目录
 DEFAULT_NAS_MOVIE_DIR = "/vol00/ST1000NM0033-9ZM173/电影"
@@ -41,13 +48,14 @@ def get_actual_target_dir(dir_path: str) -> str:
 
 
 class MovieScraper:
-    def __init__(self, api_key: str = DEFAULT_TMDB_API_KEY, proxy: Optional[str] = None):
-        self.api_key = api_key
-        self.proxy = proxy
+    def __init__(self, api_key: Optional[str] = None, proxy: Optional[str] = None):
+        self.api_key = (api_key if api_key is not None else os.environ.get("TMDB_API_KEY", "")).strip()
+        self.proxy = proxy or os.environ.get("SPATIAL_HTTP_PROXY") or None
         self.headers = {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
         }
         self.opener = self._build_opener()
+        self.tmdb = TmdbClient(api_key=self.api_key, proxy=self.proxy)
 
     def _build_opener(self):
         handlers = []
@@ -70,27 +78,7 @@ class MovieScraper:
 
     def search_tmdb(self, query: str, year: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """在 TMDB 中搜索电影"""
-        if not query or not query.strip():
-            return None
-        q = query.strip()
-        url = f"https://api.themoviedb.org/3/search/movie?api_key={self.api_key}&query={urllib.parse.quote(q)}&language=zh-CN"
-        if year:
-            url += f"&year={year}"
-            
-        data = self._fetch_json(url)
-        if data and data.get('results'):
-            # 优先返回 popularity 最高或第一条匹配
-            results = data['results']
-            return results[0]
-            
-        # 若带年份未找到，尝试不带年份容错
-        if year:
-            url_no_year = f"https://api.themoviedb.org/3/search/movie?api_key={self.api_key}&query={urllib.parse.quote(q)}&language=zh-CN"
-            data2 = self._fetch_json(url_no_year)
-            if data2 and data2.get('results'):
-                return data2['results'][0]
-                
-        return None
+        return self.tmdb.search_raw_movie(query, year=year, language="zh-CN")
 
     def search_douban_suggest(self, query: str) -> Optional[Dict[str, Any]]:
         """在豆瓣快速建议中搜索"""
@@ -104,8 +92,7 @@ class MovieScraper:
 
     def get_tmdb_details(self, movie_id: int) -> Optional[Dict[str, Any]]:
         """获取 TMDB 电影完整详情（包括演职员演义表）"""
-        url = f"https://api.themoviedb.org/3/movie/{movie_id}?api_key={self.api_key}&append_to_response=credits&language=zh-CN"
-        return self._fetch_json(url)
+        return self.tmdb.get_details(movie_id, media_type="movie", language="zh-CN")
 
     def scrape_movie(self, title_candidates: List[str], year: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """
@@ -205,45 +192,12 @@ class MovieScraper:
 
 def build_movie_nfo(metadata: Dict[str, Any], poster_name: str = "poster.jpg", fanart_name: str = "fanart.jpg") -> str:
     """生成标准 Kodi / Emby / Jellyfin / 飞牛影视 通用 movie.nfo"""
-    import xml.sax.saxutils as saxutils
-
-    def escape(s: Any) -> str:
-        return saxutils.escape(str(s)) if s is not None else ""
-
-    lines = [
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
-        '<movie>',
-        f'  <title>{escape(metadata.get("title"))}</title>',
-        f'  <originaltitle>{escape(metadata.get("original_title"))}</originaltitle>',
-        f'  <sorttitle>{escape(metadata.get("title"))}</sorttitle>',
-        f'  <year>{escape(metadata.get("year"))}</year>',
-        f'  <premiered>{escape(metadata.get("release_date"))}</premiered>',
-        f'  <rating>{metadata.get("rating", 0.0)}</rating>',
-        f'  <runtime>{metadata.get("runtime", 0)}</runtime>',
-        f'  <plot>{escape(metadata.get("overview"))}</plot>',
-        f'  <outline>{escape(metadata.get("overview"))}</outline>',
-    ]
-
-    for g in metadata.get('genres', []):
-        lines.append(f'  <genre>{escape(g)}</genre>')
-
-    for d in metadata.get('directors', []):
-        lines.append(f'  <director>{escape(d)}</director>')
-
-    for a in metadata.get('actors', []):
-        lines.append('  <actor>')
-        lines.append(f'    <name>{escape(a)}</name>')
-        lines.append('    <role>Actor</role>')
-        lines.append('  </actor>')
-
-    lines.append(f'  <thumb>{poster_name}</thumb>')
-    lines.append(f'  <poster>{poster_name}</poster>')
-    lines.append(f'  <fanart>{fanart_name}</fanart>')
-    lines.append(f'  <landscape>{fanart_name}</landscape>')
-    lines.append(f'  <tmdbid>{metadata.get("tmdb_id")}</tmdbid>')
-    lines.append('</movie>')
-
-    return '\n'.join(lines)
+    return _build_shared_movie_nfo(
+        metadata,
+        poster_name=poster_name,
+        fanart_name=fanart_name,
+        include_extended=True,
+    )
 
 
 def find_all_movie_targets(base_dir: str) -> List[Dict[str, Any]]:

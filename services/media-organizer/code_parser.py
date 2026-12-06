@@ -11,10 +11,24 @@ import sys
 import re
 import argparse
 import subprocess
+from pathlib import Path
 from typing import List, Set, Optional, Tuple
 
-import requests
-from bs4 import BeautifulSoup
+_REPO_PKG_DIR = Path(__file__).resolve().parents[2] / "packages"
+if _REPO_PKG_DIR.is_dir() and str(_REPO_PKG_DIR) not in sys.path:
+    sys.path.insert(0, str(_REPO_PKG_DIR))
+
+from media_core.codes import (
+    CODE_REGEX,
+    IGNORE_WORDS,
+    extract_codes_from_text,
+    normalize_code,
+)
+
+try:
+    import requests
+except ImportError:
+    requests = None  # type: ignore[assignment]
 
 try:
     from rich.console import Console
@@ -25,77 +39,12 @@ except ImportError:
     console = None
     HAS_RICH = False
 
-# 常见番号正则规则：
-# 1. 常规有码/无码番号: 如 CAWD-980, PRWF-017, SNOS-477, SSNI-123, MIDV-001 (支持横杠或无横杠)
-# 2. FC2 系列: 如 FC2-PPV-1234567, FC2-1234567
-# 3. 一本道/加勒比系列: 如 112214-123
-CODE_REGEX = re.compile(
-    r'\b(?:FC2[-_]?(?:PPV)?[-_]?\d{5,7}|\d{6}[-_]\d{3}|[A-Za-z]{2,6}[-_]?\d{2,5})\b',
-    re.IGNORECASE
-)
-
-# 排除常见非番号的英文单词与缩写干扰
-IGNORE_WORDS = {
-    "HTTP", "HTTPS", "PAGE", "SIZE", "ACTOR", "MODEL", "VIDEO", "VIDEOS",
-    "WATCH", "HTML", "INDEX", "HOME", "TAGS", "TYPE", "POST", "DATE",
-    "VIEW", "VIEWS", "FULL", "TRUE", "FALSE", "NONE", "NULL", "UTF", "GBK",
-    "IPV4", "IPV6", "HASH", "INFO", "UUID", "JSON", "USER", "ADMIN", "1080P", "720P", "4K"
-}
-
 
 def print_msg(msg: str, style: str = ""):
     if HAS_RICH and console:
         console.print(msg, style=style)
     else:
         print(msg)
-
-
-def normalize_code(raw: str) -> Optional[str]:
-    """将番号规整化为大写标准格式 (例如 cawd980 -> CAWD-980)"""
-    c = raw.strip().upper()
-    if c in IGNORE_WORDS or len(c) < 5:
-        return None
-
-    # FC2 特殊处理
-    if c.startswith("FC2"):
-        c = re.sub(r'FC2[-_]?(?:PPV)?[-_]?', 'FC2-PPV-', c)
-        return c
-
-    # 一本道 / 加勒比 纯数字组合 (如 112214-123)
-    if re.match(r'^\d{6}[-_]\d{3}$', c):
-        return c.replace('_', '-')
-
-    # 标准番号 (字母+数字)
-    # 例如 CAWD980 -> CAWD-980
-    match_no_hyphen = re.match(r'^([A-Z]{2,6})(\d{2,5})$', c)
-    if match_no_hyphen:
-        prefix, num = match_no_hyphen.groups()
-        if prefix not in IGNORE_WORDS:
-            return f"{prefix}-{num}"
-
-    # 例如 CAWD-980 或 CAWD_980
-    match_hyphen = re.match(r'^([A-Z]{2,6})[-_](\d{2,5})$', c)
-    if match_hyphen:
-        prefix, num = match_hyphen.groups()
-        if prefix not in IGNORE_WORDS:
-            return f"{prefix}-{num}"
-
-    return None
-
-
-def extract_codes_from_text(text: str) -> List[str]:
-    """从纯文本或 HTML 中提取所有番号并去重保持出现顺序"""
-    raw_matches = CODE_REGEX.findall(text)
-    codes = []
-    seen = set()
-
-    for item in raw_matches:
-        norm = normalize_code(item)
-        if norm and norm not in seen:
-            seen.add(norm)
-            codes.append(norm)
-
-    return codes
 
 
 def get_clipboard_text() -> str:
@@ -125,6 +74,21 @@ class WebParser:
             "Referer": url
         }
         proxies = {"http": proxy, "https": proxy} if proxy else None
+
+        if requests is None:
+            import urllib.request
+            import urllib.error
+            try:
+                req = urllib.request.Request(url, headers=headers)
+                opener = urllib.request.build_opener(
+                    *([urllib.request.ProxyHandler({"http": proxy, "https": proxy})] if proxy else [])
+                )
+                with opener.open(req, timeout=12) as resp:
+                    return resp.read().decode("utf-8", errors="replace"), resp.status
+            except urllib.error.HTTPError as exc:
+                return None, exc.code
+            except Exception:
+                return None, None
 
         try:
             resp = requests.get(url, headers=headers, proxies=proxies, timeout=12)

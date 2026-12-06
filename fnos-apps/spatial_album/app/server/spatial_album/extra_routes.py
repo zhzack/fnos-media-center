@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from spatial_album.movies import MovieStore
 from spatial_album.nodes import NodeManager, build_worker_bundle_bytes
 from spatial_album.scraper_and_subs import (
+    ScraperConfig,
     apply_candidate_to_folder,
     configure_scraper,
     list_subtitles_for_dir,
@@ -390,12 +391,14 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
         movie = movie_store.get_movie(movie_id)
         if not movie:
             raise HTTPException(status_code=404, detail="影片不存在")
+        scraper_cfg = ScraperConfig.from_settings(store.get_settings())
         q = query.strip() or movie.get("title") or movie.get("folder_name") or ""
         items = search_network_candidates(
             q,
             year=year.strip(),
             source=source,
             media_hint=movie.get("category") or "",
+            config=scraper_cfg,
         )
         return {"query": q, "source": source, "items": items}
 
@@ -405,6 +408,7 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
         if not movie:
             raise HTTPException(status_code=404, detail="影片不存在")
         folder, video_path, is_root_file = _resolve_movie_folder_and_video(movie_id, 0)
+        scraper_cfg = ScraperConfig.from_settings(store.get_settings())
 
         candidate = req.candidate
         if req.mode != "apply" or not candidate:
@@ -414,12 +418,13 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
                 year=req.year.strip(),
                 source=req.source,
                 media_hint=movie.get("category") or "",
+                config=scraper_cfg,
             )
             if not cands:
                 raise HTTPException(status_code=404, detail=f"未从网络匹配到「{q}」的刮削结果，可尝试手动搜索更精确的关键词或番号")
             candidate = cands[0]
 
-        meta = apply_candidate_to_folder(folder, video_path, candidate, is_root_file=is_root_file)
+        meta = apply_candidate_to_folder(folder, video_path, candidate, is_root_file=is_root_file, config=scraper_cfg)
         updated = movie_store.update_movie_metadata(movie_id, meta)
         return {"ok": True, "movie": updated}
 
@@ -451,11 +456,7 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
 
     def _run_jav_organize_for_one(movie_id: int, inplace: bool | None = None) -> dict[str, Any]:
         cfg = store.get_settings()
-        configure_scraper(
-                http_proxy=cfg.get("http_proxy"),
-                tmdb_api_key=cfg.get("tmdb_api_key"),
-                javinfo_api_key=cfg.get("javinfo_api_key"),
-            )
+        scraper_cfg = ScraperConfig.from_settings(cfg)
         use_inplace = bool(cfg.get("jav_organize_inplace", True)) if inplace is None else inplace
         movie = movie_store.get_movie(movie_id)
         if not movie:
@@ -472,6 +473,7 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
             lib_root or folder.parent,
             is_root_file=is_root_file,
             organize_inplace=use_inplace,
+            config=scraper_cfg,
         )
         updated = movie_store.relocate_organized_jav(
             movie_id,
@@ -537,12 +539,7 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
             target_ids = [m["movie_id"] for m in res_m.get("movies", [])]
 
         def run_job(ctx):
-            cfg = store.get_settings()
-            configure_scraper(
-                http_proxy=cfg.get("http_proxy"),
-                tmdb_api_key=cfg.get("tmdb_api_key"),
-                javinfo_api_key=cfg.get("javinfo_api_key"),
-            )
+            scraper_cfg = ScraperConfig.from_settings(store.get_settings())
             ok_cnt = 0
             missed: list[str] = []
             tot = len(target_ids)
@@ -555,13 +552,18 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
                 q = movie.get("title") or ""
                 ctx.update(processed=idx, total=tot, step=f"({idx + 1}/{tot}) 正在联网刮削 {q}...")
                 try:
-                    cands = search_network_candidates(q, source="auto", media_hint=movie.get("category") or "")
+                    cands = search_network_candidates(
+                        q,
+                        source="auto",
+                        media_hint=movie.get("category") or "",
+                        config=scraper_cfg,
+                    )
                     if not cands:
                         missed.append(q)
                         ctx.log(f"❌ 未匹配: {q}")
                         continue
                     folder, vp, is_root = _resolve_movie_folder_and_video(mid, 0)
-                    meta = apply_candidate_to_folder(folder, vp, cands[0], is_root_file=is_root)
+                    meta = apply_candidate_to_folder(folder, vp, cands[0], is_root_file=is_root, config=scraper_cfg)
                     movie_store.update_movie_metadata(mid, meta)
                     ok_cnt += 1
                     ctx.log(f"✅ {q} -> {meta.get('title')} ({cands[0].get('source')})")
