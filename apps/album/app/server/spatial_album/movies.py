@@ -2071,13 +2071,14 @@ class MovieStore:
             now_ts = time.time()
             cached_credits = meta.get("credits")
             credits_ts = float(meta.get("credits_ts") or 0)
-            if isinstance(cached_credits, list) and (now_ts - credits_ts) < 86400:
+            if isinstance(cached_credits, list) and int(meta.get("credits_v") or 0) == 2 and (now_ts - credits_ts) < 86400:
                 remote_works_raw = cached_credits
             elif hasattr(tmdb_client, "get_person_credits"):
                 try:
                     remote_works_raw = tmdb_client.get_person_credits(meta["person_id"], limit=36)
                     meta["credits"] = remote_works_raw
                     meta["credits_ts"] = now_ts
+                    meta["credits_v"] = 2
                     cache_dirty = True
                 except Exception as exc:
                     logger.debug("Actor credits lookup failed for %s: %s", clean_name, exc)

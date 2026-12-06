@@ -190,6 +190,7 @@ class TmdbClient:
             return []
 
         exclude_genres = {10767, 10763, 10764}  # Talk, News, Reality TV noise
+        self_role_re = r"\b(?:himself|herself|self|guest|panelist|presenter|host)\b"
         merged: dict[tuple[str, int], dict[str, Any]] = {}
 
         def _ingest(items: list[dict[str, Any]], is_director: bool) -> None:
@@ -201,17 +202,21 @@ class TmdbClient:
                 if is_director and str(item.get("job") or "") != "Director":
                     continue
                 gids = set(item.get("genre_ids") or [])
-                if gids & exclude_genres and float(item.get("vote_count") or 0) < 30:
+                if gids & exclude_genres:
                     continue
                 title = str(item.get("title") or item.get("name") or "").strip()
                 if not title:
+                    continue
+                char_name = str(item.get("character") or "").strip()
+                if not is_director and char_name and __import__("re").search(self_role_re, char_name, __import__("re").I):
+                    continue
+                if not is_director and 99 in gids and not char_name:
                     continue
                 rdate = str(item.get("release_date") or item.get("first_air_date") or "")
                 yr = rdate[:4] if len(rdate) >= 4 else ""
                 pp = item.get("poster_path")
                 key = (mtype, int(tid))
                 role_label = "导演" if is_director else "演员"
-                char_name = str(item.get("character") or "").strip()
                 if key in merged:
                     if role_label not in merged[key]["roles"]:
                         merged[key]["roles"].append(role_label)
@@ -238,9 +243,9 @@ class TmdbClient:
             merged.values(),
             key=lambda x: (
                 1 if x["poster_url"] else 0,
-                x["vote_count"] >= 20,
-                round(x["popularity"], 1),
-                x["rating"],
+                min(int(x["vote_count"] or 0), 2000) >= 100,
+                round(float(x["rating"] or 0) * 1.5 + min(float(x["popularity"] or 0), 80.0) * 0.25, 2),
+                int(x["vote_count"] or 0),
                 x["year"],
             ),
             reverse=True,
