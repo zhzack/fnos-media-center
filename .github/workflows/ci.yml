@@ -1,0 +1,100 @@
+name: CI
+
+# 目标：任何一次 push/PR 都能回答两个问题——Python 侧有没有坏、前端能不能构建。
+# 不覆盖的部分（明确写出来，避免误以为"CI 绿了就没事"）：
+#   - 需要 torch 的用例（平台相关，见 pyproject.toml 注释）会被 skip
+#   - 部署到 NAS 的验证不在 CI 里（需要真机），见 docs/14-deploy-runbook.md
+#   - 数据迁移/回滚演练不在 CI 里
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: pytest (py${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.11 = NAS 生产版本；3.12 = 本地开发版本。两者都跑，防止只在一边成立。
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            fnos-apps/spatial_album/app/server/requirements.txt
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[imaging,ply,api,dev]"
+
+      - name: 跑测试
+        run: pytest -q
+
+      - name: 部署脚本语法检查
+        # deploy.py 只在 Windows 上被执行，但语法错误在任何平台都该拦住。
+        run: |
+          python -m py_compile \
+            fnos-apps/spatial_album/scripts/deploy.py \
+            scripts/deploy_studio3d.py
+          bash -n scripts/studio3d/run_studio3d.sh
+          bash -n fnos-apps/spatial_album/scripts/autostart/fnos-apps-autostart.sh
+
+  frontend:
+    name: 前端类型检查与构建
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: fnos-apps/spatial_album/frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: fnos-apps/spatial_album/frontend/package-lock.json
+
+      - run: npm ci --no-audit --no-fund
+
+      # build = vue-tsc -b && vite build，已含类型检查；不再单独跑 --noEmit
+      - run: npm run build
+
+  docs:
+    name: 文档链接与换行符
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 检查 Markdown 内部链接
+        run: python scripts/check_doc_links.py
+
+      - name: 检查 shell / unit 文件必须是 LF
+        # core.autocrlf=true 的 Windows 检出会把 shebang 变成 #!/bin/sh\r，
+        # 在 NAS 上表现为 "bad interpreter" —— 这类问题在 CI 拦比在真机查便宜。
+        run: |
+          bad=0
+          while IFS= read -r f; do
+            if grep -q $'\r' "$f"; then
+              echo "::error file=$f::包含 CRLF，应为 LF"
+              bad=1
+            fi
+          done < <(git ls-files '*.sh' '*.service' 'fnos-apps/spatial_album/cmd/main')
+          exit $bad
