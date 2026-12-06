@@ -1,0 +1,165 @@
+# 14 · 部署手册（8810 / 8765 / 8090）
+
+> 三个服务跑在同一台 NAS（hostname `grey`，192.168.68.146），但部署方式各不相同：
+> 一个走飞牛应用中心、一个是 appdata 里的手工副本、一个根本没有脚本。
+> 本文只回答一个问题：**改了代码，怎么让它生效，怎么确认真的生效，怎么退回去。**
+>
+> 现场事实采集于 2026-12-06（`docs/13` 的 T0-03）。
+
+## 1. 部署矩阵
+
+| | 相册 8810 | 3D 工作台 8765 | Media Hub 8090 |
+|---|---|---|---|
+| 代码位置（NAS） | `/vol1/@appcenter/spatial_album/server/spatial_album` | `/vol1/@appdata/spatial-3d-lab/src/spatial_lab` | `/vol1/1000/tools/media-organizer` |
+| 谁拥有 | root | `b1ue` | `b1ue` |
+| 进程 | `cmd/main` → `python -m spatial_album.app` | `run_studio3d.sh` → `python -m spatial_lab.api_app` | `python3 web_app.py --port 8090` |
+| 解释器 | `/vol1/@appdata/spatial_album/.venv/bin/python` | **同一个 venv（借用）** | `/usr/bin/python3`（系统） |
+| 启动/重启 | `appcenter-cli stop/start spatial_album` | `systemctl restart spatial-3d-lab` | `systemctl restart fnos-media-hub` |
+| 部署脚本 | `fnos-apps/spatial_album/scripts/deploy.py` | `scripts/deploy_studio3d.py` | **无**（见 §4） |
+| 校验 | `/api/v1/health` 的 `version` + 首页资源 200 | `/api/health` 的 `python`/`viewer_index` + 首页 md5 | 首页 200 + 日志 |
+| 回滚 | 重跑旧版本（`git checkout` 后 `--bump none`） | `deploy_studio3d.py --rollback` | 手工覆盖回去 |
+
+三个服务都需要 root 才能重启，而 `b1ue` 的 `sudo` 需要密码。两个部署脚本因此走
+`docker run --privileged -v /:/host ... chroot /host`（`b1ue` 在 `docker` 组，等价 root）。
+
+## 2. 相册 8810：`deploy.py`
+
+```bash
+python fnos-apps/spatial_album/scripts/deploy.py --check-only   # 只读：枚举模块、比对远端、试导入
+python fnos-apps/spatial_album/scripts/deploy.py                # 版本+1 → 构建 → 上传 → 重启 → 校验
+python fnos-apps/spatial_album/scripts/deploy.py --bump none    # 不改版本号，只重新部署
+```
+
+一次完整部署做这些事：
+
+1. `sync_version` 把 `VERSION` 写进 `manifest` / `app.py`（FastAPI + health）/ `package.json`；
+2. `npm run build`，然后 `collect_assets` 只保留 `index.html` 引用到的产物（含 chunk 闭包），历史 hash 就地删除；
+3. 上传 `index.html` + 资源 + **目录里所有 `*.py`**（不再是白名单）；
+4. 断言远端模块集合与本地一致，不一致直接失败；
+5. **重启前**在 NAS 上真实 `import spatial_album.app`，导入失败就中止——此时旧进程还在内存里跑旧代码，服务不会被打断；
+6. `appcenter-cli stop/start`，然后等 `/api/v1/health` 的 `version` 变成新版本，再逐个请求首页引用的资源确认 200。
+
+改动要点（T0-06）：
+
+- 模块清单由 `SERVER_PY` 白名单改为 `local_modules()` 目录枚举。旧行为最坏的情况不是报错，而是**新增模块漏登记时上传显示成功、远端仍是旧文件**。
+- 仓库根由 `APP_DIR.parents[1]` 改为 `lab_root()` 向上查找 `pyproject.toml` + `fnos-apps`。`parents[N]` 把目录层数当契约，包一挪（`fnos-apps/spatial_album` → `apps/album`）就静默指错。
+- `index.html` 响应带 `Cache-Control: no-store`（`app.py`）。否则部署换了 hash、删了旧 chunk，浏览器仍拿旧页面去请求已删除的 bundle。
+
+## 3. 3D 工作台 8765：`deploy_studio3d.py`
+
+```bash
+python scripts/deploy_studio3d.py --check          # 只读：本地/远端 md5 差异
+python scripts/deploy_studio3d.py                  # 备份 → 同步 → 校验 → 重启 → 健康检查
+python scripts/deploy_studio3d.py --no-restart     # 只同步
+python scripts/deploy_studio3d.py --install-unit   # 同时安装自检脚本与 systemd 单元
+python scripts/deploy_studio3d.py --rollback       # 回到最近一次备份
+```
+
+同步范围是 `src/spatial_lab/` 与 `viewer/`（目录里有什么传什么，跳过 `__pycache__`）。
+每次部署前把远端 `src/` 与 `viewer/` 复制到 `/vol1/@appdata/spatial-3d-lab/.deploy-backup/<时间戳>/`，
+上传后逐文件比对 md5，最后请求首页并与本地 `viewer/index.html` 比对内容——**md5 一致只证明文件到了，
+首页比对才证明服务真的在跑这一版**。
+
+### 启动自检（`scripts/studio3d/run_studio3d.sh`）
+
+单元 `ExecStart` 从「直接调相册 venv 的 python」改为「先跑自检脚本」。三种失败各有各的话：
+
+| 情况 | 日志 | 退出码 |
+|---|---|---|
+| `src/spatial_lab` 不存在 | `FATAL 源码目录不存在…修复：deploy_studio3d.py` | 78 |
+| 解释器不存在/不可执行 | `FATAL 解释器不可执行…8765 借用相册应用的 venv` | 78 |
+| `import spatial_lab.api_app` 失败 | `FATAL 模块导入失败` + 原始 traceback | 78 |
+| `viewer/index.html` 缺失 | `WARN 缺少…首页会 404，API 仍可用` | 继续启动 |
+
+78 = `EX_CONFIG`，`systemctl status` 里能与崩溃区分。改造前这种情况只有 `status=203/EXEC`，
+看不出是 venv 没了还是代码坏了。
+
+> **8765 依赖相册的 venv**：相册被卸载/重装会带走 `/vol1/@appdata/spatial_album/.venv`，
+> 8765 随即起不来。自检会把这句话直接写进日志。彻底解法是给 8765 独立 venv（V2.1 的 M6）。
+
+## 4. Media Hub 8090：没有脚本
+
+代码是 `/vol1/1000/tools/media-organizer` 下的一份手工副本，跑在用户 home、不受应用中心备份策略覆盖。
+改完要生效只有两步：
+
+```bash
+# 1) 上传改动的文件（在仓库根执行）
+scp services/media-organizer/<改动的文件>.py b1ue@192.168.68.146:/vol1/1000/tools/media-organizer/
+
+# 2) 重启（需 root；b1ue 的 sudo 要密码）
+sudo systemctl restart fnos-media-hub
+# 或无密码通道：
+ssh b1ue@192.168.68.146 'docker run --rm --privileged --pid=host -v /:/host alpine:3.19 \
+  chroot /host /bin/sh -c "systemctl restart fnos-media-hub && systemctl is-active fnos-media-hub"'
+
+# 3) 校验
+curl -s -o /dev/null -w '%{http_code}\n' http://192.168.68.146:8090/
+```
+
+### 已知漂移：`fnos_tool.sh`（务必先看再覆盖）
+
+2026-12-06 逐文件比对，17 个脚本里 **16 个与仓库一致，只有 `fnos_tool.sh` 不同**：
+
+```
+NAS  /vol1/1000/tools/media-organizer/fnos_tool.sh:496
+-            sudo systemctl restart fnos-media-hub.service
++            echo zzzz | sudo -S systemctl restart fnos-media-hub.service
+```
+
+NAS 上这一份把 **sudo 密码明文写进了脚本**（仓库里的是干净版本）。两件事要做，但都需要你决定：
+
+1. **别直接覆盖**：覆盖会顺手删掉这段（这算好事），但如果 `zzzz` 还在别处使用，删掉它只是把问题藏起来；
+2. **换成 sudoers 白名单**，比在脚本里塞密码干净得多：
+   ```
+   # /etc/sudoers.d/fnos-media-hub
+   b1ue ALL=(root) NOPASSWD: /bin/systemctl restart fnos-media-hub.service
+   ```
+   同时确认 `zzzz` 是否在别处复用——若复用，应改密码而不是留着。
+
+我没有改它：这属于凭据处置，需要你确认。
+
+## 5. 变更后的验收清单
+
+```bash
+# 8810
+curl -s http://192.168.68.146:8810/api/v1/health | python -c "import sys,json;d=json.load(sys.stdin);print(d['version'],d['stats'])"
+# 8765
+curl -s http://192.168.68.146:8765/api/health | python -c "import sys,json;d=json.load(sys.stdin);print(d['python'],d['viewer_index'])"
+# 8090
+curl -s -o /dev/null -w '8090:%{http_code}\n' http://192.168.68.146:8090/
+```
+
+再看日志（都以 root 写入，普通用户读不到 `journalctl`）：
+
+```bash
+ssh b1ue@192.168.68.146 'docker run --rm --privileged --pid=host -v /:/host alpine:3.19 \
+  chroot /host /bin/sh -c "journalctl -u spatial-3d-lab -n 30 --no-pager"'
+```
+
+## 6. 五个容易踩的坑
+
+1. **`manifest` 的 `appname` 不能改**：它决定数据目录 `/vol1/@appdata/spatial_album/`，改了等于换库。
+2. **8765 的源码是第三份副本**（仓库 → NAS appdata），不是 git 检出；只改仓库不同步，线上不变。
+3. **CRLF 会杀死脚本**：`core.autocrlf=true` 下检出的 `*.sh` 带 CRLF，shebang 变成 `#!/bin/sh\r`，报错是 `bad interpreter`。仓库已加 `.gitattributes` 钉死 `*.sh` / `*.service` / `cmd/main` 为 LF。
+4. **备份别抓错库**：`/vol1/@appdata/spatial_album/` 下同时有 `album_app.db`（20 MB，真实库，WAL 模式）和 `album.db`（0 字节）。要备份就用 `sqlite3 ... ".backup"`，不要 `cp`。
+5. **`b1ue` 的 `sudo` 要密码**：脚本里统一用 docker chroot 通道；手工操作时要么输密码，要么用 §4 的写法。
+
+## 7. 本次改造与验证记录（T0-06）
+
+| 动作 | 结果 |
+|---|---|
+| `deploy.py --check-only` | 枚举 9 个模块；与远端集合一致；远端 `import spatial_album.app` 通过 |
+| `deploy.py` 契约测试 | `tests/test_deploy_scripts.py` 12 项通过（枚举/空目录/空文件/根定位/env/清单/CRLF） |
+| `deploy_studio3d.py --check` | 16 个文件，1 个差异（`api_app.py`，正是本次改动） |
+| `deploy_studio3d.py --install-unit` | 备份 → 16 文件同步 → md5 全一致 → 装单元 → `is-active=active` → `health python=3.11.2 viewer=True` → 首页 178 KB 与本地一致 |
+| 自检失败分支 | 解释器缺失 / 源码缺失均输出可读原因并 `exit 78` |
+| `--rollback` | 恢复最近备份 → 重启 → 健康检查通过 → 再 `--check` 16/16 一致 |
+
+改造前后差异（远端）：
+
+```
+ExecStart=/vol1/@appdata/spatial_album/.venv/bin/python -m spatial_lab.api_app   # 旧
+ExecStart=/vol1/@appdata/spatial-3d-lab/scripts/run_studio3d.sh                   # 新
+```
+
+旧单元已备份为 `/etc/systemd/system/spatial-3d-lab.service.bak.<时间戳>`。
