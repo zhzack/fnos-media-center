@@ -287,14 +287,28 @@ media-center/                       # 仓库根名暂不改（见 §4.4）
 
 ### M2 工程卫生与配置安全（2 人日）
 
-- [ ] 补 `numpy` 到依赖；生成 lockfile。
-- [ ] `config.json` 拆 `config.example.json` + 本地运行时配置（`.gitignore`）。
+- [x] 补 `numpy` 到依赖；生成 lockfile。（`7d6fc53`）
+- [x] `config.json` 拆 `config.example.json` + 本地运行时配置（`.gitignore`）。（`85eff2b`）
 - [ ] **轮换 TMDB key**（4 个文件 + 3 次提交历史），代码侧改为只读环境变量、无默认值。
-- [ ] 建立最小 CI：`pytest` + `vue-tsc --noEmit` + `npm run build`。
-- [ ] 修 `media-organizer` README 的死链（`.bat` 文件实际不存在）。
-- [ ] 构建产物移出 Git（`static/assets/*`），改为发布时生成。
+- [x] 建立最小 CI：`pytest` + `vue-tsc` + `npm run build`。（`628ef9f`，三个作业）
+- [x] 修 `media-organizer` README 的死链（`.bat` 文件实际不存在）。（`05a9078`）
+- [x] 构建产物移出 Git（`static/assets/*`），改为发布时生成。（`85eff2b`）
 
 验收：新环境按文档能起；填 key 不改 Git 跟踪文件；CI 三命令全绿或失败原因明确。
+
+**执行记录（2026-12-06）**
+
+| 项 | 实际情况 |
+|---|---|
+| `numpy` | 是模块级 import，不是可选能力，放进 base `dependencies`；`pillow-heif` / `plyfile` 各立 extra；`torch` 刻意不声明 |
+| lockfile | `requirements.lock.txt` 是本地 Windows/py3.12 快照，CI 不读（含 `colorama` 等 Windows 专属包），NAS 走 `app/server/requirements.txt` |
+| **计划外发现** | `services/media-organizer` 整个目录**没有依赖清单**，`requests`/`bs4`/`rich`/`PIL` 全靠环境里恰好装过。已补 `requirements.txt` |
+| **计划外发现** | README 引用的 10 个 `.bat` 与 3 个 `.ps1` **在 git 全历史与 NAS 副本上都不存在**，不是"某个链接写错"，是整套 Windows 交互从未入库 |
+| **计划外发现** | 移出 `static/` 后暴露一条隐藏依赖：UI 服务用例读仓库里真实的 `index.html`，全新检出会 404。已加 `skipif` + CI 先构建 |
+| 零字节用例 | 与 `store.py:1131` 的守卫冲突，标 `xfail(strict=True)` 待决策，未修 |
+| 未做 | TMDB key 轮换——需在 TMDB 后台重置，且改代码会让现有刮削立刻失效，必须与设置环境变量同步进行 |
+
+CI 落地后基线：**40 passed / 3 skipped / 1 xfailed**（无构建产物时 39/4/1）。
 
 ### M3 数据所有权（2–3 人日）
 
