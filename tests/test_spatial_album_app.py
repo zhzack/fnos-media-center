@@ -37,6 +37,34 @@ def _make_jpg(path: Path, color: tuple[int, int, int] = (120, 170, 210)) -> None
     Image.new("RGB", (120, 90), color).save(path, format="JPEG", quality=92)
 
 
+def _wait_job(
+    client: Any,
+    job_id: str,
+    *,
+    need_album_artifact: bool = False,
+    timeout: float = 10.0,
+) -> dict[str, Any]:
+    """等任务终结；需要回传时再等 `album_artifact_id` 落地。
+
+    不能只等 `status == "completed"`：`_run_job_wrapper` 先写状态、后调
+    `publish_job_to_album`，两者之间有个窗口。轮询快的机器会抢在回传前读到
+    "completed"，然后 `outputs["album_artifact_id"]` 直接 KeyError——CI 上
+    就是这么挂的（Windows 本地恰好总是赢）。
+    """
+    deadline = time.monotonic() + timeout
+    job: dict[str, Any] = {}
+    while time.monotonic() < deadline:
+        job = client.get(f"/api/jobs/{job_id}").json()["job"]
+        if job["status"] == "failed":
+            return job
+        if job["status"] == "completed" and (
+            not need_album_artifact or job["outputs"].get("album_artifact_id")
+        ):
+            return job
+        time.sleep(0.05)
+    return job
+
+
 def test_album_raw_pair_hiding_timeline_batch_delete_and_artifacts(tmp_path: Path) -> None:
     lib_dir = tmp_path / "nas_photos"
     data_dir = tmp_path / "album_data"
@@ -317,14 +345,10 @@ def test_spatial_3d_lab_pure_album_api_integration(tmp_path: Path, monkeypatch: 
             )
             assert sub.status_code == 202
             jid = sub.json()["job"]["job_id"]
-            for _ in range(40):
-                jr = tool_tc.get(f"/api/jobs/{jid}").json()["job"]
-                if jr["status"] == "completed":
-                    break
-                time.sleep(0.05)
-            assert jr["status"] == "completed"
-            model_art_id = jr["outputs"]["album_artifact_id"]
-            assert model_art_id
+            jr = _wait_job(tool_tc, jid, need_album_artifact=True)
+            assert jr["status"] == "completed", jr["message"]
+            model_art_id = jr["outputs"].get("album_artifact_id")
+            assert model_art_id, f"回传相册未落地：{jr['message']}"
 
             hist = tool_tc.get(f"/api/history/{jid}").json()["item"]
             assert hist["album_artifact_id"] == model_art_id
@@ -349,13 +373,9 @@ def test_spatial_3d_lab_pure_album_api_integration(tmp_path: Path, monkeypatch: 
             )
             assert exp.status_code == 202
             ejid = exp.json()["job"]["job_id"]
-            for _ in range(40):
-                ejr = tool_tc.get(f"/api/jobs/{ejid}").json()["job"]
-                if ejr["status"] == "completed":
-                    break
-                time.sleep(0.05)
-            assert ejr["status"] == "completed"
-            assert ejr["outputs"]["album_artifact_id"]
+            ejr = _wait_job(tool_tc, ejid, need_album_artifact=True)
+            assert ejr["status"] == "completed", ejr["message"]
+            assert ejr["outputs"].get("album_artifact_id"), f"回传相册未落地：{ejr['message']}"
 
             # 5. Album App API now holds both model_3d and child video_export!
             arts = tool_tc.get("/api/album/artifacts", params={"source_photo_id": p0["photo_id"]}).json()
