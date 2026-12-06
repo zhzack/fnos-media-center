@@ -53,10 +53,19 @@ cd fnos-apps/spatial_album/frontend && npm ci && npm run build
 python scripts/check_doc_links.py
 python scripts/check_schema_registry.py
 
+# 未定义名 / 重复定义（拆分模块后必跑，见下面「漏 import」那条）
+ruff check --select F821,F811,F822,F823 fnos-apps src packages services scripts tests
+
 # 部署前只读检查（不改任何东西）
 python fnos-apps/spatial_album/scripts/deploy.py --check-only
 python scripts/deploy_studio3d.py --check
 ```
+
+**拆分模块时最容易犯的错：漏 import。** 静态 import 检查（pytest 收集）只覆盖
+被 import 的模块，函数体里用到的名字要真的执行到才会炸。M4 拆 `store.py` 时
+`import json` 丢了，而 `get_settings()` 里 `json.loads` 只在"库里已有设置"时才
+走到——测试库全是空的，78 条全绿，生产一启动就 NameError，8810 直接起不来。
+`ruff --select F821` 是不执行代码就能抓这类问题的唯一便宜办法，已进 CI。
 
 **判断标准：新增失败才是回归。** 三种非失败状态：
 

@@ -56,6 +56,15 @@ jobs:
       - name: 跑测试
         run: pytest -q
 
+      - name: 静态检查（未定义名 / 重复定义）
+        # M4 拆 store.py 时漏了 `import json`：那条路径只在"库里已有设置"时才走到，
+        # 测试库全是空的，于是本地和 CI 都绿，生产一启动就 NameError。
+        # F821 能在不执行代码的前提下抓出这类漏 import。
+        run: |
+          pip install "ruff==0.17.6"
+          ruff check --select F821,F811,F822,F823 \
+            fnos-apps src packages services scripts tests
+
       - name: schema 归属检查
         # 新增 CREATE TABLE 必须在 migrations.DOMAIN_TABLES 里声明归属，
         # 否则"这张表有几个所有者"又只能靠 grep 回答。
