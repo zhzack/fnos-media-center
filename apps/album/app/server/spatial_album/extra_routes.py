@@ -164,6 +164,15 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
     app.state.movie_store = movie_store
     app.state.node_mgr = node_mgr
 
+    def _hide_jav() -> bool:
+        return bool(store.get_settings().get("hide_jav", False))
+
+    def _get_visible_movie(movie_id: int) -> dict[str, Any]:
+        m = movie_store.get_movie(movie_id)
+        if not m or (_hide_jav() and str(m.get("category") or "").lower() == "jav"):
+            raise HTTPException(status_code=404, detail="影片不存在")
+        return m
+
     # ================= 0. Unified Settings & Background Task Queue =================
 
     @app.get("/api/v1/settings")
@@ -180,12 +189,21 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
             http_proxy=saved.get("http_proxy"),
             tmdb_api_key=saved.get("tmdb_api_key"),
             javinfo_api_key=saved.get("javinfo_api_key"),
+            hide_jav=bool(saved.get("hide_jav", False)),
         )
         return {"settings": saved}
 
     @app.get("/api/v1/tasks")
     def list_background_tasks(limit: int = Query(default=40, ge=1, le=100)) -> dict[str, Any]:
-        return task_mgr.list_tasks(limit=limit)
+        res = task_mgr.list_tasks(limit=limit)
+        if _hide_jav():
+            items = [t for t in res.get("items", []) if t.get("kind") != "jav_organize"]
+            res = {
+                **res,
+                "items": items,
+                "running_count": sum(1 for t in items if t.get("status") == "running"),
+            }
+        return res
 
     @app.post("/api/v1/tasks/{task_id}/cancel")
     def cancel_background_task(task_id: str) -> dict[str, Any]:
@@ -202,10 +220,12 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
 
     @app.get("/api/v1/movies/libraries")
     def list_movie_libraries() -> dict[str, Any]:
-        return {"libraries": movie_store.list_libraries()}
+        return {"libraries": movie_store.list_libraries(exclude_jav=_hide_jav())}
 
     @app.post("/api/v1/movies/libraries")
     def add_movie_library(req: MovieLibCreateReq) -> dict[str, Any]:
+        if _hide_jav() and str(req.category or "").strip().lower() == "jav":
+            raise HTTPException(status_code=403, detail="当前已开启隐藏 JAV 内容")
         try:
             lib = movie_store.add_library(req.label, req.root_path, req.category)
             return {"library": lib}
@@ -214,6 +234,8 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
 
     @app.put("/api/v1/movies/libraries/{library_id}")
     def update_movie_library(library_id: str, req: MovieLibUpdateReq) -> dict[str, Any]:
+        if _hide_jav() and req.category and str(req.category).strip().lower() == "jav":
+            raise HTTPException(status_code=403, detail="当前已开启隐藏 JAV 内容")
         try:
             lib = movie_store.update_library(
                 library_id,
@@ -266,37 +288,63 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
             year=year,
             query=query,
             only_watched=only_watched,
+            exclude_jav=_hide_jav(),
             offset=offset,
             limit=limit,
         )
 
+    @app.get("/api/v1/movies/ignored")
+    def list_ignored_movies() -> dict[str, Any]:
+        paths = movie_store.list_ignored_paths()
+        if _hide_jav():
+            jav_roots = [
+                str(Path(l["root_path"]))
+                for l in movie_store.list_libraries(exclude_jav=False)
+                if str(l.get("category") or "").lower() == "jav"
+            ]
+            paths = [
+                p for p in paths
+                if not any(p.lower().startswith(jr.lower()) for jr in jav_roots) and "jav" not in p.lower()
+            ]
+        return {"paths": paths}
+
+    @app.delete("/api/v1/movies/ignored")
+    def restore_ignored_movie(path: str = "") -> dict[str, Any]:
+        if path.strip():
+            removed = movie_store.unignore_path(path.strip())
+            return {"restored": removed, "paths": movie_store.list_ignored_paths()}
+        cleared = movie_store.clear_ignored_paths()
+        return {"cleared": cleared, "paths": []}
+
     @app.get("/api/v1/movies/{movie_id}")
     def get_movie_detail(movie_id: int) -> dict[str, Any]:
-        m = movie_store.get_movie(movie_id)
-        if not m:
-            raise HTTPException(status_code=404, detail="影片不存在")
-        return {"movie": m}
+        return {"movie": _get_visible_movie(movie_id)}
 
     @app.get("/api/v1/movies/{movie_id}/poster")
     def get_movie_poster(movie_id: int) -> Response:
+        _get_visible_movie(movie_id)
         p = movie_store.get_or_build_poster(movie_id, "poster")
         if p and p.is_file():
             return FileResponse(p, headers={"Cache-Control": "public, max-age=60, must-revalidate"})
         svg = '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="450"><rect width="300" height="450" fill="#101724"/><text x="150" y="220" text-anchor="middle" font-size="48">🎬</text></svg>'
         return Response(content=svg, media_type="image/svg+xml", headers={"Cache-Control": "no-cache"})
 
+    @app.get("/api/v1/movies/{movie_id}/fanarts")
+    def list_movie_fanarts(movie_id: int) -> dict[str, Any]:
+        _get_visible_movie(movie_id)
+        return {"items": movie_store.list_fanarts(movie_id)}
+
     @app.get("/api/v1/movies/{movie_id}/fanart")
-    def get_movie_fanart(movie_id: int) -> Response:
-        p = movie_store.get_or_build_poster(movie_id, "fanart")
+    def get_movie_fanart(movie_id: int, index: int | None = Query(default=None, ge=0)) -> Response:
+        _get_visible_movie(movie_id)
+        p = movie_store.get_fanart_file(movie_id, index=index)
         if p and p.is_file():
             return FileResponse(p, headers={"Cache-Control": "public, max-age=60, must-revalidate"})
         return get_movie_poster(movie_id)
 
     @app.get("/api/v1/movies/{movie_id}/stream")
     def stream_movie(movie_id: int, request: Request, index: int = Query(default=0, ge=0)) -> Response:
-        m = movie_store.get_movie(movie_id)
-        if not m:
-            raise HTTPException(status_code=404, detail="影片不存在")
+        m = _get_visible_movie(movie_id)
         videos = m.get("videos") or []
         if index >= len(videos):
             raise HTTPException(status_code=404, detail="分集不存在")
@@ -309,9 +357,7 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
 
     @app.post("/api/v1/movies/{movie_id}/progress")
     def update_watch_progress(movie_id: int, req: WatchProgressReq) -> dict[str, Any]:
-        m = movie_store.get_movie(movie_id)
-        if not m:
-            raise HTTPException(status_code=404, detail="影片不存在")
+        m = _get_visible_movie(movie_id)
         vpath = req.video_path or ((m.get("videos") or [{}])[0].get("path", ""))
         res = movie_store.save_watch_progress(
             movie_id,
@@ -385,9 +431,7 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
         year: str = "",
         source: str = "auto",
     ) -> dict[str, Any]:
-        movie = movie_store.get_movie(movie_id)
-        if not movie:
-            raise HTTPException(status_code=404, detail="影片不存在")
+        movie = _get_visible_movie(movie_id)
         scraper_cfg = ScraperConfig.from_settings(store.get_settings())
         q = query.strip() or movie.get("title") or movie.get("folder_name") or ""
         items = search_network_candidates(
@@ -401,9 +445,7 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
 
     @app.post("/api/v1/movies/{movie_id}/scrape")
     def scrape_single_movie(movie_id: int, req: MovieScrapeReq) -> dict[str, Any]:
-        movie = movie_store.get_movie(movie_id)
-        if not movie:
-            raise HTTPException(status_code=404, detail="影片不存在")
+        movie = _get_visible_movie(movie_id)
         folder, video_path, is_root_file = _resolve_movie_folder_and_video(movie_id, 0)
         scraper_cfg = ScraperConfig.from_settings(store.get_settings())
 
@@ -427,6 +469,8 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
 
     @app.post("/api/v1/movies/{movie_id}/category")
     def set_movie_category(movie_id: int, req: MovieCategoryReq) -> dict[str, Any]:
+        if _hide_jav() and str(req.category or "").strip().lower() == "jav":
+            raise HTTPException(status_code=403, detail="当前已开启隐藏 JAV 内容")
         try:
             updated = movie_store.set_movie_category(movie_id, req.category)
         except ValueError as exc:
@@ -482,6 +526,8 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
 
     @app.post("/api/v1/movies/{movie_id}/organize-jav")
     def organize_single_jav(movie_id: int, req: JavOrganizeReq | None = None) -> dict[str, Any]:
+        if _hide_jav():
+            raise HTTPException(status_code=403, detail="当前已开启隐藏 JAV 内容")
         try:
             return _run_jav_organize_for_one(movie_id, req.organize_inplace if req else None)
         except FileNotFoundError as exc:
@@ -491,6 +537,8 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
 
     @app.post("/api/v1/movies/organize-jav-batch")
     def organize_batch_jav(req: JavBatchReq) -> dict[str, Any]:
+        if _hide_jav():
+            raise HTTPException(status_code=403, detail="当前已开启隐藏 JAV 内容")
         if req.movie_ids:
             target_ids = list(req.movie_ids)
         else:
@@ -525,12 +573,17 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
 
     @app.post("/api/v1/movies/scrape-batch")
     def scrape_batch_movies(req: BatchScrapeReq) -> dict[str, Any]:
+        hide_jav = _hide_jav()
         if req.movie_ids:
-            target_ids = list(req.movie_ids)
+            target_ids = [
+                mid for mid in req.movie_ids
+                if not (hide_jav and (movie_store.get_movie(mid) or {}).get("category") == "jav")
+            ]
         else:
             res_m = movie_store.list_movies(
                 category=req.category,
                 scrape_status="unscraped" if req.only_unscraped else "all",
+                exclude_jav=hide_jav,
                 limit=120,
             )
             target_ids = [m["movie_id"] for m in res_m.get("movies", [])]
@@ -576,7 +629,7 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
 
     @app.get("/api/v1/playlist")
     def get_playlist() -> dict[str, Any]:
-        return {"items": movie_store.list_playlist()}
+        return {"items": movie_store.list_playlist(exclude_jav=_hide_jav())}
 
     @app.post("/api/v1/playlist/items")
     def add_to_playlist(req: PlaylistAddReq) -> dict[str, Any]:
@@ -589,12 +642,12 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
             video_path=req.video_path,
             thumb_url=req.thumb_url,
         )
-        return {"item": item, "items": movie_store.list_playlist()}
+        return {"item": item, "items": movie_store.list_playlist(exclude_jav=_hide_jav())}
 
     @app.delete("/api/v1/playlist/items/{item_id}")
     def delete_from_playlist(item_id: str) -> dict[str, Any]:
         movie_store.remove_playlist_item(item_id)
-        return {"items": movie_store.list_playlist()}
+        return {"items": movie_store.list_playlist(exclude_jav=_hide_jav())}
 
     @app.delete("/api/v1/playlist")
     def clear_playlist() -> dict[str, Any]:

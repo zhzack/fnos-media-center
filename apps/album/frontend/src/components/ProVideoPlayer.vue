@@ -24,6 +24,8 @@ const props = withDefaults(
     title?: string;
     fullscreenTargetId?: string;
     playlistOpen?: boolean;
+    showTheaterButton?: boolean;
+    theaterMode?: boolean;
   }>(),
   {
     episodeIndex: 0,
@@ -33,6 +35,8 @@ const props = withDefaults(
     title: '',
     fullscreenTargetId: '',
     playlistOpen: false,
+    showTheaterButton: false,
+    theaterMode: false,
   }
 );
 
@@ -43,6 +47,7 @@ const emit = defineEmits<{
   (e: 'prev'): void;
   (e: 'next'): void;
   (e: 'toggle-playlist'): void;
+  (e: 'toggle-theater'): void;
 }>();
 
 const rootRef = ref<HTMLDivElement | null>(null);
@@ -858,7 +863,11 @@ function onGlobalKeyDown(ev: KeyboardEvent) {
   } else if (matchesShortcut(key, sc.sub_later) || key === '.' || key === '。') {
     adjustSubOffset(0.5);
   } else if (key === 't' || key === 'T') {
-    cycleSubSize();
+    if (props.showTheaterButton && !ev.shiftKey) {
+      emit('toggle-theater');
+    } else {
+      cycleSubSize();
+    }
   } else if (matchesShortcut(key, sc.rotate) || key === 'r' || key === 'R') {
     rotateStep();
   } else if (matchesShortcut(key, sc.screenshot) || key === 's' || key === 'S') {
@@ -1129,6 +1138,8 @@ defineExpose({
       :has-selected-sub="Boolean(selectedSubPath)"
       :show-nav-buttons="Boolean(fullscreenTargetId || mediaKind === 'movie')"
       :show-playlist-button="Boolean(fullscreenTargetId)"
+      :show-theater-button="Boolean(showTheaterButton)"
+      :theater-mode="Boolean(theaterMode)"
       :settings-open="settingsOpen"
       :is-any-fullscreen="isAnyFullscreen"
       @seek="seekAbsolute"
@@ -1143,6 +1154,7 @@ defineExpose({
       @select-speed="onSelectSpeed"
       @subtitle-click="onSubtitleButtonClick"
       @toggle-playlist="emit('toggle-playlist')"
+      @toggle-theater="emit('toggle-theater')"
       @toggle-settings="settingsOpen = !settingsOpen"
       @toggle-pip="togglePip"
       @toggle-fullscreen="toggleFullscreen"

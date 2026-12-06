@@ -1,13 +1,17 @@
 <script setup lang="ts">
-import type { MovieItem } from '../../types';
+import { computed, ref } from 'vue';
+import type { MovieItem, MovieLibrary } from '../../types';
 import { categoryLabel, withPosterBust } from './movieUtils';
 
-defineProps<{
+const props = defineProps<{
   movies: MovieItem[];
+  libraries?: MovieLibrary[];
+  groupBy?: string;
   loading: boolean;
   scrapingId: number | null;
   organizingId: number | null;
   posterBump: Record<number, number>;
+  hideJav?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -17,7 +21,84 @@ const emit = defineEmits<{
   (e: 'organize-jav', movie: MovieItem): void;
   (e: 'manual-match', movie: MovieItem): void;
   (e: 'delete-movie', movie: MovieItem): void;
+  (e: 'play-group', movies: MovieItem[]): void;
 }>();
+
+const collapsedGroups = ref<Set<string>>(new Set());
+
+function toggleGroupCollapse(key: string) {
+  const next = new Set(collapsedGroups.value);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  collapsedGroups.value = next;
+}
+
+const libraryLabelMap = computed(() => {
+  const map: Record<string, string> = {};
+  for (const l of props.libraries || []) {
+    map[l.library_id] = `${categoryLabel(l.category)} · ${l.label}`;
+  }
+  return map;
+});
+
+type MovieSection = {
+  key: string;
+  title: string;
+  movies: MovieItem[];
+};
+
+const CATEGORY_ORDER: Record<string, number> = {
+  movie: 1,
+  series: 2,
+  anime: 3,
+  jav: 4,
+};
+
+const sections = computed<MovieSection[]>(() => {
+  const mode = props.groupBy || 'none';
+  if (mode === 'none' || !props.movies.length) {
+    return [{ key: 'all', title: '', movies: props.movies }];
+  }
+
+  const buckets = new Map<string, MovieSection>();
+  const pushTo = (key: string, title: string, m: MovieItem) => {
+    let sec = buckets.get(key);
+    if (!sec) {
+      sec = { key, title, movies: [] };
+      buckets.set(key, sec);
+    }
+    sec.movies.push(m);
+  };
+
+  for (const m of props.movies) {
+    const cat = m.category || 'movie';
+    if (mode === 'category') {
+      pushTo(cat, categoryLabel(cat), m);
+    } else if (mode === 'genre') {
+      const gs = m.genres && m.genres.length ? m.genres : ['未分类'];
+      for (const g of gs) pushTo(`g:${g}`, `🎭 ${g}`, m);
+    } else if (mode === 'category_genre') {
+      const gs = m.genres && m.genres.length ? [m.genres[0]] : ['未分类'];
+      for (const g of gs) pushTo(`${cat}:${g}`, `${categoryLabel(cat)} · ${g}`, m);
+    } else if (mode === 'year') {
+      const yr = m.year || '未知年份';
+      pushTo(`y:${yr}`, yr === '未知年份' ? '📅 未知年份' : `📅 ${yr}`, m);
+    } else if (mode === 'library') {
+      const lid = m.library_id || 'unknown';
+      pushTo(`l:${lid}`, libraryLabelMap.value[lid] || lid, m);
+    }
+  }
+
+  const list = Array.from(buckets.values());
+  if (mode === 'category') {
+    list.sort((a, b) => (CATEGORY_ORDER[a.key] || 99) - (CATEGORY_ORDER[b.key] || 99));
+  } else if (mode === 'year') {
+    list.sort((a, b) => b.key.localeCompare(a.key));
+  } else {
+    list.sort((a, b) => b.movies.length - a.movies.length || a.title.localeCompare(b.title));
+  }
+  return list;
+});
 </script>
 
 <template>
@@ -25,81 +106,135 @@ const emit = defineEmits<{
     暂无影视作品，请点击上方「⚙️ 目录」添加电影目录后点击「扫描影视库」
   </div>
 
-  <div v-else class="poster-grid">
-    <div
-      v-for="m in movies"
-      :key="m.movie_id"
-      class="poster-card"
-      @click="emit('open-movie', m)"
-    >
-      <div class="poster-wrap">
-        <img :src="withPosterBust(m.poster_url, m.movie_id, posterBump)" loading="lazy" />
-        <div class="badges-tl">
-          <span class="tag">{{ categoryLabel(m.category) }}</span>
-          <span v-if="m.rating > 0" class="tag" style="background: rgba(245,158,11,0.9); color: var(--ui-bg);">★ {{ m.rating }}</span>
-          <span v-if="m.episode_count > 1" class="tag">{{ m.episode_count }}集</span>
-        </div>
-        <div class="badges-tr">
-          <span v-if="!m.has_nfo" class="tag" style="background: rgba(245,158,11,0.92); color: var(--ui-bg);">待刮削</span>
-          <span v-if="m.year" class="tag">{{ m.year }}</span>
-        </div>
-
-        <!-- 悬停浮现卡片操作，避免底部常驻 5 个按钮挤占标题/类型 -->
-        <div class="poster-hover-actions" @click.stop>
-          <button
-            class="card-mini-btn"
-            :disabled="scrapingId === m.movie_id"
-            :title="m.has_nfo ? '单部重新自动刮削' : '单部立即自动刮削'"
-            @click="emit('auto-scrape', m)"
-          >
-            {{ scrapingId === m.movie_id ? '...' : '✨' }}
-          </button>
-          <button
-            class="card-mini-btn"
-            title="加入待播清单"
-            @click="emit('enqueue', m)"
-          >
-            ➕
-          </button>
-          <button
-            v-if="m.category === 'jav'"
-            class="card-mini-btn"
-            :disabled="organizingId === m.movie_id"
-            title="整理归档该 JAV 影片并生成双封面/NFO"
-            @click="emit('organize-jav', m)"
-          >
-            📦
-          </button>
-          <button
-            class="card-mini-btn"
-            title="从网络手动搜索并匹配该作品"
-            @click="emit('manual-match', m)"
-          >
-            🔍
-          </button>
-          <button
-            class="card-mini-btn card-mini-danger"
-            title="从影视墙移除"
-            @click="emit('delete-movie', m)"
-          >
-            🗑️
-          </button>
-        </div>
-
-        <div v-if="m.watch?.percent > 0" class="poster-progress">
-          <span :style="{ width: `${m.watch.percent}%` }"></span>
-        </div>
+  <div v-else class="mw-sections">
+    <section v-for="sec in sections" :key="sec.key" class="mw-section-block">
+      <div v-if="sec.title" class="mw-group-header">
+        <button class="mw-group-toggle" @click="toggleGroupCollapse(sec.key)">
+          <span>{{ collapsedGroups.has(sec.key) ? '▸' : '▾' }}</span>
+          <strong>{{ sec.title }}</strong>
+          <span class="pill">{{ sec.movies.length }} 部</span>
+        </button>
+        <button
+          class="btn-sm"
+          title="按此分组从第一部开始连播"
+          @click="emit('play-group', sec.movies)"
+        >
+          ▶ 连播本组
+        </button>
       </div>
 
-      <div class="poster-title" :title="m.title">{{ m.title }}</div>
-      <div class="poster-sub">
-        {{ m.genres.slice(0, 2).join(' · ') || (m.has_nfo ? '已刮削' : '待刮削') }}
+      <div v-if="!collapsedGroups.has(sec.key)" class="poster-grid">
+        <div
+          v-for="m in sec.movies"
+          :key="`${sec.key}-${m.movie_id}`"
+          class="poster-card"
+          @click="emit('open-movie', m)"
+        >
+          <div class="poster-wrap">
+            <img :src="withPosterBust(m.poster_url, m.movie_id, posterBump)" loading="lazy" />
+            <div class="badges-tl">
+              <span class="tag">{{ categoryLabel(m.category) }}</span>
+              <span v-if="m.rating > 0" class="tag" style="background: rgba(245,158,11,0.9); color: var(--ui-bg);">★ {{ m.rating }}</span>
+              <span v-if="m.episode_count > 1" class="tag">{{ m.episode_count }}集</span>
+            </div>
+            <div class="badges-tr">
+              <span v-if="!m.has_nfo" class="tag" style="background: rgba(245,158,11,0.92); color: var(--ui-bg);">待刮削</span>
+              <span v-if="m.year" class="tag">{{ m.year }}</span>
+            </div>
+
+            <!-- 悬停浮现卡片操作，避免底部常驻 5 个按钮挤占标题/类型 -->
+            <div class="poster-hover-actions" @click.stop>
+              <button
+                class="card-mini-btn"
+                :disabled="scrapingId === m.movie_id"
+                :title="m.has_nfo ? '单部重新自动刮削' : '单部立即自动刮削'"
+                @click="emit('auto-scrape', m)"
+              >
+                {{ scrapingId === m.movie_id ? '...' : '✨' }}
+              </button>
+              <button
+                class="card-mini-btn"
+                title="加入待播清单"
+                @click="emit('enqueue', m)"
+              >
+                ➕
+              </button>
+              <button
+                v-if="!hideJav && m.category === 'jav'"
+                class="card-mini-btn"
+                :disabled="organizingId === m.movie_id"
+                title="整理归档该 JAV 影片并生成双封面/NFO"
+                @click="emit('organize-jav', m)"
+              >
+                📦
+              </button>
+              <button
+                class="card-mini-btn"
+                title="从网络手动搜索并匹配该作品"
+                @click="emit('manual-match', m)"
+              >
+                🔍
+              </button>
+              <button
+                class="card-mini-btn card-mini-danger"
+                title="移出影视墙（保留磁盘文件，重扫不会再恢复）"
+                @click="emit('delete-movie', m)"
+              >
+                🗑️
+              </button>
+            </div>
+
+            <div v-if="m.watch?.percent > 0" class="poster-progress">
+              <span :style="{ width: `${m.watch.percent}%` }"></span>
+            </div>
+          </div>
+
+          <div class="poster-title" :title="m.title">{{ m.title }}</div>
+          <div class="poster-sub">
+            {{ m.genres.slice(0, 2).join(' · ') || (m.has_nfo ? '已刮削' : '待刮削') }}
+          </div>
+        </div>
       </div>
-    </div>
+    </section>
   </div>
 </template>
 
 <style scoped>
+.mw-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.mw-section-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mw-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid var(--border);
+}
+
+.mw-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: var(--ui-text-bright);
+  font-size: 14px;
+  cursor: pointer;
+}
+
 .poster-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));

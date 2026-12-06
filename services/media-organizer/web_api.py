@@ -110,6 +110,10 @@ def create_app() -> FastAPI:
     def api_history() -> Dict[str, Any]:
         return h.get_history()
 
+    @app.get("/api/history/magnets")
+    def api_history_magnets() -> Dict[str, Any]:
+        return h.get_history_magnets()
+
     @app.get("/api/organize_tasks")
     def api_organize_tasks() -> Dict[str, Any]:
         return h.get_organize_tasks()
@@ -128,9 +132,21 @@ def create_app() -> FastAPI:
     def api_search(payload: Dict[str, Any] = Depends(json_body)) -> Dict[str, Any]:
         return h.search(payload)
 
+    @app.post("/api/verify_trackers")
+    def api_verify_trackers(payload: Dict[str, Any] = Depends(json_body)) -> Dict[str, Any]:
+        return h.verify_trackers(payload)
+
     @app.post("/api/download")
     def api_download(payload: Dict[str, Any] = Depends(json_body)) -> Dict[str, Any]:
         return h.download(payload)
+
+    @app.post("/api/qb_push")
+    def api_qb_push(payload: Dict[str, Any] = Depends(json_body)) -> Dict[str, Any]:
+        return h.qb_push(payload)
+
+    @app.post("/api/history/archive")
+    def api_history_archive(payload: Dict[str, Any] = Depends(json_body)) -> Dict[str, Any]:
+        return h.history_archive(payload)
 
     @app.post("/api/task_action")
     def api_task_action(payload: Dict[str, Any] = Depends(json_body)) -> Dict[str, Any]:
@@ -143,6 +159,22 @@ def create_app() -> FastAPI:
     @app.post("/api/organize_and_scrape")
     def api_organize(payload: Dict[str, Any] = Depends(json_body)) -> Dict[str, Any]:
         return h.organize_and_scrape(payload)
+
+    @app.post("/api/cron_organize")
+    def api_cron_organize(payload: Dict[str, Any] = Depends(json_body)) -> Dict[str, Any]:
+        return h.cron_organize(payload)
+
+    @app.post("/api/clean_junk")
+    def api_clean_junk(payload: Dict[str, Any] = Depends(json_body)) -> Dict[str, Any]:
+        return h.clean_junk(payload)
+
+    @app.post("/api/compare_videos/scan")
+    def api_compare_scan(payload: Dict[str, Any] = Depends(json_body)) -> Dict[str, Any]:
+        return h.compare_videos_scan(payload)
+
+    @app.post("/api/compare_videos/delete")
+    def api_compare_delete(payload: Dict[str, Any] = Depends(json_body)) -> Dict[str, Any]:
+        return h.compare_videos_delete(payload)
 
     @app.post("/api/config")
     def api_config_post(payload: Dict[str, Any] = Depends(json_body)) -> Dict[str, Any]:

@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { movieApi } from '../../api/movieApi';
 import { formatBytes, formatDuration } from '../../composables/useFormat';
 import type { MovieItem, PlaylistItem } from '../../types';
 import ProVideoPlayer from '../ProVideoPlayer.vue';
 import PlaylistSidePane from './PlaylistSidePane.vue';
 import { categoryLabel, withPosterBust } from './movieUtils';
 
-defineProps<{
+const props = defineProps<{
   activeMovie: MovieItem | null;
   activeEpIdx: number;
   isPlaying: boolean;
@@ -30,6 +31,7 @@ defineProps<{
   activeActor: string;
   actorMovies: MovieItem[];
   actorMoviesLoading: boolean;
+  hideJav?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -65,6 +67,80 @@ const emit = defineEmits<{
 }>();
 
 const playerRef = ref<InstanceType<typeof ProVideoPlayer> | null>(null);
+const theaterMode = ref(false);
+
+const fanartList = ref<{ index: number; name: string; url: string }[]>([]);
+const fanartIdx = ref(0);
+const fanartHovered = ref(false);
+const fanartAutoPlay = ref(true);
+let fanartTimer: number | null = null;
+
+function stopFanartTimer() {
+  if (fanartTimer !== null) {
+    clearInterval(fanartTimer);
+    fanartTimer = null;
+  }
+}
+
+function syncFanartTimer() {
+  stopFanartTimer();
+  if (props.activeMovie && !props.isPlaying && fanartList.value.length > 1 && fanartAutoPlay.value && !fanartHovered.value) {
+    fanartTimer = window.setInterval(() => {
+      if (fanartList.value.length > 1) {
+        fanartIdx.value = (fanartIdx.value + 1) % fanartList.value.length;
+      }
+    }, 3800);
+  }
+}
+
+async function loadMovieFanarts(movie: MovieItem | null) {
+  stopFanartTimer();
+  fanartList.value = [];
+  fanartIdx.value = 0;
+  if (!movie) return;
+  try {
+    const res = await movieApi.getMovieFanarts(movie.movie_id);
+    if (props.activeMovie?.movie_id !== movie.movie_id) return;
+    fanartList.value = res.items || [];
+    fanartIdx.value = 0;
+    syncFanartTimer();
+  } catch {}
+}
+
+const currentFanartUrl = computed(() => {
+  const m = props.activeMovie;
+  if (!m) return '';
+  const item = fanartList.value[fanartIdx.value];
+  if (item?.url) {
+    return withPosterBust(item.url, m.movie_id, props.posterBump);
+  }
+  return withPosterBust(m.fanart_url || m.poster_url, m.movie_id, props.posterBump);
+});
+
+function stepFanart(delta: number) {
+  const n = fanartList.value.length;
+  if (n <= 1) return;
+  fanartIdx.value = (fanartIdx.value + delta + n) % n;
+  syncFanartTimer();
+}
+
+watch(
+  () => [props.activeMovie?.movie_id, props.posterBump[props.activeMovie?.movie_id || 0]],
+  () => {
+    void loadMovieFanarts(props.activeMovie);
+  },
+  { immediate: true }
+);
+
+watch(
+  () => [props.isPlaying, fanartAutoPlay.value, fanartHovered.value, fanartList.value.length],
+  () => {
+    syncFanartTimer();
+  }
+);
+
+onBeforeUnmount(stopFanartTimer);
+
 defineExpose({
   seekTo: (sec: number) => playerRef.value?.seekTo(sec),
   play: () => playerRef.value?.play(),
@@ -73,15 +149,21 @@ defineExpose({
 </script>
 
 <template>
-  <div v-if="activeMovie" class="modal-backdrop" @click.self="emit('close')">
-    <div class="modal-box md-modal-box">
+  <div
+    v-if="activeMovie"
+    class="modal-backdrop"
+    :class="{ 'md-backdrop-theater': isPlaying && theaterMode }"
+    @click.self="emit('close')"
+  >
+    <div class="modal-box md-modal-box" :class="{ 'md-box-theater': isPlaying && theaterMode }">
       <div
         v-if="isPlaying"
         id="movie-player-stage"
         class="player-stage"
+        :class="{ 'theater-active': theaterMode }"
       >
         <div class="player-main">
-          <div style="background: #000; position: relative;">
+          <div class="theater-video-shell">
             <ProVideoPlayer
               ref="playerRef"
               :src="`/api/v1/movies/${activeMovie.movie_id}/stream?index=${activeEpIdx}`"
@@ -94,12 +176,15 @@ defineExpose({
               :autoplay="true"
               fullscreen-target-id="movie-player-stage"
               :playlist-open="stageFullscreen && showPlayerPlaylist"
+              :show-theater-button="true"
+              :theater-mode="theaterMode"
               @timeupdate="(c, d) => emit('timeupdate', c, d)"
               @pause="(c, d) => emit('pause', c, d)"
               @ended="(d) => emit('ended', d)"
               @prev="emit('prev')"
               @next="emit('next')"
               @toggle-playlist="emit('toggle-playlist')"
+              @toggle-theater="theaterMode = !theaterMode"
             />
             <button class="modal-close stage-top-close" @click="emit('close')">✕</button>
           </div>
@@ -107,6 +192,14 @@ defineExpose({
             <button class="btn-sm" title="上一个 (PageUp / B)" @click="emit('prev')">⏮ 上一个</button>
             <button class="btn-sm" title="下一个 (PageDown / N)" @click="emit('next')">⏭ 下一个</button>
             <span class="pl-counter">{{ queuePositionLabel }}</span>
+            <button
+              class="btn-sm"
+              :class="{ primary: theaterMode }"
+              title="切换 YouTube 风格影院宽屏模式 (T)"
+              @click="theaterMode = !theaterMode"
+            >
+              {{ theaterMode ? '▣ 退出影院' : '▬ 影院模式' }}
+            </button>
             <button
               class="btn-sm"
               :class="{ primary: showPlayerPlaylist }"
@@ -124,7 +217,7 @@ defineExpose({
             >
               🔀 {{ shuffleEnabled ? '随机' : '顺序' }}
             </button>
-            <button class="btn-sm" title="返回详情：刮削、手动匹配、整理、移出/删除等" @click="emit('show-details')">
+            <button class="btn-sm" title="返回详情：刮削、手动匹配、整理、移出/删除等" @click="theaterMode = false; emit('show-details')">
               📝 详情
             </button>
             <label class="chk-lbl">
@@ -160,19 +253,57 @@ defineExpose({
         />
       </div>
 
-      <div
-        v-else
-        class="movie-hero"
-        :style="{ backgroundImage: `url('${withPosterBust(activeMovie.fanart_url, activeMovie.movie_id, posterBump)}')` }"
-      >
-        <div class="movie-hero-grad">
-          <button class="modal-close" style="position: absolute; top: 14px; right: 16px;" @click="emit('close')">✕</button>
+      <div v-else class="movie-detail-top">
+        <!-- Landscape / Fanart Poster Carousel Showcase -->
+        <div
+          class="md-fanart-stage"
+          @mouseenter="fanartHovered = true"
+          @mouseleave="fanartHovered = false"
+        >
+          <img
+            :key="currentFanartUrl"
+            :src="currentFanartUrl"
+            class="md-fanart-img"
+            :alt="activeMovie.title"
+          />
+          <div class="md-fanart-vignette"></div>
+
+          <button class="modal-close md-close-floating" @click="emit('close')">✕</button>
+
+          <template v-if="fanartList.length > 1">
+            <button class="fanart-arrow fanart-prev" title="上一张横版海报" @click.stop="stepFanart(-1)">‹</button>
+            <button class="fanart-arrow fanart-next" title="下一张横版海报" @click.stop="stepFanart(1)">›</button>
+            <div class="fanart-controls-bar" @click.stop>
+              <div class="fanart-dots">
+                <button
+                  v-for="(item, idx) in fanartList"
+                  :key="item.url"
+                  class="fanart-dot"
+                  :class="{ active: idx === fanartIdx }"
+                  :title="item.name"
+                  @click="fanartIdx = idx; syncFanartTimer()"
+                ></button>
+              </div>
+              <span class="fanart-counter">{{ fanartIdx + 1 }} / {{ fanartList.length }}</span>
+              <button
+                class="fanart-play-toggle"
+                :title="fanartAutoPlay ? '暂停横版海报轮播' : '开启横版海报轮播'"
+                @click="fanartAutoPlay = !fanartAutoPlay"
+              >
+                {{ fanartAutoPlay ? '⏸' : '▶' }}
+              </button>
+            </div>
+          </template>
+        </div>
+
+        <!-- Hero Info & Primary Actions Bar -->
+        <div class="movie-hero-meta-bar">
           <img
             :src="withPosterBust(activeMovie.poster_url, activeMovie.movie_id, posterBump)"
-            class="movie-hero-poster"
+            class="movie-hero-poster-mini"
           />
           <div class="hero-meta-col">
-            <h2 style="margin: 0; font-size: 22px; color: #fff;">{{ activeMovie.title }}</h2>
+            <h2 style="margin: 0; font-size: 21px; color: #fff;">{{ activeMovie.title }}</h2>
             <div v-if="activeMovie.original_title && activeMovie.original_title !== activeMovie.title" style="color: var(--muted); font-size: 13px;">
               {{ activeMovie.original_title }}
             </div>
@@ -204,7 +335,7 @@ defineExpose({
               </button>
               <button @click="emit('manual-match', activeMovie)">🔍 手动匹配</button>
               <button
-                v-if="activeMovie.category === 'jav'"
+                v-if="!hideJav && activeMovie.category === 'jav'"
                 :disabled="organizingId === activeMovie.movie_id"
                 @click="emit('organize-jav', activeMovie)"
               >
@@ -212,13 +343,13 @@ defineExpose({
               </button>
               <select
                 :value="activeMovie.category || 'movie'"
-                title="手动标记该作品类型 (电影/剧集/动漫/JAV)"
+                title="手动标记该作品类型"
                 @change="emit('set-category', activeMovie, ($event.target as HTMLSelectElement).value)"
               >
                 <option value="movie">🎥 电影</option>
                 <option value="series">📺 剧集</option>
                 <option value="anime">🌸 动漫</option>
-                <option value="jav">🔞 JAV</option>
+                <option v-if="!hideJav" value="jav">🔞 JAV</option>
               </select>
             </div>
           </div>
@@ -309,7 +440,7 @@ defineExpose({
         <div class="md-danger-footer">
           <span class="md-path-text">路径：{{ activeMovie.folder_path }}</span>
           <div class="md-danger-actions">
-            <button class="btn-sm" @click="emit('delete-movie', activeMovie, false)">🧹 移出列表</button>
+            <button class="btn-sm" title="保留硬盘文件，重扫不再自动扫回" @click="emit('delete-movie', activeMovie, false)">🧹 移出影视墙</button>
             <button class="danger btn-sm" @click="emit('delete-movie', activeMovie, true)">🗑️ 删除硬盘文件</button>
           </div>
         </div>
@@ -338,29 +469,135 @@ defineExpose({
   height: 34px;
 }
 
-.movie-hero {
-  position: relative;
-  background-size: cover;
-  background-position: center;
-  min-height: 260px;
-}
-.movie-hero-grad {
-  position: relative;
-  padding: 24px;
+.movie-detail-top {
   display: flex;
-  gap: 20px;
+  flex-direction: column;
+}
+.md-fanart-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 440px;
+  background: #070b14;
+  overflow: hidden;
+}
+.md-fanart-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  animation: mdFanartFade 0.45s ease;
+}
+@keyframes mdFanartFade {
+  from { opacity: 0.35; }
+  to { opacity: 1; }
+}
+.md-fanart-vignette {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgba(16, 23, 36, 0.92) 0%, rgba(16, 23, 36, 0.15) 38%, transparent 100%);
+  pointer-events: none;
+}
+.md-close-floating {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  z-index: 6;
+  background: rgba(0, 0, 0, 0.65);
+  border-radius: 999px;
+  width: 34px;
+  height: 34px;
+}
+.fanart-arrow {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 5;
+  width: 36px;
+  height: 52px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(8, 12, 20, 0.58);
+  color: #fff;
+  font-size: 24px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s;
+}
+.fanart-arrow:hover {
+  background: rgba(15, 23, 42, 0.88);
+}
+.fanart-prev { left: 12px; }
+.fanart-next { right: 12px; }
+.fanart-controls-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(8, 12, 20, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(8px);
+}
+.fanart-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.fanart-dot {
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  border-radius: 999px;
+  border: none;
+  background: rgba(255, 255, 255, 0.38);
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.fanart-dot.active {
+  width: 18px;
+  background: #fff;
+}
+.fanart-counter {
+  font-size: 11px;
+  color: rgba(226, 232, 240, 0.9);
+  font-variant-numeric: tabular-nums;
+}
+.fanart-play-toggle {
+  border: none;
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+  font-size: 11px;
+  padding: 0 2px;
+}
+.movie-hero-meta-bar {
+  padding: 16px 22px 14px;
+  display: flex;
+  gap: 18px;
   align-items: flex-end;
   flex-wrap: wrap;
-  background: linear-gradient(to top, var(--ui-surface) 12%, rgba(16, 23, 36, 0.78) 100%);
-  min-height: 260px;
+  background: linear-gradient(180deg, rgba(16, 23, 36, 0.96) 0%, var(--ui-surface) 100%);
+  border-bottom: 1px solid var(--border);
 }
-.movie-hero-poster {
-  width: 140px;
+.movie-hero-poster-mini {
+  width: 92px;
+  margin-top: -54px;
+  z-index: 4;
   aspect-ratio: 2/3;
   object-fit: cover;
   border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.65);
+  background: var(--ui-bg-deep);
+  flex-shrink: 0;
 }
 .hero-meta-col {
   flex: 1;
@@ -381,6 +618,51 @@ defineExpose({
   height: 22px;
   background: rgba(148, 163, 184, 0.25);
   margin: 0 2px;
+}
+
+.md-backdrop-theater {
+  padding: 0 !important;
+  background: rgba(2, 4, 8, 0.96) !important;
+}
+.md-box-theater {
+  max-width: 100vw !important;
+  width: 100vw !important;
+  max-height: 100vh !important;
+  height: 100vh !important;
+  border-radius: 0 !important;
+  border: none !important;
+  background: #05070c !important;
+}
+.theater-video-shell {
+  background: #000;
+  position: relative;
+}
+.player-stage.theater-active {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  background: #05070c;
+}
+.player-stage.theater-active .theater-video-shell {
+  width: 100%;
+  background: #000;
+  display: flex;
+  justify-content: center;
+}
+.player-stage.theater-active :deep(.pvp-root) {
+  width: 100%;
+  max-width: 100vw;
+  height: clamp(420px, 76vh, 88vh);
+  border: none;
+  border-radius: 0;
+}
+.player-stage.theater-active .player-nav {
+  width: min(1240px, 96vw);
+  margin: 10px auto;
+}
+.player-stage.theater-active :deep(.playlist-pane) {
+  width: min(1240px, 96vw);
+  margin: 0 auto 18px;
+  max-height: 320px;
 }
 
 .md-body {

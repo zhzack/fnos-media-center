@@ -15,6 +15,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(SCRIPT_DIR, "config.json")
 
 DEFAULT_CONFIG: Dict[str, Any] = {
+    "hide_jav": False,
     "indexers": {
         "apibay": {
             "name": "ThePirateBay (Apibay)",
@@ -58,6 +59,12 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "prefer_chinese": True,
         "min_seeders": 1,
         "proxy": ""
+    },
+    "qbittorrent": {
+        "host": "http://127.0.0.1:8080",
+        "username": "admin",
+        "password": "adminadmin",
+        "category": "Movie"
     }
 }
 
@@ -74,6 +81,9 @@ def load_config() -> Dict[str, Any]:
 
         # 增量补全缺失的配置项
         updated = False
+        if "hide_jav" not in cfg:
+            cfg["hide_jav"] = DEFAULT_CONFIG["hide_jav"]
+            updated = True
         if "indexers" not in cfg:
             cfg["indexers"] = DEFAULT_CONFIG["indexers"]
             updated = True
@@ -90,6 +100,15 @@ def load_config() -> Dict[str, Any]:
             for k, v in DEFAULT_CONFIG["search"].items():
                 if k not in cfg["search"]:
                     cfg["search"][k] = v
+                    updated = True
+
+        if "qbittorrent" not in cfg:
+            cfg["qbittorrent"] = dict(DEFAULT_CONFIG["qbittorrent"])
+            updated = True
+        else:
+            for k, v in DEFAULT_CONFIG["qbittorrent"].items():
+                if k not in cfg["qbittorrent"]:
+                    cfg["qbittorrent"][k] = v
                     updated = True
 
         if updated:
@@ -111,7 +130,12 @@ def save_config(cfg: Dict[str, Any]) -> bool:
         return False
 
 
-def test_indexer_connection(indexer_key: str, url: str, proxy: str = "") -> Tuple[bool, int, str]:
+def test_indexer_connection(
+    indexer_key: str,
+    url: str,
+    proxy: str = "",
+    api_key: str = "",
+) -> Tuple[bool, int, str]:
     """
     测试单个站点或 API 镜像的连通性与响应延时
     返回: (是否成功, 延时毫秒, 状态说明)
@@ -135,6 +159,10 @@ def test_indexer_connection(indexer_key: str, url: str, proxy: str = "") -> Tupl
         test_target = f"{clean_url}&q=test"
     elif indexer_key == "sukebei":
         test_target = f"{clean_url}/?page=rss&q=test"
+    elif indexer_key == "torznab":
+        sep = "&" if "?" in clean_url else "?"
+        key_q = f"&apikey={api_key.strip()}" if api_key.strip() else ""
+        test_target = f"{clean_url}{sep}t=caps{key_q}"
 
     start_time = time.time()
     try:

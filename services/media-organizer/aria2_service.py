@@ -13,7 +13,9 @@ dht.dat 小于 200 字节视为损坏、默认落盘目录优先 `/vol1/1000/下
 
 from __future__ import annotations
 
+import base64
 import os
+import re
 import subprocess
 import sys
 import time
@@ -148,6 +150,50 @@ class Aria2Manager:
             return {"success": False, "error": str(data.get("error", "未知错误"))}
         except Exception as e:
             return {"success": False, "error": str(e)}
+
+    @staticmethod
+    def add_torrent_or_uri(
+        magnet: str,
+        save_dir: str,
+        title: str = "",
+        *,
+        torrent_url: str = "",
+        code: str = "",
+        proxy: str = "",
+    ) -> Dict[str, Any]:
+        """Prefer pre-downloading `.torrent` for zero-wait start; fallback to `add_uri`."""
+        Aria2Manager.ensure_daemon()
+        clean_torrent_url = str(torrent_url or "").strip()
+        if clean_torrent_url:
+            try:
+                proxies = {"http": proxy, "https": proxy} if proxy else None
+                headers = {"User-Agent": "Mozilla/5.0"}
+                resp = requests.get(clean_torrent_url, headers=headers, proxies=proxies, timeout=8)
+                if resp.status_code == 200 and len(resp.content) > 500:
+                    torrent_dir = SCRIPT_DIR / "torrents"
+                    torrent_dir.mkdir(parents=True, exist_ok=True)
+                    safe_tag = re.sub(r"[^A-Za-z0-9_-]", "_", code or title or "torrent")[:32]
+                    tpath = torrent_dir / f"{safe_tag}_{int(time.time())}.torrent"
+                    tpath.write_bytes(resp.content)
+
+                    options: Dict[str, Any] = {}
+                    if save_dir:
+                        os.makedirs(save_dir, exist_ok=True)
+                        options["dir"] = save_dir
+                    b64 = base64.b64encode(resp.content).decode("ascii")
+                    payload = {
+                        "jsonrpc": "2.0",
+                        "id": "add_torrent",
+                        "method": "aria2.addTorrent",
+                        "params": [b64, [], options] if options else [b64],
+                    }
+                    r = requests.post(ARIA2_RPC_URL, json=payload, timeout=5)
+                    data = r.json()
+                    if "result" in data:
+                        return {"success": True, "gid": data["result"], "dir": save_dir, "via": "torrent"}
+            except Exception:
+                pass
+        return Aria2Manager.add_uri(magnet=magnet, save_dir=save_dir, title=title)
 
     @staticmethod
     def get_tasks() -> Dict[str, Any]:

@@ -51,6 +51,7 @@ class ScraperConfig:
     tmdb_api_key: str = ""
     javinfo_api_key: str = ""
     javinfo_api_base: str = "https://api.javinfo.dev"
+    hide_jav: bool = False
 
     @classmethod
     def from_settings(cls, settings: dict[str, Any] | None = None) -> "ScraperConfig":
@@ -63,6 +64,7 @@ class ScraperConfig:
             tmdb_api_key=str(tmdb_key if tmdb_key else os.environ.get("TMDB_API_KEY", "")).strip(),
             javinfo_api_key=str(jav_key if jav_key is not None else os.environ.get("JAVINFO_API_KEY", "")).strip(),
             javinfo_api_base=os.environ.get("JAVINFO_API_BASE", "https://api.javinfo.dev").strip() or "https://api.javinfo.dev",
+            hide_jav=bool(cfg.get("hide_jav", False)),
         )
 
 
@@ -78,6 +80,7 @@ def configure_scraper(
     http_proxy: str | None = None,
     tmdb_api_key: str | None = None,
     javinfo_api_key: str | None = None,
+    hide_jav: bool | None = None,
 ) -> ScraperConfig:
     if http_proxy is not None:
         _DEFAULT_CONFIG.http_proxy = http_proxy.strip()
@@ -85,6 +88,8 @@ def configure_scraper(
         _DEFAULT_CONFIG.tmdb_api_key = tmdb_api_key.strip()
     if javinfo_api_key is not None:
         _DEFAULT_CONFIG.javinfo_api_key = javinfo_api_key.strip()
+    if hide_jav is not None:
+        _DEFAULT_CONFIG.hide_jav = bool(hide_jav)
     return _DEFAULT_CONFIG
 
 
@@ -682,13 +687,16 @@ def search_network_candidates(
     # folder-detected year is used solely to boost ranking so results are never dropped.
     explicit_year = year.strip()
     hint = media_hint.strip().lower() or inferred_kind
-    jav_parsed = parse_jav_code(raw_q)
+    jav_parsed = None if cfg.hide_jav else parse_jav_code(raw_q)
+
+    if source in ("javinfo", "jav") and cfg.hide_jav:
+        return []
 
     if source == "javinfo":
         # 只查 javinfo.dev（设置里配了 API Key 才有结果）
         return _search_javinfo(jav_parsed[1] if jav_parsed else raw_q, config=cfg)
 
-    if source == "jav" or (source == "auto" and (jav_parsed is not None or hint == "jav")):
+    if source == "jav" or (not cfg.hide_jav and source == "auto" and (jav_parsed is not None or hint == "jav")):
         jav_res = _search_jav_candidate(jav_parsed[1] if jav_parsed else raw_q, config=cfg)
         if source == "jav" or jav_res:
             return jav_res

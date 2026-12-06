@@ -25,6 +25,7 @@ const appSettings = ref<AppSettings>({
   javinfo_api_key: '',
   media_hub_url: 'http://127.0.0.1:8090',
   default_hide_raw: true,
+  hide_jav: false,
   auto_skip_movie_libs: true,
   album_exclude_globs: '',
   jav_organize_inplace: true,

@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import re
 
-JAV_CODE_RE = re.compile(r"\b([A-Za-z]{2,6})[-_ ]?(\d{2,5})\b")
+JAV_CODE_RE = re.compile(
+    r"(?<![A-Za-z0-9])([A-Za-z]{2,6})[-_ ]?(\d{2,5})"
+    r"(?=$|[^A-Za-z0-9]|(?:ch|chs|cht|zh|cn|uc|un|uncensored|sub|subs|hack|leak|fhd|uhd|4k|hd|vr|cd\d*|pt\d*|part\d*|[cusra])(?![A-Za-z0-9]))",
+    re.IGNORECASE,
+)
 FC2_CODE_RE = re.compile(r"FC2[-_]?(?:PPV)?[-_]?(\d{5,7})", re.IGNORECASE)
 CARIB_CODE_RE = re.compile(r"(\d{6})[-_](\d{3})")
 
 CODE_REGEX = re.compile(
-    r"\b(?:FC2[-_]?(?:PPV)?[-_]?\d{5,7}|\d{6}[-_]\d{3}|[A-Za-z]{2,6}[-_]?\d{2,5})\b",
+    r"(?<![A-Za-z0-9])(?:FC2[-_]?(?:PPV)?[-_]?\d{5,7}|\d{6}[-_]\d{3}|[A-Za-z]{2,6}[-_]?\d{2,5})"
+    r"(?=$|[^A-Za-z0-9]|(?:ch|chs|cht|zh|cn|uc|un|uncensored|sub|subs|hack|leak|fhd|uhd|4k|hd|vr|cd\d*|pt\d*|part\d*|[cusra])(?![A-Za-z0-9]))",
     re.IGNORECASE,
 )
 
@@ -17,6 +22,8 @@ JAV_IGNORE_PREFIXES = {
     "HTTP", "HTTPS", "PAGE", "SIZE", "PART", "DISC", "TRACK", "EP", "CD", "BD", "DVD",
     "DDP", "ATMOS", "H264", "X264", "X265", "HEVC", "AVC", "AAC", "FLAC", "WEB", "NF",
     "TV", "OVA", "OP", "ED", "SP", "PV", "CM", "MA10P", "RAW", "FLUX", "PSYCHD", "AMZN",
+    "HDR", "SDR", "FPS", "MBPS", "KBPS", "MPEG", "DIVX", "XVID", "SHA", "USB", "DDR",
+    "WIN", "IOS", "MAC", "FHD", "UHD", "HD", "SD", "JAV", "CHS", "CHT",
 }
 
 IGNORE_WORDS = JAV_IGNORE_PREFIXES | {
@@ -60,7 +67,10 @@ def normalize_code(raw: str) -> str | None:
     if re.match(r"^\d{6}[-_]\d{3}$", c):
         return c.replace("_", "-")
 
-    for pat in (r"^([A-Z]{2,6})(\d{2,5})$", r"^([A-Z]{2,6})[-_](\d{2,5})$"):
+    for pat in (
+        r"^([A-Z]{2,6})(\d{2,5})(?:CH|CHS|CHT|ZH|CN|UC|UN|C|U|S|R|HD|FHD|UHD|4K)?$",
+        r"^([A-Z]{2,6})[-_](\d{2,5})(?:CH|CHS|CHT|ZH|CN|UC|UN|C|U|S|R|HD|FHD|UHD|4K)?$",
+    ):
         m = re.match(pat, c)
         if m:
             prefix, num = m.groups()

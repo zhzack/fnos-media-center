@@ -57,7 +57,11 @@ IGNORE_PREFIXES = {
     "SAKURATO", "LOHI", "LOLIHOUSE", "AIROTA", "FLUX"
 }
 
-CODE_REGEX = re.compile(r'([A-Za-z]{2,6})[-_]?(\d{2,5})', re.IGNORECASE)
+CODE_REGEX = re.compile(
+    r"(?<![A-Za-z0-9])([A-Za-z]{2,6})[-_ ]?(\d{2,5})"
+    r"(?=$|[^A-Za-z0-9]|(?:ch|chs|cht|zh|cn|uc|un|uncensored|sub|subs|hack|leak|fhd|uhd|4k|hd|vr|cd\d*|pt\d*|part\d*|[cusra])(?![A-Za-z0-9]))",
+    re.IGNORECASE,
+)
 FC2_REGEX = re.compile(r'FC2[-_]?(?:PPV)?[-_]?(\d{5,7})', re.IGNORECASE)
 CARIB_REGEX = re.compile(r'(\d{6})[-_](\d{3})', re.IGNORECASE)
 
@@ -76,8 +80,7 @@ def parse_code_and_prefix(filename_without_ext: str) -> Optional[Tuple[str, str]
     if m_carib:
         return "CARIB", f"{m_carib.group(1)}-{m_carib.group(2)}"
 
-    m = CODE_REGEX.search(clean)
-    if m:
+    for m in CODE_REGEX.finditer(clean):
         prefix = m.group(1).upper()
         if prefix not in IGNORE_PREFIXES:
             return prefix, f"{prefix}-{m.group(2)}"

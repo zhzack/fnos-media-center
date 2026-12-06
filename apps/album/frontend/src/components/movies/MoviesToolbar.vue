@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue';
 import type { MovieLibrary } from '../../types';
 import { categoryLabel, categoryTabs } from './movieUtils';
 
-defineProps<{
+const props = defineProps<{
   category: string;
+  groupBy: string;
   scrapeStatus: string;
   libraryId: string;
   genre: string;
@@ -15,10 +17,12 @@ defineProps<{
   genres: string[];
   years: string[];
   playlistCount: number;
+  hideJav?: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: 'update:category', val: string): void;
+  (e: 'update:groupBy', val: string): void;
   (e: 'update:scrapeStatus', val: string): void;
   (e: 'update:libraryId', val: string): void;
   (e: 'update:genre', val: string): void;
@@ -36,9 +40,47 @@ const emit = defineEmits<{
   (e: 'open-libraries'): void;
 }>();
 
+const multiCatMode = ref(false);
+
+const visibleCategoryTabs = computed(() =>
+  props.hideJav ? categoryTabs.filter((t) => t.key !== 'jav') : categoryTabs
+);
+
+const visibleLibraries = computed(() =>
+  props.hideJav ? props.libraries.filter((l) => l.category !== 'jav') : props.libraries
+);
+
+const selectedCats = computed(() =>
+  props.category
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+);
+
+function isTabActive(key: string): boolean {
+  if (key === '') return selectedCats.value.length === 0;
+  return selectedCats.value.includes(key);
+}
+
 function onCategoryClick(key: string) {
-  emit('update:category', key);
+  if (!multiCatMode.value || key === '') {
+    emit('update:category', key);
+    emit('filter-change');
+    return;
+  }
+  const cur = new Set(selectedCats.value);
+  if (cur.has(key)) cur.delete(key);
+  else cur.add(key);
+  emit('update:category', Array.from(cur).join(','));
   emit('filter-change');
+}
+
+function toggleMultiCatMode() {
+  multiCatMode.value = !multiCatMode.value;
+  if (!multiCatMode.value && selectedCats.value.length > 1) {
+    emit('update:category', selectedCats.value[0] || '');
+    emit('filter-change');
+  }
 }
 </script>
 
@@ -48,13 +90,21 @@ function onCategoryClick(key: string) {
     <div class="mw-bar-primary">
       <div class="mw-seg-tabs" role="tablist" aria-label="影视分类">
         <button
-          v-for="tab in categoryTabs"
+          v-for="tab in visibleCategoryTabs"
           :key="tab.key"
           class="mw-seg-btn"
-          :class="{ active: category === tab.key }"
+          :class="{ active: isTabActive(tab.key) }"
           @click="onCategoryClick(tab.key)"
         >
           {{ tab.label }}
+        </button>
+        <button
+          class="mw-seg-btn"
+          :class="{ active: multiCatMode }"
+          title="开启后可同时勾选多个类别组合浏览，配合分组展示"
+          @click="toggleMultiCatMode"
+        >
+          ☑️ 多选
         </button>
       </div>
 
@@ -63,7 +113,7 @@ function onCategoryClick(key: string) {
           <input
             :value="query"
             type="text"
-            placeholder="搜片名 / 导演 / 演员 / 番号..."
+            :placeholder="hideJav ? '搜片名 / 导演 / 演员...' : '搜片名 / 导演 / 演员 / 番号...'"
             @input="emit('update:query', ($event.target as HTMLInputElement).value)"
             @keyup.enter="emit('search')"
           />
@@ -97,7 +147,7 @@ function onCategoryClick(key: string) {
           @change="emit('update:libraryId', ($event.target as HTMLSelectElement).value); emit('filter-change')"
         >
           <option value="all">🗂️ 全部影视库</option>
-          <option v-for="l in libraries" :key="l.library_id" :value="l.library_id">
+          <option v-for="l in visibleLibraries" :key="l.library_id" :value="l.library_id">
             [{{ categoryLabel(l.category) }}] {{ l.label }} ({{ l.movie_count }})
           </option>
         </select>
@@ -127,6 +177,19 @@ function onCategoryClick(key: string) {
           <option value="unscraped">⏳ 待刮削</option>
           <option value="scraped">✅ 已刮削</option>
         </select>
+
+        <select
+          :value="groupBy"
+          title="按多个类别分组展示"
+          @change="emit('update:groupBy', ($event.target as HTMLSelectElement).value)"
+        >
+          <option value="none">📑 平铺展示</option>
+          <option value="category">🎬 按类别分组</option>
+          <option value="genre">🎭 按类型分组</option>
+          <option value="category_genre">🧩 类别 × 类型</option>
+          <option value="year">📅 按年份分组</option>
+          <option value="library">🗂️ 按影视库分组</option>
+        </select>
       </div>
 
       <div class="mw-tools-group">
@@ -134,14 +197,14 @@ function onCategoryClick(key: string) {
         <button class="btn-sm" title="把当前筛选结果加入待播清单" @click="emit('enqueue-visible')">➕ 全部待播</button>
         <button class="btn-sm" title="将未刮削作品加入后台队列批量刮削" @click="emit('batch-scrape')">✨ 批量刮削</button>
         <button
-          v-if="category === 'jav' || category === ''"
+          v-if="!hideJav && (category === 'jav' || category === '')"
           class="btn-sm"
           title="按番号整理 JAV 目录结构并生成双封面/NFO"
           @click="emit('batch-organize-jav')"
         >
           📦 整理 JAV
         </button>
-        <button class="btn-sm" @click="emit('open-libraries')">⚙️ 目录 ({{ libraries.length }})</button>
+        <button class="btn-sm" @click="emit('open-libraries')">⚙️ 目录 ({{ visibleLibraries.length }})</button>
       </div>
     </div>
   </div>

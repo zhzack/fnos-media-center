@@ -30,6 +30,17 @@ export const movieApi = {
   getMovies: (params: Record<string, string>) =>
     apiRequest<any>(`/api/v1/movies?${new URLSearchParams(params)}`),
 
+  getMovieFanarts: (movieId: number) =>
+    apiRequest<{ items: { index: number; name: string; url: string }[] }>(`/api/v1/movies/${movieId}/fanarts`),
+
+  getIgnoredMovies: () => apiRequest<{ paths: string[] }>('/api/v1/movies/ignored'),
+
+  restoreIgnoredMovie: (path: string = '') =>
+    apiRequest<{ restored?: boolean; cleared?: number; paths: string[] }>(
+      `/api/v1/movies/ignored${path ? `?path=${encodeURIComponent(path)}` : ''}`,
+      { method: 'DELETE' }
+    ),
+
   saveWatchProgress: (
     movieId: number,
     payload: { video_path: string; position_sec: number; duration_sec: number; completed?: boolean }

@@ -61,6 +61,13 @@ const historyExpanded = ref((() => {
 
 const libraryId = ref('all');
 const category = ref('');
+const groupBy = ref<string>((() => {
+  try {
+    return localStorage.getItem('spatial_album_movie_group_by') || 'none';
+  } catch {
+    return 'none';
+  }
+})());
 const scrapeStatus = ref('all');
 const genre = ref('');
 const year = ref('');
@@ -159,18 +166,42 @@ watch(historyExpanded, (val) => {
 const visibleHistory = computed(() =>
   continueList.value.filter(
     (m) =>
+      (!appSettings.value.hide_jav || (m.category || 'movie') !== 'jav') &&
       !hiddenHistoryIds.value.includes(m.movie_id) &&
       (historyCategory.value === 'all' || (m.category || 'movie') === historyCategory.value)
   )
 );
 const hiddenHistoryMovies = computed(() =>
-  continueList.value.filter((m) => hiddenHistoryIds.value.includes(m.movie_id))
+  continueList.value.filter(
+    (m) =>
+      (!appSettings.value.hide_jav || (m.category || 'movie') !== 'jav') &&
+      hiddenHistoryIds.value.includes(m.movie_id)
+  )
 );
 const historyCategories = computed(() => {
   const cats = new Set<string>();
-  continueList.value.forEach((m) => cats.add(m.category || 'movie'));
+  continueList.value.forEach((m) => {
+    const cat = m.category || 'movie';
+    if (!appSettings.value.hide_jav || cat !== 'jav') cats.add(cat);
+  });
   return Array.from(cats).sort();
 });
+
+watch(
+  () => appSettings.value.hide_jav,
+  (hidden) => {
+    if (hidden) {
+      if (category.value === 'jav') category.value = '';
+      if (historyCategory.value === 'jav') historyCategory.value = 'all';
+      if (matchSource.value === 'jav') matchSource.value = 'auto';
+      const selectedLib = libraries.value.find((l) => l.library_id === libraryId.value);
+      if (selectedLib && selectedLib.category === 'jav') libraryId.value = 'all';
+    }
+    void loadLibraries();
+    void loadMovies(true);
+    void loadPlaylist();
+  }
+);
 
 function entryKey(mediaKind: 'movie' | 'photo', mediaId: number, episodeIndex: number): string {
   return mediaKind === 'photo' ? `photo:${mediaId}` : `movie:${mediaId}:${episodeIndex}`;
@@ -255,6 +286,15 @@ async function loadLibraries() {
   } catch {}
 }
 
+watch(groupBy, (val) => {
+  try {
+    localStorage.setItem('spatial_album_movie_group_by', val);
+  } catch {}
+  if (val !== 'none' && movies.value.length < 120 && hasMore.value) {
+    void loadMovies(true);
+  }
+});
+
 async function loadMovies(reset = false) {
   if (reset) {
     offset.value = 0;
@@ -273,7 +313,7 @@ async function loadMovies(reset = false) {
       query: query.value,
       only_watched: String(onlyWatched.value),
       offset: String(offset.value),
-      limit: '40',
+      limit: groupBy.value !== 'none' && offset.value === 0 ? '120' : '40',
     });
     const list = res.movies || [];
     if (reset) {
@@ -865,11 +905,15 @@ async function enqueueAllVisible() {
   showToast(`已把当前列表加入待播（共 ${playlist.value.length} 项）`, 'ok');
 }
 
-async function playAllVisible() {
-  if (!movies.value.length) return showToast('当前列表为空', 'info');
-  await enqueueMovies(movies.value, false, true);
-  showToast(`已载入播放列表（共 ${playlist.value.length} 项）`, 'ok');
+async function playGroupMovies(list: MovieItem[]) {
+  if (!list.length) return;
+  await enqueueMovies(list, false, true);
+  showToast(`已载入本组 ${playlist.value.length} 部影片到待播`, 'ok');
   if (playlist.value.length) await playPlaylistItem(playlist.value[0]);
+}
+
+async function playAllVisible() {
+  await playGroupMovies(movies.value);
 }
 
 async function playWholeMovie(m: MovieItem) {
@@ -1051,7 +1095,7 @@ function openManualMatch(m: MovieItem) {
   matchTarget.value = m;
   matchQuery.value = m.title || '';
   matchYear.value = m.year || '';
-  matchSource.value = m.category === 'jav' ? 'jav' : 'auto';
+  matchSource.value = !appSettings.value.hide_jav && m.category === 'jav' ? 'jav' : 'auto';
   matchCandidates.value = [];
   showMatchModal.value = true;
   void searchMatchCandidates();
@@ -1154,6 +1198,7 @@ onUnmounted(() => {
   <div class="pane">
     <MoviesToolbar
       v-model:category="category"
+      v-model:group-by="groupBy"
       v-model:scrape-status="scrapeStatus"
       v-model:library-id="libraryId"
       v-model:genre="genre"
@@ -1165,6 +1210,7 @@ onUnmounted(() => {
       :genres="genres"
       :years="years"
       :playlist-count="playlist.length"
+      :hide-jav="appSettings.hide_jav"
       @toggle-watched="onlyWatched = !onlyWatched; loadMovies(true)"
       @search="loadMovies(true)"
       @filter-change="loadMovies(true)"
@@ -1193,16 +1239,20 @@ onUnmounted(() => {
 
     <MovieCardGrid
       :movies="movies"
+      :libraries="libraries"
+      :group-by="groupBy"
       :loading="loading"
       :scraping-id="scrapingId"
       :organizing-id="organizingId"
       :poster-bump="posterBump"
+      :hide-jav="appSettings.hide_jav"
       @open-movie="openMovie($event, false)"
       @auto-scrape="handleAutoScrape"
       @enqueue="addMovieToQueue($event, 0)"
       @organize-jav="handleOrganizeJav"
       @manual-match="openManualMatch"
       @delete-movie="handleDeleteMovie($event, false)"
+      @play-group="playGroupMovies"
     />
 
     <div ref="sentinelRef" class="sentinel" style="text-align: center; padding: 20px; color: var(--muted); font-size: 13px;">
@@ -1236,6 +1286,7 @@ onUnmounted(() => {
       :active-actor="activeActor"
       :actor-movies="actorMovies"
       :actor-movies-loading="actorMoviesLoading"
+      :hide-jav="appSettings.hide_jav"
       @close="closeMovie"
       @timeupdate="onPlayerTimeUpdate"
       @pause="onPlayerPause"
@@ -1267,10 +1318,12 @@ onUnmounted(() => {
     <MovieLibraryModal
       :visible="showLibModal"
       :libraries="libraries"
+      :hide-jav="appSettings.hide_jav"
       @close="showLibModal = false"
       @add-library="handleAddMovieLib"
       @update-library="saveEditMovieLib"
       @delete-library="handleDeleteMovieLib"
+      @restored-ignored="handleRescan(true)"
     />
 
     <!-- 来自空间相册视频的独立待播播放弹窗 -->
@@ -1331,6 +1384,7 @@ onUnmounted(() => {
       :loading="matchLoading"
       :applying="matchApplying"
       :candidates="matchCandidates"
+      :hide-jav="appSettings.hide_jav"
       @close="showMatchModal = false"
       @search="searchMatchCandidates"
       @apply="applyMatchCandidate"

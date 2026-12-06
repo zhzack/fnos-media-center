@@ -61,7 +61,11 @@ IGNORE_PREFIXES = {
     "GAMES", "UPDATE", "PATCH", "FINAL", "FANTASY", "NIKKE", "LOST", "CANVAS", "RECORD"
 }
 
-CODE_REGEX = re.compile(r'([A-Za-z]{2,6})[-_]?(\d{2,5})', re.IGNORECASE)
+CODE_REGEX = re.compile(
+    r"(?<![A-Za-z0-9])([A-Za-z]{2,6})[-_ ]?(\d{2,5})"
+    r"(?=$|[^A-Za-z0-9]|(?:ch|chs|cht|zh|cn|uc|un|uncensored|sub|subs|hack|leak|fhd|uhd|4k|hd|vr|cd\d*|pt\d*|part\d*|[cusra])(?![A-Za-z0-9]))",
+    re.IGNORECASE,
+)
 FC2_REGEX = re.compile(r'FC2[-_]?(?:PPV)?[-_]?(\d{5,7})', re.IGNORECASE)
 CARIB_REGEX = re.compile(r'(\d{6})[-_](\d{3})', re.IGNORECASE)
 
@@ -105,8 +109,7 @@ def parse_code(filename_without_ext: str) -> Optional[Tuple[str, str]]:
     if m_carib:
         return "CARIB", f"{m_carib.group(1)}-{m_carib.group(2)}"
 
-    m = CODE_REGEX.search(clean)
-    if m:
+    for m in CODE_REGEX.finditer(clean):
         prefix = m.group(1).upper()
         if prefix not in IGNORE_PREFIXES:
             return prefix, f"{prefix}-{m.group(2)}"
@@ -226,6 +229,153 @@ def safe_delete_file_and_empty_dirs(file_path: str, root_paths: Optional[List[st
         pass
 
     return deleted_bytes
+
+
+def find_duplicate_groups(
+    roots: List[str],
+    *,
+    include_non_jav: bool = True,
+    exclude_jav: bool = False,
+) -> Dict[str, object]:
+    """Scan root folders and return grouped duplicate videos without interactive prompts."""
+    norm_roots = [normalize_dir_path(r) for r in roots if r and r.strip()]
+    existing_roots = [r for r in norm_roots if os.path.exists(r)]
+
+    grouped: Dict[str, List[VideoItem]] = {}
+    scanned_count = 0
+
+    for r in existing_roots:
+        for root, dirs, files in os.walk(r):
+            dirs[:] = [d for d in dirs if d.lower() not in SYSTEM_DIRS and not d.startswith(".")]
+            for f in files:
+                if f.startswith("._") or f.startswith("."):
+                    continue
+                ext = os.path.splitext(f)[1].lower()
+                if ext not in VIDEO_EXTENSIONS:
+                    continue
+                fp = os.path.join(root, f)
+                try:
+                    st = os.stat(fp)
+                    sz = st.st_size
+                    mt = st.st_mtime
+                except OSError:
+                    continue
+                if sz <= 0:
+                    continue
+
+                raw_name = os.path.splitext(f)[0]
+                res = parse_code(raw_name) or parse_code(os.path.basename(root))
+                if res:
+                    if exclude_jav:
+                        continue
+                    series, code = res
+                    key = f"code:{code}"
+                    display_code = code
+                elif include_non_jav:
+                    # Fallback grouping by normalized movie/video stem (ignore resolution/copy suffixes)
+                    clean_stem = re.sub(r"^\d+\.\w+@|\[[^\]]*\]|【[^】]*】", "", raw_name)
+                    clean_stem = re.sub(r"(?:2160p|1080p|720p|4k|uhd|bluray|web-dl|x264|x265|hevc|h264|aac|chs|cht|\(\d+\)|_copy|-副本)", "", clean_stem, flags=re.IGNORECASE)
+                    norm_key = re.sub(r"[\s._-]+", " ", clean_stem).strip().lower()
+                    if len(norm_key) < 2:
+                        norm_key = raw_name.strip().lower()
+                    key = f"title:{norm_key}"
+                    series = "VIDEO"
+                    display_code = raw_name
+                else:
+                    continue
+
+                scanned_count += 1
+                grouped.setdefault(key, []).append(
+                    VideoItem(
+                        path=fp,
+                        filename=f,
+                        size=sz,
+                        mtime=mt,
+                        code=display_code,
+                        series=series,
+                        root_dir=r,
+                    )
+                )
+
+    duplicate_groups = []
+    total_reclaimable = 0
+    for key, items in grouped.items():
+        if len(items) < 2:
+            continue
+        items.sort(key=lambda x: x.size, reverse=True)
+        max_sz = items[0].size
+        group_reclaim = sum(max(0, it.size) for it in items[1:])
+        total_reclaimable += group_reclaim
+        duplicate_groups.append(
+            {
+                "key": key,
+                "code": items[0].code,
+                "series": items[0].series,
+                "count": len(items),
+                "reclaimable_bytes": group_reclaim,
+                "reclaimable_str": format_size(group_reclaim),
+                "items": [
+                    {
+                        "path": it.path,
+                        "filename": it.filename,
+                        "size": it.size,
+                        "size_str": format_size(it.size),
+                        "diff_bytes": max(0, max_sz - it.size) if idx > 0 else 0,
+                        "diff_str": format_size(max(0, max_sz - it.size)) if idx > 0 else "",
+                        "mtime": it.mtime,
+                        "mtime_str": format_time(it.mtime),
+                        "root_dir": it.root_dir,
+                        "recommended_keep": idx == 0,
+                    }
+                    for idx, it in enumerate(items)
+                ],
+            }
+        )
+
+    duplicate_groups.sort(key=lambda g: g["reclaimable_bytes"], reverse=True)
+    return {
+        "roots": existing_roots,
+        "scanned_count": scanned_count,
+        "group_count": len(duplicate_groups),
+        "duplicate_groups": duplicate_groups,
+        "total_reclaimable_bytes": total_reclaimable,
+        "total_reclaimable_str": format_size(total_reclaimable),
+    }
+
+
+def delete_duplicate_paths(paths: List[str], roots: List[str]) -> Dict[str, object]:
+    """Delete selected duplicate paths only if they reside strictly inside `roots`."""
+    resolved_roots = [os.path.realpath(normalize_dir_path(r)) for r in roots if r and r.strip()]
+    deleted = 0
+    freed_bytes = 0
+    failed: List[str] = []
+
+    for raw_p in paths:
+        if not raw_p:
+            continue
+        real_p = os.path.realpath(raw_p)
+        inside_root = any(
+            real_p != rr and real_p.startswith(rr.rstrip(os.sep) + os.sep)
+            for rr in resolved_roots
+        )
+        if not inside_root:
+            failed.append(f"{raw_p}: 不在允许的扫描根目录下")
+            continue
+        if not os.path.isfile(real_p):
+            failed.append(f"{raw_p}: 文件不存在")
+            continue
+        try:
+            freed_bytes += int(safe_delete_file_and_empty_dirs(real_p, resolved_roots) or 0)
+            deleted += 1
+        except Exception as exc:
+            failed.append(f"{raw_p}: {exc}")
+
+    return {
+        "deleted_count": deleted,
+        "freed_bytes": freed_bytes,
+        "freed_str": format_size(freed_bytes),
+        "failed": failed,
+    }
 
 
 def compare_directories(roots: List[str], auto_keep_larger: bool = False, dry_run: bool = False):

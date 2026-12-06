@@ -1,4 +1,5 @@
 {
+  "hide_jav": false,
   "indexers": {
     "apibay": {
       "name": "ThePirateBay (Apibay)",
@@ -42,5 +43,11 @@
     "prefer_chinese": true,
     "min_seeders": 1,
     "proxy": ""
+  },
+  "qbittorrent": {
+    "host": "http://127.0.0.1:8080",
+    "username": "admin",
+    "password": "adminadmin",
+    "category": "Movie"
   }
 }

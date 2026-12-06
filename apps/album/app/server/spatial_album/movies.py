@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import shutil
 import sqlite3
+import stat
 import subprocess
 import threading
 import time
@@ -25,7 +26,9 @@ from spatial_album.thumbs import VIDEO_EXTS
 logger = logging.getLogger("spatial_album.movies")
 
 POSTER_NAMES = ("poster.jpg", "poster.jpeg", "poster.png", "folder.jpg", "cover.jpg")
-FANART_NAMES = ("fanart.jpg", "fanart.jpeg", "fanart.png", "backdrop.jpg", "backdrop.png")
+FANART_NAMES = ("fanart.jpg", "fanart.jpeg", "fanart.png", "backdrop.jpg", "backdrop.png", "landscape.jpg", "landscape.png")
+LANDSCAPE_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+SUBTITLE_CLEAN_EXTS = {".vtt", ".srt", ".ass", ".ssa", ".sub"}
 IGNORED_DIRS = {"@eaDir", "#recycle", "$RECYCLE.BIN", ".Trash", "System Volume Information"}
 
 
@@ -113,8 +116,75 @@ class MovieStore:
         self.db_path = db_path
         self.thumbs_dir = thumbs_dir / "movies"
         self.thumbs_dir.mkdir(parents=True, exist_ok=True)
+        self.ignored_paths_file = self.db_path.parent / "ignored_movie_paths.json"
         self._lock = threading.RLock()
         self._init_schema()
+
+    @staticmethod
+    def _norm_path_key(path_str: str) -> str:
+        norm = os.path.normpath(str(path_str or "").strip())
+        return norm.lower() if os.name == "nt" else norm
+
+    def _load_ignored_paths(self) -> set[str]:
+        if not self.ignored_paths_file.is_file():
+            return set()
+        try:
+            raw = json.loads(self.ignored_paths_file.read_text(encoding="utf-8"))
+            if isinstance(raw, list):
+                return {self._norm_path_key(x) for x in raw if str(x or "").strip()}
+        except Exception:
+            pass
+        return set()
+
+    def _save_ignored_paths_list(self, entries: list[str]) -> None:
+        tmp = self.ignored_paths_file.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(self.ignored_paths_file)
+
+    def _add_ignored_path(self, folder_path: str) -> None:
+        if not folder_path:
+            return
+        with self._lock:
+            existing: list[str] = []
+            if self.ignored_paths_file.is_file():
+                try:
+                    raw = json.loads(self.ignored_paths_file.read_text(encoding="utf-8"))
+                    if isinstance(raw, list):
+                        existing = [str(x) for x in raw if str(x or "").strip()]
+                except Exception:
+                    existing = []
+            keys = {self._norm_path_key(x) for x in existing}
+            k = self._norm_path_key(folder_path)
+            if k not in keys:
+                existing.append(os.path.normpath(folder_path))
+                self._save_ignored_paths_list(existing)
+
+    def list_ignored_paths(self) -> list[str]:
+        with self._lock:
+            if not self.ignored_paths_file.is_file():
+                return []
+            try:
+                raw = json.loads(self.ignored_paths_file.read_text(encoding="utf-8"))
+                return [str(x) for x in raw if str(x or "").strip()] if isinstance(raw, list) else []
+            except Exception:
+                return []
+
+    def unignore_path(self, folder_path: str) -> bool:
+        target_key = self._norm_path_key(folder_path)
+        with self._lock:
+            cur = self.list_ignored_paths()
+            kept = [x for x in cur if self._norm_path_key(x) != target_key]
+            if len(kept) == len(cur):
+                return False
+            self._save_ignored_paths_list(kept)
+            return True
+
+    def clear_ignored_paths(self) -> int:
+        with self._lock:
+            cur = self.list_ignored_paths()
+            if cur:
+                self._save_ignored_paths_list([])
+            return len(cur)
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, timeout=30.0)
@@ -154,12 +224,14 @@ class MovieStore:
             rows = conn.execute("SELECT root_path FROM movie_libraries").fetchall()
         return [str(Path(r["root_path"]).resolve()) for r in rows]
 
-    def list_libraries(self) -> list[dict[str, Any]]:
+    def list_libraries(self, *, exclude_jav: bool = False) -> list[dict[str, Any]]:
+        where_sql = "WHERE LOWER(ml.category) != 'jav'" if exclude_jav else ""
         with self._lock, self._connect() as conn:
             rows = conn.execute(
-                """
+                f"""
                 SELECT ml.*, (SELECT COUNT(*) FROM movies m WHERE m.library_id = ml.library_id) AS movie_count
                 FROM movie_libraries ml
+                {where_sql}
                 ORDER BY ml.created_at ASC
                 """
             ).fetchall()
@@ -236,6 +308,7 @@ class MovieStore:
 
         now = _utc_now()
         seen_folders: set[str] = set()
+        ignored_paths = self._load_ignored_paths()
         upserted = 0
         scanned_libs: list[str] = []
 
@@ -276,6 +349,8 @@ class MovieStore:
                 if dpath == root:
                     for vf in valid_vids:
                         vp = Path(vf["path"])
+                        if self._norm_path_key(str(vp)) in ignored_paths:
+                            continue
                         nfo = dpath / f"{vp.stem}.nfo"
                         meta = _parse_nfo(nfo) if nfo.is_file() else {}
                         poster = _find_sidecar(dpath, vp.stem, (), "poster")
@@ -291,6 +366,8 @@ class MovieStore:
                         ))
                     continue
 
+                if self._norm_path_key(dirpath) in ignored_paths:
+                    continue
                 seen_folders.add(dirpath)
                 primary = valid_vids[0]
                 p_stem = Path(primary["name"]).stem
@@ -427,17 +504,30 @@ class MovieStore:
         year: str = "",
         query: str = "",
         only_watched: bool = False,
+        exclude_jav: bool = False,
         offset: int = 0,
         limit: int = 40,
     ) -> dict[str, Any]:
         clauses = ["1=1"]
         params: list[Any] = []
+        if exclude_jav:
+            clauses.append("LOWER(COALESCE(NULLIF(m.category_override, ''), ml.category)) != 'jav'")
         if library_id and library_id != "all":
             clauses.append("m.library_id = ?")
             params.append(library_id)
         if category and category != "all":
-            clauses.append("COALESCE(NULLIF(m.category_override, ''), ml.category) = ?")
-            params.append(category)
+            cats = [c.strip().lower() for c in category.split(",") if c.strip() and c.strip().lower() != "all"]
+            if exclude_jav:
+                cats = [c for c in cats if c != "jav"]
+            if not cats:
+                clauses.append("1=0")
+            elif len(cats) == 1:
+                clauses.append("LOWER(COALESCE(NULLIF(m.category_override, ''), ml.category)) = ?")
+                params.append(cats[0])
+            else:
+                ph = ",".join("?" for _ in cats)
+                clauses.append(f"LOWER(COALESCE(NULLIF(m.category_override, ''), ml.category)) IN ({ph})")
+                params.extend(cats)
         if scrape_status == "scraped":
             clauses.append("m.nfo_path != ''")
         elif scrape_status == "unscraped":
@@ -460,6 +550,8 @@ class MovieStore:
         clean_limit = max(1, min(limit, 120))
         clean_offset = max(0, offset)
 
+        jav_guard = " AND LOWER(COALESCE(NULLIF(m.category_override, ''), ml.category)) != 'jav'" if exclude_jav else ""
+
         with self._lock, self._connect() as conn:
             total = conn.execute(
                 f"SELECT COUNT(*) FROM movies m JOIN movie_libraries ml ON ml.library_id = m.library_id LEFT JOIN watch_history wh ON wh.movie_id = m.movie_id {where_sql}",
@@ -479,19 +571,34 @@ class MovieStore:
             ).fetchall()
 
             continue_rows = conn.execute(
-                """
+                f"""
                 SELECT m.*, ml.category AS lib_category, wh.video_path AS watch_video_path, wh.position_sec, wh.duration_sec, wh.completed, wh.last_watched_at
                 FROM watch_history wh
                 JOIN movies m ON m.movie_id = wh.movie_id
                 JOIN movie_libraries ml ON ml.library_id = m.library_id
-                WHERE wh.position_sec > 5
+                WHERE wh.position_sec > 5{jav_guard}
                 ORDER BY wh.last_watched_at DESC
                 LIMIT 12
                 """
             ).fetchall()
 
-            genre_rows = conn.execute("SELECT genres_json FROM movies WHERE genres_json != '[]'").fetchall()
-            year_rows = conn.execute("SELECT DISTINCT year FROM movies WHERE year != '' ORDER BY year DESC").fetchall()
+            genre_rows = conn.execute(
+                f"""
+                SELECT m.genres_json
+                FROM movies m
+                JOIN movie_libraries ml ON ml.library_id = m.library_id
+                WHERE m.genres_json != '[]'{jav_guard}
+                """
+            ).fetchall()
+            year_rows = conn.execute(
+                f"""
+                SELECT DISTINCT m.year
+                FROM movies m
+                JOIN movie_libraries ml ON ml.library_id = m.library_id
+                WHERE m.year != ''{jav_guard}
+                ORDER BY m.year DESC
+                """
+            ).fetchall()
 
         genres_set: set[str] = set()
         for gr in genre_rows:
@@ -584,9 +691,10 @@ class MovieStore:
             if not row:
                 raise FileNotFoundError("影片不存在")
 
+            folder_str = str(row["folder_path"])
             removed_files: list[str] = []
             if delete_files:
-                target = Path(row["folder_path"])
+                target = Path(folder_str)
                 lib_root = Path(row["lib_root"]).resolve()
                 try:
                     resolved = target.resolve()
@@ -595,13 +703,27 @@ class MovieStore:
                 if target.is_dir():
                     if resolved == lib_root or lib_root not in resolved.parents:
                         raise PermissionError("拒绝删除影视库根目录")
-                    shutil.rmtree(target)
+
+                    def _on_rm_error(func: Any, p: str, _exc: Any) -> None:
+                        os.chmod(p, stat.S_IWRITE)
+                        func(p)
+
+                    shutil.rmtree(target, onerror=_on_rm_error)
                     removed_files.append(str(target))
                 else:
                     candidates: set[Path] = set()
                     for vf in json.loads(row["video_files_json"] or "[]"):
                         if vf.get("path"):
-                            candidates.add(Path(vf["path"]))
+                            vp = Path(vf["path"])
+                            candidates.add(vp)
+                            # Companion subtitles and sidecars in root folder
+                            if vp.parent.is_dir():
+                                stem_low = vp.stem.lower()
+                                for sib in vp.parent.iterdir():
+                                    if sib.is_file() and sib.stem.lower().startswith(stem_low) and (
+                                        sib.suffix.lower() in SUBTITLE_CLEAN_EXTS | LANDSCAPE_IMAGE_EXTS | {".nfo"}
+                                    ):
+                                        candidates.add(sib)
                     for k in ("poster_path", "fanart_path", "nfo_path", "primary_video_path"):
                         if row[k]:
                             candidates.add(Path(row[k]))
@@ -609,10 +731,14 @@ class MovieStore:
                         try:
                             rf = fp.resolve()
                             if fp.is_file() and (lib_root in rf.parents or rf == lib_root):
+                                os.chmod(fp, stat.S_IWRITE)
                                 fp.unlink()
                                 removed_files.append(str(fp))
                         except OSError:
                             continue
+            else:
+                # 仅从影视墙移除时登记忽略路径，避免下次重新扫描又扫回来
+                self._add_ignored_path(folder_str)
 
             conn.execute("DELETE FROM watch_history WHERE movie_id = ?", (movie_id,))
             conn.execute("DELETE FROM playlist_items WHERE media_kind = 'movie' AND media_id = ?", (movie_id,))
@@ -684,11 +810,14 @@ class MovieStore:
                 vp = Path(video_path)
                 lib_root = Path(row["lib_root"]).resolve()
                 if vp.is_file() and (lib_root in vp.resolve().parents):
+                    os.chmod(vp, stat.S_IWRITE)
                     vp.unlink()
 
             conn.execute("DELETE FROM playlist_items WHERE media_kind = 'movie' AND media_id = ? AND video_path = ?", (movie_id, video_path))
 
             if not kept:
+                if not delete_file:
+                    self._add_ignored_path(str(row["folder_path"]))
                 conn.execute("DELETE FROM watch_history WHERE movie_id = ?", (movie_id,))
                 conn.execute("DELETE FROM movies WHERE movie_id = ?", (movie_id,))
                 return {"movie_deleted": True, "movie": None}
@@ -702,9 +831,23 @@ class MovieStore:
             )
         return {"movie_deleted": False, "movie": self.get_movie(movie_id)}
 
-    def list_playlist(self) -> list[dict[str, Any]]:
+    def list_playlist(self, *, exclude_jav: bool = False) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
-            rows = conn.execute("SELECT * FROM playlist_items ORDER BY sort_order ASC, created_at ASC").fetchall()
+            if not exclude_jav:
+                rows = conn.execute("SELECT * FROM playlist_items ORDER BY sort_order ASC, created_at ASC").fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT pi.*
+                    FROM playlist_items pi
+                    LEFT JOIN movies m ON pi.media_kind = 'movie' AND m.movie_id = pi.media_id
+                    LEFT JOIN movie_libraries ml ON ml.library_id = m.library_id
+                    WHERE pi.media_kind != 'movie'
+                       OR m.movie_id IS NULL
+                       OR LOWER(COALESCE(NULLIF(m.category_override, ''), ml.category, 'movie')) != 'jav'
+                    ORDER BY pi.sort_order ASC, pi.created_at ASC
+                    """
+                ).fetchall()
         return [dict(r) for r in rows]
 
     def add_playlist_item(
@@ -801,3 +944,114 @@ class MovieStore:
             if proc.returncode == 0 and out.is_file() and out.stat().st_size > 100:
                 return out
         return None
+
+    def _collect_fanart_paths(self, movie_id: int) -> list[Path]:
+        """Collect all landscape/fanart images for a movie in deterministic display order."""
+        row = self.get_raw_movie_row(movie_id)
+        if not row:
+            return []
+
+        raw_folder = Path(str(row["folder_path"] or ""))
+        is_root_file = raw_folder.is_file()
+        folder = raw_folder.parent if is_root_file else raw_folder
+        primary_vp = Path(str(row["primary_video_path"] or ""))
+        p_stem = primary_vp.stem.lower() if primary_vp.name else raw_folder.stem.lower()
+
+        found: list[Path] = []
+        seen: set[Path] = set()
+
+        def _add_if_valid(p: Path) -> None:
+            if not p.is_file() or p.suffix.lower() not in LANDSCAPE_IMAGE_EXTS:
+                return
+            try:
+                rp = p.resolve()
+            except OSError:
+                rp = p
+            if rp not in seen:
+                seen.add(rp)
+                found.append(p)
+
+        if row["fanart_path"]:
+            _add_if_valid(Path(row["fanart_path"]))
+
+        if folder.is_dir():
+            # Root-file movies only match files sharing their own stem so sibling root movies don't mix
+            entries = sorted(folder.iterdir(), key=lambda p: _natural_key(p.name))
+            for item in entries:
+                if not item.is_file() or item.suffix.lower() not in LANDSCAPE_IMAGE_EXTS:
+                    continue
+                low = item.name.lower()
+                if is_root_file:
+                    if low.startswith(f"{p_stem}-") and any(t in low for t in ("fanart", "landscape", "backdrop", "thumb", "banner")):
+                        _add_if_valid(item)
+                    continue
+                if any(
+                    low.startswith(pref)
+                    for pref in ("fanart", "backdrop", "landscape", "banner", "thumb", f"{p_stem}-fanart", f"{p_stem}-landscape", f"{p_stem}-backdrop")
+                ):
+                    _add_if_valid(item)
+
+            if not is_root_file:
+                for sub_name in ("extrafanart", "backdrops", "fanart", "samples"):
+                    sub_dir = folder / sub_name
+                    if sub_dir.is_dir():
+                        for img in sorted(sub_dir.iterdir(), key=lambda p: _natural_key(p.name)):
+                            _add_if_valid(img)
+
+                # Inspect remaining images inside folder for landscape orientation (width > height)
+                poster_rp = None
+                if row["poster_path"]:
+                    try:
+                        poster_rp = Path(row["poster_path"]).resolve()
+                    except OSError:
+                        pass
+                for item in entries:
+                    if not item.is_file() or item.suffix.lower() not in LANDSCAPE_IMAGE_EXTS:
+                        continue
+                    try:
+                        rp = item.resolve()
+                    except OSError:
+                        rp = item
+                    if rp in seen or (poster_rp and rp == poster_rp):
+                        continue
+                    low = item.name.lower()
+                    if low in POSTER_NAMES or "-poster." in low or "-cover." in low:
+                        continue
+                    try:
+                        from PIL import Image
+
+                        with Image.open(item) as im:
+                            w, h = im.size
+                        if w > h * 1.15:
+                            _add_if_valid(item)
+                    except Exception:
+                        continue
+
+        if not found:
+            fallback = self.get_or_build_poster(movie_id, "fanart")
+            if fallback:
+                _add_if_valid(fallback)
+        return found
+
+    def list_fanarts(self, movie_id: int) -> list[dict[str, Any]]:
+        row = self.get_raw_movie_row(movie_id)
+        if not row:
+            return []
+        ver = quote(str(row["updated_at"] or ""), safe="")
+        paths = self._collect_fanart_paths(movie_id)
+        return [
+            {
+                "index": idx,
+                "name": p.name,
+                "url": f"/api/v1/movies/{movie_id}/fanart?index={idx}&v={ver}",
+            }
+            for idx, p in enumerate(paths)
+        ]
+
+    def get_fanart_file(self, movie_id: int, index: int | None = None) -> Path | None:
+        if index is None:
+            return self.get_or_build_poster(movie_id, "fanart")
+        paths = self._collect_fanart_paths(movie_id)
+        if 0 <= index < len(paths):
+            return paths[index]
+        return self.get_or_build_poster(movie_id, "fanart")

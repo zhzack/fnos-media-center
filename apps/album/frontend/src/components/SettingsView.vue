@@ -70,10 +70,33 @@ async function saveSettings() {
   saving.value = true;
   try {
     await saveAppSettings(appSettings.value);
+    api.hubConfigSave({ patch: { hide_jav: Boolean(appSettings.value.hide_jav) } }).catch(() => {});
     showToast('全局系统配置与播放偏好已保存并立即生效', 'ok');
     emit('updated');
   } catch (err: any) {
     showToast('保存配置失败: ' + err.message, 'error');
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function toggleHideJavNow(checked: boolean) {
+  appSettings.value.hide_jav = checked;
+  if (checked && pickerCategory.value === 'jav') {
+    pickerCategory.value = 'movie';
+  }
+  saving.value = true;
+  try {
+    await saveAppSettings({ hide_jav: checked });
+    api.hubConfigSave({ patch: { hide_jav: checked } }).catch(() => {});
+    await loadAll();
+    emit('updated');
+    showToast(
+      checked ? '🔒 已一键隐藏全部 JAV 相关内容与入口' : '🔓 已恢复显示 JAV 相关内容',
+      checked ? 'info' : 'ok'
+    );
+  } catch (err: any) {
+    showToast('切换失败: ' + err.message, 'error');
   } finally {
     saving.value = false;
   }
@@ -217,6 +240,31 @@ async function triggerBatchJavOrganize() {
       </div>
     </div>
 
+    <!-- One-Click Privacy Toggle: Hide All JAV Content -->
+    <div
+      class="row-card"
+      style="justify-content: space-between; gap: 12px; flex-wrap: wrap;"
+      :style="appSettings.hide_jav ? 'border-color: rgba(56, 189, 248, 0.45); background: rgba(14, 165, 233, 0.08);' : ''"
+    >
+      <div style="display: flex; flex-direction: column; gap: 3px;">
+        <strong style="color: var(--ui-text-bright); font-size: 14px;">
+          🔒 一键隐藏所有 JAV 相关内容（隐私纯净模式）
+        </strong>
+        <span style="font-size: 12px; color: var(--muted);">
+          开启后自动隐藏影视墙、继续观看、分类标签、目录列表、搜片下载源（Sukebei / 番号嗅探）、历史记录及后台刮削整理任务中的全部 JAV 内容（不删除本地文件，关闭即恢复）。
+        </span>
+      </div>
+      <label class="chk-lbl" style="font-weight: 600; color: var(--ui-text-bright);">
+        <input
+          :checked="appSettings.hide_jav"
+          type="checkbox"
+          :disabled="saving"
+          @change="toggleHideJavNow(($event.target as HTMLInputElement).checked)"
+        />
+        <span>{{ appSettings.hide_jav ? '✅ 已隐藏' : '隐藏 JAV 内容' }}</span>
+      </label>
+    </div>
+
     <!-- Settings Sub-Navigation -->
     <div style="display: flex; gap: 8px; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: 10px;">
       <button class="btn-sm" :class="{ active: subTab === 'playback' }" @click="subTab = 'playback'">
@@ -339,7 +387,10 @@ async function triggerBatchJavOrganize() {
           <span>TMDB API Key</span>
           <input v-model="appSettings.tmdb_api_key" type="text" placeholder="TMDB v3 API Key" />
         </label>
-        <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted);">
+        <label
+          v-if="!appSettings.hide_jav"
+          style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted);"
+        >
           <span>javinfo.dev API Key（JAV 番号刮削，优先于 R18/DMM）</span>
           <input v-model="appSettings.javinfo_api_key" type="text" placeholder="x-javinfo-key，留空则跳过该源" />
           <span style="font-size: 11px; color: var(--muted);">
@@ -361,7 +412,7 @@ async function triggerBatchJavOrganize() {
           <input v-model="appSettings.auto_skip_movie_libs" type="checkbox" />
           <span>相册扫描自动跳过影视目录与含 .nfo 目录</span>
         </label>
-        <label class="chk-lbl">
+        <label v-if="!appSettings.hide_jav" class="chk-lbl">
           <input v-model="appSettings.jav_organize_inplace" type="checkbox" />
           <span>JAV 整理时自动按「前缀/番号/」规整子文件夹并裁切双封面</span>
         </label>
@@ -426,7 +477,7 @@ async function triggerBatchJavOrganize() {
               <option value="movie">🎥 电影</option>
               <option value="series">📺 剧集</option>
               <option value="anime">🌸 动漫</option>
-              <option value="jav">🔞 JAV</option>
+              <option v-if="!appSettings.hide_jav" value="jav">🔞 JAV</option>
             </select>
             <button class="primary btn-sm" @click="openSubfolderAssign('movie')">+ 选子文件夹加入影视</button>
           </div>
@@ -439,7 +490,7 @@ async function triggerBatchJavOrganize() {
                 <option value="movie">🎥 电影</option>
                 <option value="series">📺 剧集</option>
                 <option value="anime">🌸 动漫</option>
-                <option value="jav">🔞 JAV</option>
+                <option v-if="!appSettings.hide_jav" value="jav">🔞 JAV</option>
               </select>
               <input v-model="editMovieForm.label" type="text" placeholder="名称" style="max-width: 160px;" />
               <input v-model="editMovieForm.root_path" type="text" placeholder="NAS 目录路径" style="flex: 1; min-width: 240px;" />
@@ -469,7 +520,7 @@ async function triggerBatchJavOrganize() {
         <button class="btn-sm" @click="triggerAlbumScanTask">📷 后台扫描相册图库</button>
         <button class="btn-sm" @click="triggerMovieScanTask">🎬 后台扫描影视库</button>
         <button class="primary btn-sm" @click="triggerBatchScrapeTask">✨ 后台批量刮削未匹配影视</button>
-        <button class="btn-sm" @click="triggerBatchJavOrganize">📦 后台批量整理归档 JAV 影片</button>
+        <button v-if="!appSettings.hide_jav" class="btn-sm" @click="triggerBatchJavOrganize">📦 后台批量整理归档 JAV 影片</button>
       </div>
     </div>
 

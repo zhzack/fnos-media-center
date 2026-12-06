@@ -72,8 +72,12 @@ SYSTEM_DIRS = {
     "system volume information", "$recycle.bin", ".git", ".idea", ".vscode", "__pycache__"
 }
 
-# 标准番号正则：匹配常规字母前缀+数字番号，或 FC2 系列
-CODE_REGEX = re.compile(r'([A-Za-z]{2,6})[-_]?(\d{2,5})', re.IGNORECASE)
+# 标准番号正则：匹配常规字母前缀+数字番号，或 FC2 系列（兼容 MIDA-573ch / MIDA-573UC / MIDA-573中字）
+CODE_REGEX = re.compile(
+    r"(?<![A-Za-z0-9])([A-Za-z]{2,6})[-_ ]?(\d{2,5})"
+    r"(?=$|[^A-Za-z0-9]|(?:ch|chs|cht|zh|cn|uc|un|uncensored|sub|subs|hack|leak|fhd|uhd|4k|hd|vr|cd\d*|pt\d*|part\d*|[cusra])(?![A-Za-z0-9]))",
+    re.IGNORECASE,
+)
 FC2_REGEX = re.compile(r'FC2[-_]?(?:PPV)?[-_]?(\d{5,7})', re.IGNORECASE)
 CARIB_REGEX = re.compile(r'(\d{6})[-_](\d{3})', re.IGNORECASE)
 
@@ -115,9 +119,8 @@ def parse_code_and_prefix(filename_without_ext: str) -> Optional[Tuple[str, str]
     if m_carib:
         return "CARIB", f"{m_carib.group(1)}-{m_carib.group(2)}"
 
-    # 5. 匹配常规标准番号 (字母前缀 + 数字)
-    m = CODE_REGEX.search(clean)
-    if m:
+    # 5. 匹配常规标准番号 (字母前缀 + 数字)，跳过技术标签前缀继续向后查找
+    for m in CODE_REGEX.finditer(clean):
         prefix = m.group(1).upper()
         if prefix not in IGNORE_PREFIXES:
             number = m.group(2)
@@ -285,8 +288,8 @@ def organize(base_dir: str, dry_run: bool = False, clean_junk: bool = True):
                 src_fname, src_ext = os.path.splitext(os.path.basename(src))
                 base_target, target_ext = os.path.splitext(tfile)
                 
-                # 检查原文件名是否包含特殊版本标识 (如 -UC, -AI, -CH, -C, -4K 等)
-                diff_match = re.search(r'[-_](UC|AI|CH|C|4K|HD|FHD)\b', src_fname, re.IGNORECASE)
+                # 检查原文件名是否包含特殊版本标识 (如 -UC, -AI, -CH, ch, -C, -4K 等)
+                diff_match = re.search(r'(?:[-_]|(?<=\d))(UC|AI|CHS|CHT|CH|ZH|C|4K|FHD|HD)\b', src_fname, re.IGNORECASE)
                 if diff_match:
                     tag = diff_match.group(1).upper()
                     candidate = f"{base_target}-{tag}{target_ext}"

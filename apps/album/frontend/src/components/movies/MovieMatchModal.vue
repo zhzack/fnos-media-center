@@ -10,6 +10,7 @@ defineProps<{
   loading: boolean;
   applying: boolean;
   candidates: MovieCandidate[];
+  hideJav?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -35,19 +36,21 @@ const emit = defineEmits<{
           :value="source"
           @change="emit('update:source', ($event.target as HTMLSelectElement).value); emit('search')"
         >
-          <option value="auto">🌐 智能全源 (TMDB + Bangumi + TVMaze + 豆瓣 + iTunes + JAV)</option>
+          <option value="auto">
+            {{ hideJav ? '🌐 智能全源 (TMDB + Bangumi + TVMaze + 豆瓣 + iTunes)' : '🌐 智能全源 (TMDB + Bangumi + TVMaze + 豆瓣 + iTunes + JAV)' }}
+          </option>
           <option value="tmdb">🎬 TMDB (电影 / 剧集)</option>
           <option value="bangumi">🌸 Bangumi 番剧计划 (动漫/特摄)</option>
           <option value="jikan">⛩️ MyAnimeList (Jikan 日英漫)</option>
           <option value="tvmaze">📺 TVMaze (欧美/国际剧集)</option>
           <option value="itunes">🍎 Apple TV / iTunes</option>
           <option value="douban">🫘 豆瓣电影</option>
-          <option value="jav">🔞 JAV (R18.dev + DMM)</option>
+          <option v-if="!hideJav" value="jav">🔞 JAV (R18.dev + DMM)</option>
         </select>
         <input
           :value="query"
           type="text"
-          placeholder="输入影片名、原名或番号..."
+          :placeholder="hideJav ? '输入影片名、剧集名或原名...' : '输入影片名、原名或番号...'"
           style="flex: 1; min-width: 220px;"
           @input="emit('update:query', ($event.target as HTMLInputElement).value)"
           @keyup.enter="emit('search')"

@@ -291,6 +291,7 @@ export interface AppSettings {
   javinfo_api_key: string;
   media_hub_url: string;
   default_hide_raw: boolean;
+  hide_jav: boolean;
   auto_skip_movie_libs: boolean;
   album_exclude_globs: string;
   jav_organize_inplace: boolean;

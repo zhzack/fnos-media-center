@@ -15,6 +15,8 @@ const props = defineProps<{
   hasSelectedSub: boolean;
   showNavButtons: boolean;
   showPlaylistButton: boolean;
+  showTheaterButton?: boolean;
+  theaterMode?: boolean;
   settingsOpen: boolean;
   isAnyFullscreen: boolean;
 }>();
@@ -32,6 +34,7 @@ const emit = defineEmits<{
   (e: 'select-speed', rate: number): void;
   (e: 'subtitle-click'): void;
   (e: 'toggle-playlist'): void;
+  (e: 'toggle-theater'): void;
   (e: 'toggle-settings'): void;
   (e: 'toggle-pip'): void;
   (e: 'toggle-fullscreen'): void;
@@ -269,6 +272,16 @@ defineExpose({ closePopovers });
           @click="emit('toggle-pip')"
         >
           ⧉
+        </button>
+
+        <button
+          v-if="showTheaterButton && !isAnyFullscreen"
+          class="pvp-ctl-btn"
+          :class="{ active: theaterMode }"
+          :title="theaterMode ? '退出影院模式 (T)' : '影院模式 (T)'"
+          @click="emit('toggle-theater')"
+        >
+          {{ theaterMode ? '▣' : '▬' }}
         </button>
 
         <button

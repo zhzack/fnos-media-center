@@ -216,6 +216,7 @@ def create_album_app(
         http_proxy=cfg_init.get("http_proxy"),
         tmdb_api_key=cfg_init.get("tmdb_api_key"),
         javinfo_api_key=cfg_init.get("javinfo_api_key"),
+        hide_jav=bool(cfg_init.get("hide_jav", False)),
     )
 
     @app.get("/api/v1/health")
