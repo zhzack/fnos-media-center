@@ -8,7 +8,7 @@
 2. 登记表里有、但源码里没人建 → 报错（防止改名后留下僵尸登记）；
 3. 登记表里的域必须是 `migrations.DDL` 认识的域。
 
-不检查别的数据库（`src/spatial_lab/catalog.py` 用的是 3D 工作台自己的 catalog.db，
+不检查别的数据库（`apps/studio3d/src/spatial_lab/catalog.py` 用的是 3D 工作台自己的 catalog.db，
 与相册库无关）。
 
 用法：
@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-ALBUM_PKG = REPO_ROOT / "fnos-apps" / "spatial_album" / "app" / "server" / "spatial_album"
+ALBUM_PKG = REPO_ROOT / "apps" / "album" / "app" / "server" / "spatial_album"
 
 _CREATE_TABLE_RE = re.compile(
     r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`\"\[]?(\w+)[`\"\]]?",

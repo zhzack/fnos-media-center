@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-ALBUM_SERVER_DIR = REPO_ROOT / "fnos-apps" / "spatial_album" / "app" / "server"
+ALBUM_SERVER_DIR = REPO_ROOT / "apps" / "album" / "app" / "server"
 GOLDEN = Path(__file__).resolve().parent / "fixtures" / "album_schema_v1.json"
 
 if str(ALBUM_SERVER_DIR) not in sys.path:

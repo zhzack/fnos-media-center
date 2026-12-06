@@ -34,7 +34,7 @@ jobs:
           cache: pip
           cache-dependency-path: |
             pyproject.toml
-            fnos-apps/spatial_album/app/server/requirements.txt
+            apps/album/app/server/requirements.txt
 
       - name: 安装依赖
         run: |
@@ -47,10 +47,10 @@ jobs:
         with:
           node-version: "20"
           cache: npm
-          cache-dependency-path: fnos-apps/spatial_album/frontend/package-lock.json
+          cache-dependency-path: apps/album/frontend/package-lock.json
 
       - name: 构建前端（供 UI 服务用例使用）
-        working-directory: fnos-apps/spatial_album/frontend
+        working-directory: apps/album/frontend
         run: npm ci --no-audit --no-fund && npm run build
 
       - name: 跑测试
@@ -63,7 +63,7 @@ jobs:
         run: |
           pip install "ruff==0.17.6"
           ruff check --select F821,F811,F822,F823 \
-            fnos-apps src packages services scripts tests
+            apps packages services scripts tests
 
       - name: schema 归属检查
         # 新增 CREATE TABLE 必须在 migrations.DOMAIN_TABLES 里声明归属，
@@ -74,17 +74,17 @@ jobs:
         # deploy.py 只在 Windows 上被执行，但语法错误在任何平台都该拦住。
         run: |
           python -m py_compile \
-            fnos-apps/spatial_album/scripts/deploy.py \
+            apps/album/scripts/deploy.py \
             scripts/deploy_studio3d.py
           bash -n scripts/studio3d/run_studio3d.sh
-          bash -n fnos-apps/spatial_album/scripts/autostart/fnos-apps-autostart.sh
+          bash -n apps/album/scripts/autostart/fnos-apps-autostart.sh
 
   frontend:
     name: 前端类型检查与构建
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: fnos-apps/spatial_album/frontend
+        working-directory: apps/album/frontend
     steps:
       - uses: actions/checkout@v4
 
@@ -92,7 +92,7 @@ jobs:
         with:
           node-version: "20"
           cache: npm
-          cache-dependency-path: fnos-apps/spatial_album/frontend/package-lock.json
+          cache-dependency-path: apps/album/frontend/package-lock.json
 
       - run: npm ci --no-audit --no-fund
 
@@ -122,5 +122,5 @@ jobs:
               echo "::error file=$f::包含 CRLF，应为 LF"
               bad=1
             fi
-          done < <(git ls-files '*.sh' '*.service' 'fnos-apps/spatial_album/cmd/main')
+          done < <(git ls-files '*.sh' '*.service' 'apps/album/cmd/main')
           exit $bad

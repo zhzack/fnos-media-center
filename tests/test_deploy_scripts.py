@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEPLOY_PY = REPO_ROOT / "fnos-apps" / "spatial_album" / "scripts" / "deploy.py"
+DEPLOY_PY = REPO_ROOT / "apps" / "album" / "scripts" / "deploy.py"
 DEPLOY_3D_PY = REPO_ROOT / "scripts" / "deploy_studio3d.py"
 
 
@@ -91,6 +91,23 @@ def test_studio3d_payload_covers_src_and_viewer(deploy3d):
     members = [m for _, m in deploy3d.payload()]
     assert any(m.startswith("src/spatial_lab/") for m in members)
     assert "viewer/index.html" in members
+
+
+def test_studio3d_payload_keeps_remote_layout_out_of_repo_structure(deploy3d):
+    """仓库搬到 apps/studio3d/ 后，远端落点必须还是 src/ + packages/ + viewer/。
+
+    NAS 上的 run_studio3d.sh 用 `PYTHONPATH=src:packages`，api_app 用
+    `project_root/viewer` 找首页。如果 payload 把仓库结构原样透传，
+    解压后源码会落到 REMOTE_ROOT/apps/studio3d/src/...，服务起来就是
+    ModuleNotFoundError——而 md5 校验、备份、重启全都"成功"。
+    """
+    members = [m for _, m in deploy3d.payload()]
+    assert not [m for m in members if m.startswith("apps/")], (
+        "归档内出现了仓库结构前缀 apps/，远端布局会被打乱"
+    )
+    assert all(
+        m.startswith(("src/", "packages/", "viewer/")) for m in members
+    ), f"归档内存在未知落点：{sorted({m.split('/')[0] for m in members})}"
 
 
 def test_studio3d_payload_skips_caches(deploy3d):

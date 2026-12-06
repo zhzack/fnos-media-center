@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-ALBUM_SERVER_DIR = REPO_ROOT / "fnos-apps" / "spatial_album" / "app" / "server"
+ALBUM_SERVER_DIR = REPO_ROOT / "apps" / "album" / "app" / "server"
 if str(ALBUM_SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(ALBUM_SERVER_DIR))
 

@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 ALBUM_SERVER_DIR = (
-    Path(__file__).resolve().parents[1] / "fnos-apps" / "spatial_album" / "app" / "server"
+    Path(__file__).resolve().parents[1] / "apps" / "album" / "app" / "server"
 )
 if str(ALBUM_SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(ALBUM_SERVER_DIR))
@@ -28,7 +28,7 @@ from spatial_lab.methods import MethodSpec  # noqa: E402
 _ALBUM_STATIC = ALBUM_SERVER_DIR / "spatial_album" / "static"
 requires_built_ui = pytest.mark.skipif(
     not (_ALBUM_STATIC / "index.html").is_file(),
-    reason="需要前端构建产物：先跑 `cd fnos-apps/spatial_album/frontend && npm run build`",
+    reason="需要前端构建产物：先跑 `cd apps/album/frontend && npm run build`",
 )
 
 
@@ -734,7 +734,9 @@ def test_permanent_direct_delete_and_viewer_camera_presets(tmp_path: Path) -> No
         assert client.get("/api/v1/trash").json()["total_photos"] == 0
         assert client.get("/api/v1/albums/all/photos").json()["total_photos"] == 0
 
-    viewer_html = (Path(__file__).resolve().parents[1] / "viewer" / "index.html").read_text(encoding="utf-8")
+    viewer_html = (
+        Path(__file__).resolve().parents[1] / "apps" / "studio3d" / "viewer" / "index.html"
+    ).read_text(encoding="utf-8")
     m = re.search(r"const EDIT_PRESETS = (\[[\s\S]*?\n\s*\]);", viewer_html)
     assert m is not None
     node_bin = shutil.which("node")

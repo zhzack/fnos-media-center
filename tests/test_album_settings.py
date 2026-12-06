@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 ALBUM_SERVER_DIR = (
-    Path(__file__).resolve().parents[1] / "fnos-apps" / "spatial_album" / "app" / "server"
+    Path(__file__).resolve().parents[1] / "apps" / "album" / "app" / "server"
 )
 if str(ALBUM_SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(ALBUM_SERVER_DIR))

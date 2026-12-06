@@ -13,7 +13,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PACKAGES_DIR = REPO_ROOT / "packages"
-ALBUM_SERVER_DIR = REPO_ROOT / "fnos-apps" / "spatial_album" / "app" / "server"
+ALBUM_SERVER_DIR = REPO_ROOT / "apps" / "album" / "app" / "server"
 ORGANIZER_DIR = REPO_ROOT / "services" / "media-organizer"
 
 for extra_dir in (PACKAGES_DIR, ALBUM_SERVER_DIR):

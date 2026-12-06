@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""空间 3D Lab（8765）部署：同步 src/ 与 viewer/ 到 NAS，带备份、md5 校验与回滚。
+"""空间 3D Lab（8765）部署：同步 apps/studio3d/src/ 与 viewer/ 到 NAS，带备份、md5 校验与回滚。
 
 背景：8765 的源码在 NAS 上是**第三份副本**（`/vol1/@appdata/spatial-3d-lab/`），
 既不是 git 仓库，也没有部署脚本，靠手工 scp 维持。改完 `src/` 不同步，症状就是
@@ -50,8 +50,16 @@ PORT = 8765
 DOCKER_IMAGE = "alpine:3.19"
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8"]
 
-# 同步范围：目录里有什么就传什么（与相册的白名单相反，这里没有「注册」这一步）
-SYNC_DIRS = ("src/spatial_lab", "packages/media_core", "packages/media_clients", "viewer")
+# 同步清单：(仓库内源目录, 归档内落点)。
+# 两者必须分开写——M7a 把源码搬到 apps/studio3d/ 下，但**远端布局不能跟着变**：
+# run_studio3d.sh 的 PYTHONPATH=src:packages、api_app 的 project_root/viewer
+# 都按 NAS 上那套目录找东西。把仓库结构透传到远端，等于让部署去适配仓库。
+SYNC_DIRS = (
+    ("apps/studio3d/src/spatial_lab", "src/spatial_lab"),
+    ("packages/media_core", "packages/media_core"),
+    ("packages/media_clients", "packages/media_clients"),
+    ("apps/studio3d/viewer", "viewer"),
+)
 SKIP_DIRS = {"__pycache__", ".pytest_cache"}
 SKIP_SUFFIX = {".pyc", ".pyo"}
 
@@ -111,10 +119,13 @@ def md5_bytes(data: bytes) -> str:
 # ---------------------------------------------------------------- 同步清单
 
 def payload() -> list[tuple[Path, str]]:
-    """返回 (本地路径, 归档内相对路径) 列表。"""
+    """返回 (本地路径, 归档内相对路径) 列表。
+
+    归档内路径由 SYNC_DIRS 的第二个元素决定，与仓库结构解耦。
+    """
     items: list[tuple[Path, str]] = []
-    for rel_dir in SYNC_DIRS:
-        base = REPO_ROOT / rel_dir
+    for rel_src, rel_dest in SYNC_DIRS:
+        base = REPO_ROOT / rel_src
         if not base.is_dir():
             fail(f"同步源目录不存在：{base}")
         for p in sorted(base.rglob("*")):
@@ -124,7 +135,8 @@ def payload() -> list[tuple[Path, str]]:
                 continue
             if p.suffix in SKIP_SUFFIX:
                 continue
-            items.append((p, p.relative_to(REPO_ROOT).as_posix()))
+            member = (Path(rel_dest) / p.relative_to(base)).as_posix()
+            items.append((p, member))
     if not items:
         fail(f"同步清单为空：{SYNC_DIRS}")
     return items
@@ -243,7 +255,7 @@ def wait_health(timeout: float = 60.0) -> dict:
 def verify_viewer() -> None:
     """首页必须是远端磁盘上那份 viewer/index.html —— 证明同步真的生效，而不只是 md5 对得上。"""
     _, host, _ = nas()
-    local = REPO_ROOT / "viewer" / "index.html"
+    local = REPO_ROOT / "apps" / "studio3d" / "viewer" / "index.html"
     code, body = http_get(f"http://{host}:{PORT}/", timeout=10)
     if code != 200:
         fail(f"工作台首页 HTTP {code}")
@@ -251,7 +263,7 @@ def verify_viewer() -> None:
     # 这里按同样方式折算本地内容，避免 CRLF 检出导致误报。
     expect = local.read_text(encoding="utf-8").encode("utf-8")
     if md5_bytes(body) != md5_bytes(expect):
-        fail(f"首页内容与本地 viewer/index.html 不一致（远端 {len(body)} B / 本地 {len(expect)} B）")
+        fail(f"首页内容与本地 apps/studio3d/viewer/index.html 不一致（远端 {len(body)} B / 本地 {len(expect)} B）")
     log("verify", f"首页 200，{len(body) / 1024:.0f} KB，内容与本地一致")
 
 

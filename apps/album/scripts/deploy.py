@@ -30,7 +30,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-APP_DIR = Path(__file__).resolve().parents[1]              # fnos-apps/spatial_album
+APP_DIR = Path(__file__).resolve().parents[1]              # apps/album
 FRONTEND = APP_DIR / "frontend"
 SERVER_DIR = APP_DIR / "app" / "server" / "spatial_album"
 STATIC_DIR = SERVER_DIR / "static"
@@ -50,9 +50,10 @@ APPCENTER_CLI = "/usr/trim/bin/appcenter-cli"
 DOCKER_IMAGE = "alpine:3.19"
 
 # 仓库根标记：同时具备这些条目才认为是 spatial-3d-lab 根目录。
-# 用「向上查找」代替 `APP_DIR.parents[1]`，因为后者把目录层数当成契约：
-# 一旦包从 fnos-apps/spatial_album 移到 apps/album（多一层或少一层），
-# parents[1] 会静默指向错误位置，表现为「部署成功但 nas_config 读不到」。
+# 用「向上查找」代替 `APP_DIR.parents[N]`，因为后者把目录层数当成契约：
+# M7a 把包从 fnos-apps/spatial_album 搬到 apps/album 时层数没变是运气，
+# 下次搬到 apps/<group>/<app> 就会静默指向错误位置，
+# 表现为「部署成功但 nas_config 读不到」。
 _LAB_MARKERS = ("pyproject.toml", "AGENTS.md")
 
 
