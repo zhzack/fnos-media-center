@@ -206,6 +206,16 @@ export interface MovieVideoFile {
   name: string;
   path: string;
   size: number;
+  season?: number;
+  episode?: number | null;
+}
+
+export interface MovieSeasonInfo {
+  season: number;
+  title: string;
+  episode_count: number;
+  year: string;
+  poster_url: string;
 }
 
 export interface MovieItem {
@@ -220,6 +230,12 @@ export interface MovieItem {
   runtime_min: number;
   plot: string;
   genres: string[];
+  country?: string;
+  resolution_tier?: string;
+  dynamic_range?: string;
+  audio_spec?: string;
+  seasons?: MovieSeasonInfo[];
+  season_count?: number;
   director: string;
   actors: string[];
   has_nfo: boolean;

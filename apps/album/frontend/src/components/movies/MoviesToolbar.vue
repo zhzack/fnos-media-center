@@ -12,6 +12,11 @@ const props = defineProps<{
   libraryId: string;
   genre: string;
   year: string;
+  decade: string;
+  resolution: string;
+  dynamicRange: string;
+  audioSpec: string;
+  country: string;
   query: string;
   onlyWatched: boolean;
   onlyLiked?: boolean;
@@ -19,6 +24,7 @@ const props = defineProps<{
   libraries: MovieLibrary[];
   genres: string[];
   years: string[];
+  countries?: string[];
   playlistCount: number;
   hideJav?: boolean;
   sidebarActive?: boolean;
@@ -34,8 +40,15 @@ const emit = defineEmits<{
   (e: 'update:libraryId', val: string): void;
   (e: 'update:genre', val: string): void;
   (e: 'update:year', val: string): void;
+  (e: 'update:decade', val: string): void;
+  (e: 'update:resolution', val: string): void;
+  (e: 'update:dynamicRange', val: string): void;
+  (e: 'update:audioSpec', val: string): void;
+  (e: 'update:country', val: string): void;
   (e: 'update:query', val: string): void;
   (e: 'toggle-watched'): void;
+  (e: 'toggle-liked'): void;
+  (e: 'reset-filters'): void;
   (e: 'search'): void;
   (e: 'filter-change'): void;
   (e: 'open-playlist'): void;
@@ -48,6 +61,45 @@ const emit = defineEmits<{
 }>();
 
 const multiCatMode = ref(false);
+const filterPanelOpen = ref(false);
+
+const resolutionOptions = [
+  { key: '', label: '全部' },
+  { key: '4K', label: '4K' },
+  { key: '1080P', label: '1080P' },
+  { key: '720P', label: '720P' },
+  { key: '480P', label: '480P' },
+  { key: 'other', label: '其他' },
+];
+
+const dynamicRangeOptions = [
+  { key: '', label: '全部' },
+  { key: 'DV', label: '杜比视界' },
+  { key: 'HDR10', label: 'HDR10' },
+  { key: 'SDR', label: 'SDR' },
+];
+
+const audioOptions = [
+  { key: '', label: '全部' },
+  { key: 'Atmos', label: '杜比全景声' },
+  { key: 'TrueHD', label: 'TrueHD' },
+  { key: 'DTS', label: 'DTS' },
+  { key: 'DD+', label: '杜比环绕 (DD+)' },
+  { key: 'AAC', label: 'AAC' },
+  { key: 'Stereo', label: '立体声' },
+  { key: 'Other', label: '其他' },
+];
+
+const decadeOptions = [
+  { key: '', label: '全部' },
+  { key: 'this_year', label: '今年' },
+  { key: '2020s', label: '2020年代' },
+  { key: '2010s', label: '2010年代' },
+  { key: '2000s', label: '2000年代' },
+  { key: '1990s', label: '1990年代' },
+  { key: '1980s', label: '1980年代' },
+  { key: 'older', label: '更早' },
+];
 
 const visibleCategoryTabs = computed(() =>
   props.hideJav ? categoryTabs.filter((t) => t.key !== 'jav') : categoryTabs
@@ -57,12 +109,36 @@ const visibleLibraries = computed(() =>
   props.hideJav ? props.libraries.filter((l) => l.category !== 'jav') : props.libraries
 );
 
+const countryOptions = computed(() => {
+  const base = ['欧美', '华语'];
+  const merged = [...base];
+  for (const c of props.countries || []) {
+    if (!merged.includes(c)) merged.push(c);
+  }
+  return merged;
+});
+
 const selectedCats = computed(() =>
   props.category
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
 );
+
+const activeFilterCount = computed(() => {
+  let count = 0;
+  if (props.category) count += 1;
+  if (props.genre) count += 1;
+  if (props.year || props.decade) count += 1;
+  if (props.resolution) count += 1;
+  if (props.dynamicRange) count += 1;
+  if (props.audioSpec) count += 1;
+  if (props.country) count += 1;
+  if (props.scrapeStatus !== 'all') count += 1;
+  if (props.watchState !== 'all') count += 1;
+  if (props.onlyLiked) count += 1;
+  return count;
+});
 
 function isTabActive(key: string): boolean {
   if (key === '') return selectedCats.value.length === 0;
@@ -104,30 +180,51 @@ const currentHeading = computed(() => {
 
 <template>
   <div class="mw-toolbar-shell">
-    <!-- Row 1: 标题 / 分类切换 + 搜索 + 核心入口 -->
+    <!-- Row 1: 标题 / 筛选开关 / 排序 / 布局 + 搜索与操作 -->
     <div class="mw-bar-primary">
-      <div v-if="sidebarActive" class="mw-view-heading">
-        <h2>{{ currentHeading }}</h2>
-        <span v-if="totalCount !== undefined" class="mw-view-count">已加载 {{ totalCount }} 项</span>
-      </div>
-      <div v-else class="mw-seg-tabs" role="tablist" aria-label="影视分类">
+      <div class="mw-left-cluster">
+        <div v-if="sidebarActive" class="mw-view-heading">
+          <h2>{{ currentHeading }}</h2>
+          <span v-if="totalCount !== undefined" class="mw-view-count">共 {{ totalCount }} 项</span>
+        </div>
+
         <button
-          v-for="tab in visibleCategoryTabs"
-          :key="tab.key"
-          class="mw-seg-btn"
-          :class="{ active: isTabActive(tab.key) }"
-          @click="onCategoryClick(tab.key)"
+          class="btn-sm mw-filter-trigger"
+          :class="{ active: filterPanelOpen || activeFilterCount > 0 }"
+          @click="filterPanelOpen = !filterPanelOpen"
         >
-          {{ tab.label }}
+          <span>筛选</span>
+          <span v-if="activeFilterCount > 0" class="mw-filter-badge">{{ activeFilterCount }}</span>
+          <span>{{ filterPanelOpen ? '▴' : '▾' }}</span>
         </button>
-        <button
-          class="mw-seg-btn"
-          :class="{ active: multiCatMode }"
-          title="开启后可同时勾选多个类别组合浏览，配合分组展示"
-          @click="toggleMultiCatMode"
+
+        <select
+          :value="sortBy"
+          class="mw-slim-select"
+          title="排序方式"
+          @change="emit('update:sortBy', ($event.target as HTMLSelectElement).value); emit('filter-change')"
         >
-          ☑️ 多选
-        </button>
+          <option value="recent">🕒 添加/更新</option>
+          <option value="user_rating">⭐ 我的评分</option>
+          <option value="rating">🏆 站点评分</option>
+          <option value="year">📅 发行年份</option>
+          <option value="title">🔤 片名排序</option>
+        </select>
+
+        <select
+          :value="groupBy"
+          class="mw-slim-select"
+          title="分组与布局"
+          @change="emit('update:groupBy', ($event.target as HTMLSelectElement).value)"
+        >
+          <option value="none">📑 平铺展示</option>
+          <option value="actor">👤 按演员分组</option>
+          <option value="category">🎬 按类别分组</option>
+          <option value="genre">🎭 按类型分组</option>
+          <option value="category_genre">🧩 类别 × 类型</option>
+          <option value="year">📅 按年份分组</option>
+          <option value="library">🗂️ 按影视库分组</option>
+        </select>
       </div>
 
       <div class="mw-primary-right">
@@ -142,103 +239,234 @@ const currentHeading = computed(() => {
           <button class="btn-sm" @click="emit('search')">🔍 搜索</button>
         </div>
 
-        <button
-          class="btn-sm"
-          :class="{ active: onlyWatched }"
-          title="仅看有观看进度的影片"
-          @click="emit('toggle-watched')"
-        >
-          🕒 观看记录
-        </button>
-
         <button class="btn-sm" title="查看完整待播清单" @click="emit('open-playlist')">
           📺 待播 ({{ playlistCount }})
         </button>
 
         <button class="primary btn-sm" :disabled="scanning" @click="emit('rescan')">
-          🔄 {{ scanning ? '提交中...' : '扫描影视库' }}
+          🔄 {{ scanning ? '扫描中...' : '扫描影视库' }}
         </button>
       </div>
     </div>
 
-    <!-- Row 2: 精细筛选条件 + 批量管理工具 -->
-    <div class="mw-bar-secondary">
-      <div class="mw-filters-group">
-        <select
-          v-if="!sidebarActive"
-          :value="libraryId"
-          @change="emit('update:libraryId', ($event.target as HTMLSelectElement).value); emit('filter-change')"
-        >
-          <option value="all">🗂️ 全部影视库</option>
-          <option v-for="l in visibleLibraries" :key="l.library_id" :value="l.library_id">
-            [{{ categoryLabel(l.category) }}] {{ l.label }} ({{ l.movie_count }})
-          </option>
-        </select>
-
-        <select
-          :value="genre"
-          @change="emit('update:genre', ($event.target as HTMLSelectElement).value); emit('filter-change')"
-        >
-          <option value="">🎭 全部类型</option>
-          <option v-for="g in genres" :key="g" :value="g">{{ g }}</option>
-        </select>
-
-        <select
-          :value="year"
-          @change="emit('update:year', ($event.target as HTMLSelectElement).value); emit('filter-change')"
-        >
-          <option value="">📅 全部年份</option>
-          <option v-for="y in years" :key="y" :value="y">{{ y }}</option>
-        </select>
-
-        <select
-          :value="scrapeStatus"
-          title="按 NFO 刮削状态筛选"
-          @change="emit('update:scrapeStatus', ($event.target as HTMLSelectElement).value); emit('filter-change')"
-        >
-          <option value="all">📋 全部状态</option>
-          <option value="unscraped">⏳ 待刮削</option>
-          <option value="scraped">✅ 已刮削</option>
-        </select>
-
-        <select
-          :value="watchState"
-          title="按已观看状态筛选"
-          @change="emit('update:watchState', ($event.target as HTMLSelectElement).value); emit('filter-change')"
-        >
-          <option value="all">👁️ 观看状态</option>
-          <option value="watched">✓ 已观看</option>
-          <option value="in_progress">▶ 观看中</option>
-          <option value="unwatched">○ 未观看</option>
-        </select>
-
-        <select
-          :value="sortBy"
-          title="排序方式"
-          @change="emit('update:sortBy', ($event.target as HTMLSelectElement).value); emit('filter-change')"
-        >
-          <option value="recent">🕒 最近更新</option>
-          <option value="user_rating">⭐ 我的评分</option>
-          <option value="rating">🏆 站点评分</option>
-          <option value="year">📅 发行年份</option>
-          <option value="title">🔤 片名排序</option>
-        </select>
-
-        <select
-          :value="groupBy"
-          title="按多个类别或演员分组展示"
-          @change="emit('update:groupBy', ($event.target as HTMLSelectElement).value)"
-        >
-          <option value="none">📑 平铺展示</option>
-          <option value="actor">👤 按演员分组</option>
-          <option value="category">🎬 按类别分组</option>
-          <option value="genre">🎭 按类型分组</option>
-          <option value="category_genre">🧩 类别 × 类型</option>
-          <option value="year">📅 按年份分组</option>
-          <option value="library">🗂️ 按影视库分组</option>
-        </select>
+    <!-- 飞牛风格：可展开/收起多维详细筛选矩阵面板 -->
+    <div v-if="filterPanelOpen" class="mw-filter-drawer">
+      <div class="mw-f-row">
+        <span class="mw-f-label">影视分类</span>
+        <div class="mw-f-chips">
+          <button
+            v-for="tab in visibleCategoryTabs"
+            :key="tab.key"
+            class="mw-f-chip"
+            :class="{ active: isTabActive(tab.key) }"
+            @click="onCategoryClick(tab.key)"
+          >
+            {{ tab.label }}
+          </button>
+          <button
+            class="mw-f-chip"
+            :class="{ active: multiCatMode }"
+            title="开启后可同时勾选多个类别"
+            @click="toggleMultiCatMode"
+          >
+            {{ multiCatMode ? '✓ 多选' : '+ 多选' }}
+          </button>
+        </div>
       </div>
 
+      <div v-if="genres.length" class="mw-f-row">
+        <span class="mw-f-label">类型</span>
+        <div class="mw-f-chips">
+          <button
+            class="mw-f-chip"
+            :class="{ active: genre === '' }"
+            @click="emit('update:genre', ''); emit('filter-change')"
+          >
+            全部
+          </button>
+          <button
+            v-for="g in genres"
+            :key="g"
+            class="mw-f-chip"
+            :class="{ active: genre === g }"
+            @click="emit('update:genre', genre === g ? '' : g); emit('filter-change')"
+          >
+            {{ g }}
+          </button>
+        </div>
+      </div>
+
+      <div class="mw-f-row">
+        <span class="mw-f-label">分辨率</span>
+        <div class="mw-f-chips">
+          <button
+            v-for="opt in resolutionOptions"
+            :key="opt.key || 'all'"
+            class="mw-f-chip"
+            :class="{ active: resolution === opt.key }"
+            @click="emit('update:resolution', opt.key); emit('filter-change')"
+          >
+            {{ opt.label }}
+          </button>
+        </div>
+      </div>
+
+      <div class="mw-f-row">
+        <span class="mw-f-label">视频动态范围</span>
+        <div class="mw-f-chips">
+          <button
+            v-for="opt in dynamicRangeOptions"
+            :key="opt.key || 'all'"
+            class="mw-f-chip"
+            :class="{ active: dynamicRange === opt.key }"
+            @click="emit('update:dynamicRange', opt.key); emit('filter-change')"
+          >
+            {{ opt.label }}
+          </button>
+        </div>
+      </div>
+
+      <div class="mw-f-row">
+        <span class="mw-f-label">音频规格</span>
+        <div class="mw-f-chips">
+          <button
+            v-for="opt in audioOptions"
+            :key="opt.key || 'all'"
+            class="mw-f-chip"
+            :class="{ active: audioSpec === opt.key }"
+            @click="emit('update:audioSpec', opt.key); emit('filter-change')"
+          >
+            {{ opt.label }}
+          </button>
+        </div>
+      </div>
+
+      <div class="mw-f-row">
+        <span class="mw-f-label">国家/地区</span>
+        <div class="mw-f-chips">
+          <button
+            class="mw-f-chip"
+            :class="{ active: country === '' }"
+            @click="emit('update:country', ''); emit('filter-change')"
+          >
+            全部
+          </button>
+          <button
+            v-for="c in countryOptions"
+            :key="c"
+            class="mw-f-chip"
+            :class="{ active: country === c }"
+            @click="emit('update:country', country === c ? '' : c); emit('filter-change')"
+          >
+            {{ c }}
+          </button>
+        </div>
+      </div>
+
+      <div class="mw-f-row">
+        <span class="mw-f-label">发行年份</span>
+        <div class="mw-f-chips">
+          <button
+            v-for="opt in decadeOptions"
+            :key="opt.key || 'all'"
+            class="mw-f-chip"
+            :class="{ active: decade === opt.key && !year }"
+            @click="emit('update:year', ''); emit('update:decade', opt.key); emit('filter-change')"
+          >
+            {{ opt.label }}
+          </button>
+          <select
+            :value="year"
+            class="mw-f-year-select"
+            title="精确年份"
+            @change="emit('update:decade', ''); emit('update:year', ($event.target as HTMLSelectElement).value); emit('filter-change')"
+          >
+            <option value="">精确年份</option>
+            <option v-for="y in years" :key="y" :value="y">{{ y }}</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="mw-f-row">
+        <span class="mw-f-label">匹配状态</span>
+        <div class="mw-f-chips">
+          <button
+            class="mw-f-chip"
+            :class="{ active: scrapeStatus === 'all' }"
+            @click="emit('update:scrapeStatus', 'all'); emit('filter-change')"
+          >
+            全部
+          </button>
+          <button
+            class="mw-f-chip"
+            :class="{ active: scrapeStatus === 'unscraped' }"
+            @click="emit('update:scrapeStatus', 'unscraped'); emit('filter-change')"
+          >
+            未匹配 / 待刮削
+          </button>
+          <button
+            class="mw-f-chip"
+            :class="{ active: scrapeStatus === 'scraped' }"
+            @click="emit('update:scrapeStatus', 'scraped'); emit('filter-change')"
+          >
+            已匹配 (读取 NFO)
+          </button>
+        </div>
+      </div>
+
+      <div class="mw-f-row">
+        <span class="mw-f-label">观看与收藏</span>
+        <div class="mw-f-chips">
+          <button
+            class="mw-f-chip"
+            :class="{ active: watchState === 'all' && !onlyLiked }"
+            @click="emit('update:watchState', 'all'); if (onlyLiked) emit('toggle-liked'); else emit('filter-change')"
+          >
+            全部
+          </button>
+          <button
+            class="mw-f-chip"
+            :class="{ active: watchState === 'watched' }"
+            @click="emit('update:watchState', watchState === 'watched' ? 'all' : 'watched'); emit('filter-change')"
+          >
+            已观看
+          </button>
+          <button
+            class="mw-f-chip"
+            :class="{ active: watchState === 'in_progress' }"
+            @click="emit('update:watchState', watchState === 'in_progress' ? 'all' : 'in_progress'); emit('filter-change')"
+          >
+            观看中
+          </button>
+          <button
+            class="mw-f-chip"
+            :class="{ active: watchState === 'unwatched' }"
+            @click="emit('update:watchState', watchState === 'unwatched' ? 'all' : 'unwatched'); emit('filter-change')"
+          >
+            未观看
+          </button>
+          <button
+            class="mw-f-chip"
+            :class="{ active: onlyLiked }"
+            @click="emit('toggle-liked')"
+          >
+            ❤️ 我的喜欢
+          </button>
+        </div>
+      </div>
+
+      <div class="mw-f-footer">
+        <button v-if="activeFilterCount > 0" class="btn-sm" @click="emit('reset-filters')">
+          ↺ 清空全部筛选
+        </button>
+        <button class="mw-f-collapse" @click="filterPanelOpen = false">
+          收起 ⌃
+        </button>
+      </div>
+    </div>
+
+    <!-- Row 2: 快捷工具栏（连播 / 批量刮削 / JAV 整理 / 目录管理） -->
+    <div class="mw-bar-secondary">
       <div class="mw-tools-group">
         <button class="btn-sm" title="清空待播清单并从当前筛选第一部连播" @click="emit('play-visible')">▶ 连播本页</button>
         <button class="btn-sm" title="把当前筛选结果加入待播清单" @click="emit('enqueue-visible')">➕ 全部待播</button>
@@ -253,6 +481,10 @@ const currentHeading = computed(() => {
         </button>
         <button class="btn-sm" @click="emit('open-libraries')">⚙️ 目录 ({{ visibleLibraries.length }})</button>
       </div>
+      <div v-if="activeFilterCount > 0 && !filterPanelOpen" class="mw-active-summary">
+        <span>已启用 {{ activeFilterCount }} 项筛选</span>
+        <button class="btn-sm" @click="emit('reset-filters')">↺ 重置</button>
+      </div>
     </div>
   </div>
 </template>
@@ -262,7 +494,7 @@ const currentHeading = computed(() => {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 10px 14px;
   border-radius: 12px;
   background: rgba(15, 23, 42, 0.72);
   border: 1px solid var(--border);
@@ -279,38 +511,23 @@ const currentHeading = computed(() => {
 
 .mw-bar-secondary {
   padding-top: 8px;
-  border-top: 1px solid rgba(148, 163, 184, 0.14);
+  border-top: 1px solid rgba(148, 163, 184, 0.12);
 }
 
-.mw-seg-tabs {
-  display: inline-flex;
-  gap: 3px;
+.mw-left-cluster,
+.mw-primary-right,
+.mw-tools-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex-wrap: wrap;
-  padding: 3px;
-  border-radius: 9px;
-  background: var(--ui-surface-sunken);
-  border: 1px solid rgba(148, 163, 184, 0.16);
-}
-
-.mw-seg-btn {
-  padding: 4px 10px;
-  font-size: 12px;
-  border-radius: 7px;
-  border-color: transparent;
-  background: transparent;
-}
-
-.mw-seg-btn.active {
-  background: rgba(56, 189, 248, 0.22);
-  border-color: rgba(56, 189, 248, 0.45);
-  color: #fff;
-  font-weight: 600;
 }
 
 .mw-view-heading {
   display: flex;
   align-items: baseline;
-  gap: 10px;
+  gap: 8px;
+  margin-right: 4px;
 }
 
 .mw-view-heading h2 {
@@ -325,13 +542,27 @@ const currentHeading = computed(() => {
   color: var(--muted);
 }
 
-.mw-primary-right,
-.mw-filters-group,
-.mw-tools-group {
-  display: flex;
+.mw-filter-trigger {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+  gap: 5px;
+  border-radius: 999px;
+  padding: 4px 12px;
+}
+
+.mw-filter-badge {
+  font-size: 10px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #2563eb;
+  color: #fff;
+  font-weight: 700;
+}
+
+.mw-slim-select {
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: 999px;
 }
 
 .mw-search-box {
@@ -346,8 +577,101 @@ const currentHeading = computed(() => {
   font-size: 12px;
 }
 
-.mw-filters-group select {
-  padding: 4px 8px;
+.mw-filter-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(11, 16, 27, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.mw-f-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.mw-f-label {
+  width: 84px;
+  flex-shrink: 0;
   font-size: 12px;
+  color: #94a3b8;
+  padding-top: 3px;
+}
+
+.mw-f-chips {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.mw-f-chip {
+  padding: 2px 10px;
+  font-size: 12px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #cbd5e1;
+}
+
+.mw-f-chip:hover {
+  background: rgba(148, 163, 184, 0.12);
+  color: #fff;
+}
+
+.mw-f-chip.active {
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.35);
+  font-weight: 600;
+}
+
+.mw-f-year-select {
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.mw-f-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(148, 163, 184, 0.1);
+}
+
+.mw-f-collapse {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 12px;
+  padding: 2px 10px;
+}
+
+.mw-f-collapse:hover {
+  color: #fff;
+}
+
+.mw-active-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ui-accent-soft);
+}
+
+@media (max-width: 720px) {
+  .mw-f-row {
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .mw-f-label {
+    width: auto;
+  }
 }
 </style>

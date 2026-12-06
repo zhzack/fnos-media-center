@@ -286,6 +286,11 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
         scrape_status: str = "all",
         genre: str = "",
         year: str = "",
+        decade: str = "",
+        resolution: str = "",
+        dynamic_range: str = "",
+        audio_spec: str = "",
+        country: str = "",
         query: str = "",
         actor: str = "",
         only_watched: bool = False,
@@ -301,6 +306,11 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
             scrape_status=scrape_status,
             genre=genre,
             year=year,
+            decade=decade,
+            resolution=resolution,
+            dynamic_range=dynamic_range,
+            audio_spec=audio_spec,
+            country=country,
             query=query,
             actor=actor,
             only_watched=only_watched,
@@ -370,6 +380,14 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
             return FileResponse(p, headers={"Cache-Control": "public, max-age=60, must-revalidate"})
         svg = '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="450"><rect width="300" height="450" fill="#101724"/><text x="150" y="220" text-anchor="middle" font-size="48">🎬</text></svg>'
         return Response(content=svg, media_type="image/svg+xml", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/v1/movies/{movie_id}/season-poster")
+    def get_movie_season_poster(movie_id: int, season: int = Query(default=1, ge=0)) -> Response:
+        _get_visible_movie(movie_id)
+        p = movie_store.get_season_poster_file(movie_id, season)
+        if p and p.is_file():
+            return FileResponse(p, headers={"Cache-Control": "public, max-age=60, must-revalidate"})
+        return get_movie_poster(movie_id)
 
     @app.get("/api/v1/movies/{movie_id}/fanarts")
     def list_movie_fanarts(movie_id: int) -> dict[str, Any]:

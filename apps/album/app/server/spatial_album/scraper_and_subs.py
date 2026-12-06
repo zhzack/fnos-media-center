@@ -869,6 +869,17 @@ def apply_candidate_to_folder(
         include_extended=False,
     )
     nfo_file.write_bytes(xml_bytes)
+
+    if not is_root_file and meta.get("tmdb_seasons"):
+        for ts in meta["tmdb_seasons"][:12]:
+            s_num = ts.get("season")
+            s_url = str(ts.get("poster_url") or "")
+            if s_num is None or not s_url:
+                continue
+            sp_file = folder / (f"season{int(s_num):02d}-poster.jpg" if int(s_num) > 0 else "season-specials-poster.jpg")
+            if not sp_file.is_file():
+                _http_download(s_url, sp_file, config=cfg)
+
     logger.info(
         "Applied scrape metadata title=%r source=%s nfo=%s poster=%s fanart=%s",
         meta.get("title") or stem,
@@ -886,6 +897,7 @@ def apply_candidate_to_folder(
         "runtime_min": int(meta.get("runtime_min") or 0),
         "plot": meta.get("overview", ""),
         "genres": meta.get("genres", []),
+        "country": meta.get("country", ""),
         "director": ", ".join(meta.get("directors", [])),
         "actors": meta.get("actors", []),
         "poster_path": str(poster_file) if poster_file.is_file() else "",

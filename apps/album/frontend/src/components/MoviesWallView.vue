@@ -30,8 +30,10 @@ const movies = ref<MovieItem[]>([]);
 const continueList = ref<MovieItem[]>([]);
 const genres = ref<string[]>([]);
 const years = ref<string[]>([]);
+const countries = ref<string[]>([]);
 const categoryCounts = ref<Record<string, number>>({});
 const totalAll = ref(0);
+const totalFiltered = ref(0);
 const likedCount = ref(0);
 const browseScrollY = ref(0);
 const activeActorPage = ref('');
@@ -82,6 +84,11 @@ const watchState = ref('all');
 const sortBy = ref('recent');
 const genre = ref('');
 const year = ref('');
+const decade = ref('');
+const resolution = ref('');
+const dynamicRange = ref('');
+const audioSpec = ref('');
+const country = ref('');
 const query = ref('');
 const onlyWatched = ref(false);
 const onlyLiked = ref(false);
@@ -324,6 +331,11 @@ async function loadMovies(reset = false) {
       sort_by: sortBy.value,
       genre: genre.value,
       year: year.value,
+      decade: decade.value,
+      resolution: resolution.value,
+      dynamic_range: dynamicRange.value,
+      audio_spec: audioSpec.value,
+      country: country.value,
       query: query.value,
       only_watched: String(onlyWatched.value),
       only_liked: String(onlyLiked.value),
@@ -336,8 +348,10 @@ async function loadMovies(reset = false) {
       continueList.value = res.continue_watching || [];
       genres.value = res.genres || [];
       years.value = res.years || [];
+      countries.value = res.countries || [];
       categoryCounts.value = res.category_counts || {};
       totalAll.value = res.total_all ?? res.total ?? 0;
+      totalFiltered.value = res.total ?? list.length;
       likedCount.value = res.liked_count ?? 0;
     } else {
       movies.value.push(...list);
@@ -1092,6 +1106,23 @@ function selectAllSidebar() {
   void loadMovies(true);
 }
 
+function resetFilters() {
+  category.value = '';
+  scrapeStatus.value = 'all';
+  watchState.value = 'all';
+  genre.value = '';
+  year.value = '';
+  decade.value = '';
+  resolution.value = '';
+  dynamicRange.value = '';
+  audioSpec.value = '';
+  country.value = '';
+  query.value = '';
+  onlyWatched.value = false;
+  onlyLiked.value = false;
+  void loadMovies(true);
+}
+
 function toggleOnlyLiked() {
   activeActorPage.value = '';
   actorReturnMovie.value = null;
@@ -1395,6 +1426,11 @@ onUnmounted(() => {
             v-model:library-id="libraryId"
             v-model:genre="genre"
             v-model:year="year"
+            v-model:decade="decade"
+            v-model:resolution="resolution"
+            v-model:dynamic-range="dynamicRange"
+            v-model:audio-spec="audioSpec"
+            v-model:country="country"
             v-model:query="query"
             :only-watched="onlyWatched"
             :only-liked="onlyLiked"
@@ -1402,11 +1438,14 @@ onUnmounted(() => {
             :libraries="libraries"
             :genres="genres"
             :years="years"
+            :countries="countries"
             :playlist-count="playlist.length"
             :hide-jav="appSettings.hide_jav"
             :sidebar-active="true"
-            :total-count="movies.length"
+            :total-count="totalFiltered"
             @toggle-watched="toggleOnlyWatched"
+            @toggle-liked="toggleOnlyLiked"
+            @reset-filters="resetFilters"
             @search="loadMovies(true)"
             @filter-change="loadMovies(true)"
             @open-playlist="showPlaylistModal = true"

@@ -48,10 +48,68 @@ const fanartAutoPlay = ref(true);
 const mediaInfo = ref<MovieMediaInfo | null>(null);
 const moreMenuOpen = ref(false);
 const ratingOpen = ref(false);
+const selectedSeason = ref<number | null>(null);
+const showEpFileRows = ref(false);
 let fanartTimer: number | null = null;
 
 const isWatched = computed(() => Boolean(props.movie.watched || props.movie.watch?.completed));
 const ratingScores = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+const seasonsList = computed(() => props.movie.seasons || []);
+
+const activeSeasonNum = computed(() => {
+  if (!seasonsList.value.length) return null;
+  if (selectedSeason.value !== null && seasonsList.value.some((s) => s.season === selectedSeason.value)) {
+    return selectedSeason.value;
+  }
+  const activeV = props.movie.videos?.[props.activeEpIdx];
+  if (activeV && typeof activeV.season === 'number' && seasonsList.value.some((s) => s.season === activeV.season)) {
+    return activeV.season;
+  }
+  return seasonsList.value[0].season;
+});
+
+const visibleEpisodes = computed(() => {
+  const all = (props.movie.videos || []).map((v, idx) => ({ v, origIdx: idx }));
+  if (!seasonsList.value.length || activeSeasonNum.value === null) {
+    return all;
+  }
+  const filtered = all.filter((item) => (item.v.season ?? 1) === activeSeasonNum.value);
+  return filtered.length ? filtered : all;
+});
+
+const activeEpLabel = computed(() => {
+  const v = props.movie.videos?.[props.activeEpIdx];
+  if (v && typeof v.episode === 'number' && v.episode > 0) {
+    return `第 ${v.episode} 集`;
+  }
+  if ((props.movie.videos?.length || 0) > 1) {
+    return `第 ${props.activeEpIdx + 1} 集`;
+  }
+  return '';
+});
+
+const playCtaLabel = computed(() => {
+  const pos = props.movie.watch?.position_sec || 0;
+  const done = Boolean(props.movie.watch?.completed);
+  if (pos > 5 && !done) {
+    return activeEpLabel.value
+      ? `继续 ${activeEpLabel.value} · ${formatDuration(pos)}`
+      : `继续播放 · ${formatDuration(pos)}`;
+  }
+  return activeEpLabel.value || '立即播放';
+});
+
+function formatEpChip(v: MovieItem['videos'][number], origIdx: number): string {
+  if (typeof v.episode === 'number' && v.episode > 0) {
+    return `第 ${v.episode} 集`;
+  }
+  return `P${origIdx + 1}`;
+}
+
+function selectSeason(seasonNumber: number) {
+  selectedSeason.value = seasonNumber;
+}
+
 const hasDirtyFilename = computed(() =>
   (props.movie.videos || []).some((v) =>
     /(?:@|\.(?:com|net|org|cc|tv|me|io|vip)@|^\[[^\]]*\.[^\]]+\])/i.test(v.name || '')
@@ -173,6 +231,15 @@ async function copyPath() {
 watch(
   () => [props.movie.movie_id, props.activeEpIdx, props.posterBump[props.movie.movie_id]],
   () => {
+    const activeV = props.movie.videos?.[props.activeEpIdx];
+    if (activeV && typeof activeV.season === 'number') {
+      selectedSeason.value = activeV.season;
+    } else if ((props.movie.seasons || []).length) {
+      selectedSeason.value = props.movie.seasons![0].season;
+    } else {
+      selectedSeason.value = null;
+    }
+    showEpFileRows.value = (props.movie.videos?.length || 0) <= 1;
     void loadMovieDetails(props.movie, props.activeEpIdx);
   },
   { immediate: true }
@@ -243,6 +310,9 @@ onBeforeUnmount(stopFanartTimer);
             <div class="mdp-title-eyebrow">
               <span class="mdp-cat-pill">{{ categoryLabel(movie.category) }}</span>
               <span v-if="!movie.has_nfo" class="mdp-warn-pill">⏳ 待刮削</span>
+              <span v-if="(movie.season_count || seasonsList.length) > 1" class="mdp-soft-pill">
+                共 {{ movie.season_count || seasonsList.length }} 季
+              </span>
               <span v-if="movie.episode_count > 1" class="mdp-soft-pill">共 {{ movie.episode_count }} 集</span>
             </div>
             <h1 class="mdp-title">{{ movie.title }}</h1>
@@ -264,13 +334,7 @@ onBeforeUnmount(stopFanartTimer);
         <div class="mdp-action-left">
           <button class="mdp-play-cta" @click="emit('play-episode', activeEpIdx)">
             <span class="cta-icon">▶</span>
-            <span>
-              {{
-                movie.watch?.position_sec > 5 && !movie.watch?.completed
-                  ? `继续播放 · ${formatDuration(movie.watch.position_sec)}`
-                  : '立即播放'
-              }}
-            </span>
+            <span>{{ playCtaLabel }}</span>
           </button>
 
           <button
@@ -408,10 +472,16 @@ onBeforeUnmount(stopFanartTimer);
           <span v-if="movie.rating > 0" class="mdp-rating-badge">{{ movie.rating }} 分</span>
           <span v-if="movie.year" class="mdp-meta-text">{{ movie.year }}</span>
           <span v-if="formattedRuntime" class="mdp-meta-text">{{ formattedRuntime }}</span>
+          <span v-if="movie.country" class="mdp-meta-text">{{ movie.country }}</span>
           <span v-for="g in movie.genres.slice(0, 4)" :key="g" class="mdp-genre-text">{{ g }}</span>
-          <span v-if="resolutionBadge" class="mdp-tech-badge">{{ resolutionBadge }}</span>
+          <span v-if="resolutionBadge || movie.resolution_tier" class="mdp-tech-badge">
+            {{ resolutionBadge || movie.resolution_tier }}
+          </span>
           <span v-if="mediaInfo?.video?.codec" class="mdp-tech-badge">{{ mediaInfo.video.codec }}</span>
-          <span v-if="mediaInfo?.video?.dynamic_range" class="mdp-tech-badge">{{ mediaInfo.video.dynamic_range }}</span>
+          <span v-if="mediaInfo?.video?.dynamic_range || movie.dynamic_range" class="mdp-tech-badge">
+            {{ mediaInfo?.video?.dynamic_range || movie.dynamic_range }}
+          </span>
+          <span v-if="movie.audio_spec" class="mdp-tech-badge">{{ movie.audio_spec }}</span>
           <span v-if="mediaInfo?.container" class="mdp-tech-badge">{{ mediaInfo.container }}</span>
         </div>
       </div>
@@ -471,11 +541,56 @@ onBeforeUnmount(stopFanartTimer);
         </div>
       </section>
 
+      <!-- 季海报卡片（剧集 / 多季聚合展示，点击切换下方分集） -->
+      <section v-if="seasonsList.length > 0" class="mdp-section">
+        <div class="mdp-section-head">
+          <h2>季海报与选季 ({{ seasonsList.length }})</h2>
+          <span class="mdp-hint">点击季海报切换下方分集列表</span>
+        </div>
+        <div class="mdp-seasons-strip">
+          <button
+            v-for="s in seasonsList"
+            :key="s.season"
+            class="mdp-season-card"
+            :class="{ active: s.season === activeSeasonNum }"
+            @click="selectSeason(s.season)"
+          >
+            <div class="mdp-season-poster">
+              <img
+                :src="withPosterBust(s.poster_url || movie.poster_url, movie.movie_id, posterBump)"
+                loading="lazy"
+                :alt="s.title"
+              />
+              <span v-if="movie.rating > 0" class="mdp-season-rating">{{ movie.rating.toFixed(1) }}</span>
+            </div>
+            <div class="mdp-season-title">{{ s.title }}</div>
+            <div class="mdp-season-sub">
+              共 {{ s.episode_count }} 集<template v-if="movie.year"> · {{ movie.year }}</template>
+            </div>
+          </button>
+        </div>
+      </section>
+
       <!-- 选集 / 视频文件清单 -->
       <section v-if="movie.videos.length > 0" class="mdp-section">
         <div class="mdp-section-head">
-          <h2>选集 / 视频文件 ({{ movie.videos.length }})</h2>
+          <h2>
+            选集
+            <template v-if="seasonsList.length && activeSeasonNum !== null">
+              · 第 {{ activeSeasonNum }} 季 ({{ visibleEpisodes.length }})
+            </template>
+            <template v-else>
+              / 视频文件 ({{ movie.videos.length }})
+            </template>
+          </h2>
           <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <button
+              v-if="movie.videos.length > 1"
+              class="btn-sm"
+              @click="showEpFileRows = !showEpFileRows"
+            >
+              {{ showEpFileRows ? '🎞 紧凑选集' : '📁 文件管理' }}
+            </button>
             <button
               v-if="hasDirtyFilename"
               class="btn-sm"
@@ -494,22 +609,38 @@ onBeforeUnmount(stopFanartTimer);
             </label>
           </div>
         </div>
-        <div class="mdp-episodes-grid">
+
+        <!-- 紧凑剧集网格按钮 -->
+        <div v-if="!showEpFileRows && visibleEpisodes.length > 1" class="mdp-ep-pills">
+          <button
+            v-for="{ v, origIdx } in visibleEpisodes"
+            :key="v.path"
+            class="mdp-ep-pill"
+            :class="{ active: origIdx === activeEpIdx }"
+            :title="v.name"
+            @click="emit('play-episode', origIdx)"
+          >
+            {{ formatEpChip(v, origIdx) }}
+          </button>
+        </div>
+
+        <!-- 完整视频文件与操作行 -->
+        <div v-if="showEpFileRows || visibleEpisodes.length <= 1" class="mdp-episodes-grid">
           <div
-            v-for="(v, idx) in movie.videos"
+            v-for="{ v, origIdx } in visibleEpisodes"
             :key="v.path"
             class="mdp-ep-row"
-            :class="{ active: idx === activeEpIdx }"
+            :class="{ active: origIdx === activeEpIdx }"
           >
-            <button class="mdp-ep-play" @click="emit('play-episode', idx)">
-              <span class="mdp-ep-idx">P{{ idx + 1 }}</span>
+            <button class="mdp-ep-play" @click="emit('play-episode', origIdx)">
+              <span class="mdp-ep-idx">{{ formatEpChip(v, origIdx) }}</span>
               <span class="mdp-ep-name">{{ v.name }}</span>
               <span class="mdp-ep-size">{{ formatBytes(v.size) }}</span>
             </button>
             <div class="mdp-ep-actions">
-              <button class="btn-sm" title="加入待播清单" @click="emit('add-to-queue', movie, idx)">➕ 待播</button>
-              <button class="btn-sm" title="仅从选集移除" @click="emit('remove-episode', movie, v.path, idx, false)">🧹 移出</button>
-              <button class="danger btn-sm" title="删除硬盘文件" @click="emit('remove-episode', movie, v.path, idx, true)">🗑️ 删文件</button>
+              <button class="btn-sm" title="加入待播清单" @click="emit('add-to-queue', movie, origIdx)">➕ 待播</button>
+              <button class="btn-sm" title="仅从选集移除" @click="emit('remove-episode', movie, v.path, origIdx, false)">🧹 移出</button>
+              <button class="danger btn-sm" title="删除硬盘文件" @click="emit('remove-episode', movie, v.path, origIdx, true)">🗑️ 删文件</button>
             </div>
           </div>
         </div>
@@ -1123,6 +1254,107 @@ onBeforeUnmount(stopFanartTimer);
   padding: 0 8px 7px;
   font-size: 11px;
   color: var(--muted);
+}
+
+.mdp-seasons-strip {
+  display: flex;
+  gap: 14px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+}
+
+.mdp-season-card {
+  flex: 0 0 132px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 10px;
+  background: rgba(18, 25, 40, 0.72);
+  border: 1.5px solid rgba(148, 163, 184, 0.16);
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+
+.mdp-season-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(56, 189, 248, 0.5);
+}
+
+.mdp-season-card.active {
+  border-color: #2563eb;
+  background: rgba(37, 99, 235, 0.14);
+}
+
+.mdp-season-poster {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: 7px;
+  overflow: hidden;
+  background: rgba(15, 23, 42, 0.8);
+}
+
+.mdp-season-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.mdp-season-rating {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(245, 158, 11, 0.94);
+  color: #111827;
+}
+
+.mdp-season-title {
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #f8fafc;
+}
+
+.mdp-season-sub {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.mdp-ep-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mdp-ep-pill {
+  padding: 7px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #e2e8f0;
+  background: rgba(30, 41, 59, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.mdp-ep-pill:hover {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(30, 41, 59, 0.95);
+}
+
+.mdp-ep-pill.active {
+  background: #2563eb;
+  border-color: #3b82f6;
+  color: #fff;
+  font-weight: 600;
 }
 
 .mdp-episodes-grid {

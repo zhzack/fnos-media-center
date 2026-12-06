@@ -847,6 +847,41 @@
         "notnull": 1,
         "pk": 0,
         "type": "REAL"
+      },
+      {
+        "default": "''",
+        "name": "country",
+        "notnull": 1,
+        "pk": 0,
+        "type": "TEXT"
+      },
+      {
+        "default": "''",
+        "name": "resolution_tier",
+        "notnull": 1,
+        "pk": 0,
+        "type": "TEXT"
+      },
+      {
+        "default": "''",
+        "name": "dynamic_range",
+        "notnull": 1,
+        "pk": 0,
+        "type": "TEXT"
+      },
+      {
+        "default": "''",
+        "name": "audio_spec",
+        "notnull": 1,
+        "pk": 0,
+        "type": "TEXT"
+      },
+      {
+        "default": "'[]'",
+        "name": "seasons_json",
+        "notnull": 1,
+        "pk": 0,
+        "type": "TEXT"
       }
     ],
     "foreign_keys": [

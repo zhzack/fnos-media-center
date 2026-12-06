@@ -41,6 +41,56 @@ def _natural_key(s: str) -> list[Any]:
     return [int(p) if p.isdigit() else p.lower() for p in re.split(r"(\d+)", s)]
 
 
+_SEASON_DIR_RE = re.compile(r"^(?:season[\s._-]*(\d+)|s(\d{1,2})|第\s*(\d+)\s*季|(specials?|sp|ova))$", re.I)
+_EP_CODE_RE = re.compile(
+    r"(?:S(\d{1,2})[\s._-]*E(\d{1,3})|[\s._\-\[]E[Pp]?(\d{1,3})(?=[\s._\-\]]|$)|第\s*(\d{1,3})\s*[集话話])",
+    re.I,
+)
+
+
+def _parse_season_dir(name: str) -> int | None:
+    m = _SEASON_DIR_RE.match(str(name or "").strip())
+    if not m:
+        return None
+    if m.group(4):
+        return 0
+    num = m.group(1) or m.group(2) or m.group(3)
+    return int(num) if num else None
+
+
+def _parse_episode_info(filename: str, default_season: int | None = None) -> tuple[int, int | None]:
+    stem = Path(filename).stem
+    m = _EP_CODE_RE.search(stem)
+    if m:
+        s = int(m.group(1)) if m.group(1) else (default_season if default_season is not None else 1)
+        ep = int(m.group(2) or m.group(3) or m.group(4))
+        return s, ep
+    # Check bare trailing/standalone episode number like "03" or "[03]" when inside a known multi-ep/season folder
+    bare = re.search(r"(?:^|[\s._\-\[\(])(\d{1,3})(?:v\d)?(?:[\s._\-\]\)]|$)", stem)
+    if bare:
+        num = int(bare.group(1))
+        if 1 <= num <= 999 and not (1900 <= num <= 2099):
+            return (default_season if default_season is not None else 1), num
+    return (default_season if default_season is not None else 1), None
+
+
+def _find_season_poster(show_dir: Path, season_dir: Path | None, season_num: int, fallback_poster: str) -> str:
+    if season_dir and season_dir.is_dir():
+        for cname in POSTER_NAMES:
+            p = season_dir / cname
+            if p.is_file():
+                return str(p)
+    cands = (
+        [show_dir / "season-specials-poster.jpg", show_dir / "season00-poster.jpg"]
+        if season_num == 0
+        else [show_dir / f"season{season_num:02d}-poster.jpg", show_dir / f"season{season_num}-poster.jpg"]
+    )
+    for p in cands:
+        if p.is_file():
+            return str(p)
+    return fallback_poster
+
+
 def _parse_nfo(nfo_path: Path) -> dict[str, Any]:
     """Parse standard Kodi/Emby/fnOS movie.nfo XML safely."""
     try:
@@ -55,6 +105,7 @@ def _parse_nfo(nfo_path: Path) -> dict[str, Any]:
         return el.text.strip() if el is not None and el.text else ""
 
     genres = [el.text.strip() for el in root.findall("genre") if el.text and el.text.strip()]
+    countries = [el.text.strip() for el in root.findall("country") if el.text and el.text.strip()]
     directors = [el.text.strip() for el in root.findall("director") if el.text and el.text.strip()]
     actors = []
     for act in root.findall("actor"):
@@ -92,6 +143,7 @@ def _parse_nfo(nfo_path: Path) -> dict[str, Any]:
         "runtime_min": runtime_min,
         "plot": txt("plot") or txt("outline"),
         "genres": genres,
+        "country": ", ".join(countries),
         "director": ", ".join(directors),
         "actors": actors,
     }
@@ -298,14 +350,122 @@ class MovieStore:
             ).fetchone()
         return {**dict(updated), "exists": Path(new_path).is_dir()} if updated else None
 
+    @staticmethod
+    def _extract_tech_specs(vpath: Path, title_hint: str = "") -> tuple[str, str, str]:
+        """Extract normalized `(resolution_tier, dynamic_range, audio_spec)` via ffprobe + filename hints."""
+        hint = f"{title_hint} {vpath.name}"
+        res_tier = ""
+        dyn_range = ""
+        audio_sp = ""
+
+        if re.search(r"\b(?:2160p|4k|uhd)\b", hint, re.I):
+            res_tier = "4K"
+        elif re.search(r"\b1080[pi]\b", hint, re.I):
+            res_tier = "1080P"
+        elif re.search(r"\b720p\b", hint, re.I):
+            res_tier = "720P"
+        elif re.search(r"\b(?:480p|576p)\b", hint, re.I):
+            res_tier = "480P"
+
+        if re.search(r"dolby\s*vision|\bdovi\b|\bdv\b", hint, re.I):
+            dyn_range = "DV"
+        elif re.search(r"\bhdr10\+?\b|\bhdr\b", hint, re.I):
+            dyn_range = "HDR10"
+
+        if re.search(r"atmos", hint, re.I):
+            audio_sp = "Atmos"
+        elif re.search(r"truehd", hint, re.I):
+            audio_sp = "TrueHD"
+        elif re.search(r"\bdts\b", hint, re.I):
+            audio_sp = "DTS"
+        elif re.search(r"\baac\b", hint, re.I):
+            audio_sp = "AAC"
+
+        ffprobe_bin = shutil.which("ffprobe")
+        if ffprobe_bin and vpath.is_file():
+            try:
+                proc = subprocess.run(
+                    [ffprobe_bin, "-v", "quiet", "-print_format", "json", "-show_streams", str(vpath)],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=4,
+                    check=False,
+                )
+                if proc.returncode == 0 and proc.stdout.strip():
+                    streams = json.loads(proc.stdout).get("streams") or []
+                    v_stream = next(
+                        (s for s in streams if str(s.get("codec_type") or "").lower() == "video" and not (s.get("disposition") or {}).get("attached_pic")),
+                        None,
+                    )
+                    a_stream = next((s for s in streams if str(s.get("codec_type") or "").lower() == "audio"), None)
+                    if v_stream:
+                        w = int(v_stream.get("width") or 0)
+                        h = int(v_stream.get("height") or 0)
+                        if w >= 3600 or h >= 2000:
+                            res_tier = "4K"
+                        elif w >= 1800 or h >= 1000:
+                            res_tier = "1080P"
+                        elif w >= 1200 or h >= 700:
+                            res_tier = "720P"
+                        elif h >= 400:
+                            res_tier = "480P"
+                        elif h > 0:
+                            res_tier = "other"
+
+                        transfer = str(v_stream.get("color_transfer") or "").lower()
+                        primaries = str(v_stream.get("color_primaries") or "").lower()
+                        side_data = json.dumps(v_stream.get("side_data_list") or []).lower()
+                        if "dovi" in side_data or "dolby" in side_data:
+                            dyn_range = "DV"
+                        elif transfer in {"smpte2084", "arib-std-b67"} or "2020" in primaries:
+                            dyn_range = dyn_range or "HDR10"
+                        else:
+                            dyn_range = dyn_range or "SDR"
+
+                    if a_stream and not audio_sp:
+                        ac = str(a_stream.get("codec_name") or "").lower()
+                        ch = int(a_stream.get("channels") or 0)
+                        profile = str(a_stream.get("profile") or "").lower()
+                        if "atmos" in profile:
+                            audio_sp = "Atmos"
+                        elif "truehd" in ac:
+                            audio_sp = "TrueHD"
+                        elif "dts" in ac:
+                            audio_sp = "DTS"
+                        elif "ac3" in ac or "eac3" in ac:
+                            audio_sp = "DD+" if "eac3" in ac else "DD"
+                        elif "aac" in ac:
+                            audio_sp = "AAC"
+                        elif ch == 2:
+                            audio_sp = "Stereo"
+                        elif ac:
+                            audio_sp = "Other"
+            except Exception:
+                pass
+        return res_tier or "", dyn_range or "", audio_sp or ""
+
     def rescan(self, library_id: str | None = None, progress_cb: Any = None) -> dict[str, Any]:
-        """Scan movie libraries, parse NFO/posters/fanarts, and sync into `movies` table."""
+        """Scan movie libraries, aggregate TV seasons/episodes, index technical specs, and sync DB."""
         t0 = time.monotonic()
         with self._lock, self._connect() as conn:
             if library_id:
                 libs = conn.execute("SELECT * FROM movie_libraries WHERE library_id = ?", (library_id,)).fetchall()
             else:
                 libs = conn.execute("SELECT * FROM movie_libraries").fetchall()
+            cached_specs = {
+                r["folder_path"]: (
+                    r["primary_video_path"],
+                    int(r["file_size"] or 0),
+                    r["resolution_tier"],
+                    r["dynamic_range"],
+                    r["audio_spec"],
+                )
+                for r in conn.execute(
+                    "SELECT folder_path, primary_video_path, file_size, resolution_tier, dynamic_range, audio_spec FROM movies"
+                ).fetchall()
+            }
 
         logger.info("Movie scan started: %d target libraries (library_id=%s)", len(libs), library_id or "all")
         if progress_cb:
@@ -317,9 +477,16 @@ class MovieStore:
         upserted = 0
         scanned_libs: list[str] = []
 
+        def _get_specs(key_path: str, p_video: str, tot_sz: int, hint: str) -> tuple[str, str, str]:
+            prev = cached_specs.get(key_path)
+            if prev and prev[0] == p_video and prev[1] == tot_sz and prev[2]:
+                return prev[2], prev[3], prev[4]
+            return self._extract_tech_specs(Path(p_video), hint)
+
         records: list[tuple[Any, ...]] = []
         for idx_l, lib in enumerate(libs):
             lid = lib["library_id"]
+            lib_cat = str(lib["category"] or "movie").lower()
             root = Path(lib["root_path"])
             if not root.is_dir():
                 continue
@@ -328,14 +495,156 @@ class MovieStore:
                 progress_cb(idx_l, len(libs), f"正在扫描影视库 [{lib['label']}] ({root})...")
             for dirpath, dirnames, filenames in os.walk(root):
                 dirnames[:] = [d for d in dirnames if d not in IGNORED_DIRS and not d.startswith(".")]
+                dpath = Path(dirpath)
+
+                season_subdirs = sorted(
+                    [(d, _parse_season_dir(d)) for d in dirnames if _parse_season_dir(d) is not None],
+                    key=lambda x: (x[1] or 0, _natural_key(x[0])),
+                )
+                is_show_root = dpath != root and (
+                    (dpath / "tvshow.nfo").is_file() or len(season_subdirs) > 0
+                )
+
                 vids = sorted(
                     [f for f in filenames if not f.startswith(".") and Path(f).suffix.lower() in VIDEO_EXTS],
                     key=_natural_key,
                 )
-                if not vids:
+
+                # If video files sit directly in root dir, key each file individually so unrelated root movies don't merge
+                if dpath == root:
+                    for vname in vids:
+                        vp = dpath / vname
+                        try:
+                            sz = vp.stat().st_size
+                        except OSError:
+                            continue
+                        if sz <= 0 or self._norm_path_key(str(vp)) in ignored_paths:
+                            continue
+                        nfo = dpath / f"{vp.stem}.nfo"
+                        meta = _parse_nfo(nfo) if nfo.is_file() else {}
+                        poster = _find_sidecar(dpath, vp.stem, (), "poster")
+                        fanart = _find_sidecar(dpath, vp.stem, (), "fanart")
+                        s_num, ep_num = _parse_episode_info(vname, 1)
+                        vf = {"name": vname, "path": str(vp), "size": sz, "season": s_num, "episode": ep_num}
+                        res_t, dyn_r, aud_s = _get_specs(str(vp), str(vp), sz, f"{meta.get('title', '')} {vname}")
+                        seen_folders.add(str(vp))
+                        records.append((
+                            lid, str(vp), meta.get("title") or strip_ad_prefix(vp.stem), meta.get("original_title", ""),
+                            meta.get("year", ""), meta.get("rating", 0.0), meta.get("runtime_min", 0),
+                            meta.get("plot", ""), json.dumps(meta.get("genres", []), ensure_ascii=False),
+                            meta.get("country", ""), meta.get("director", ""), json.dumps(meta.get("actors", []), ensure_ascii=False),
+                            poster, fanart, str(nfo) if nfo.is_file() else "",
+                            json.dumps([vf], ensure_ascii=False), str(vp), sz, now,
+                            res_t, dyn_r, aud_s, "[]",
+                        ))
                     continue
 
-                dpath = Path(dirpath)
+                if is_show_root:
+                    if self._norm_path_key(dirpath) in ignored_paths:
+                        dirnames[:] = []
+                        continue
+                    all_vids: list[dict[str, Any]] = []
+                    season_dirs_map: dict[int, Path] = {}
+                    total_size = 0
+
+                    for vname in vids:
+                        vp = dpath / vname
+                        try:
+                            sz = vp.stat().st_size
+                        except OSError:
+                            continue
+                        if sz > 0:
+                            s_num, ep_num = _parse_episode_info(vname, 1)
+                            total_size += sz
+                            all_vids.append({"name": vname, "path": str(vp), "size": sz, "season": s_num, "episode": ep_num})
+
+                    for sub_name, sub_season in season_subdirs:
+                        sdir = dpath / sub_name
+                        assert sub_season is not None
+                        season_dirs_map.setdefault(sub_season, sdir)
+                        for s_root, s_dirs, s_files in os.walk(sdir):
+                            s_dirs[:] = [sd for sd in s_dirs if sd not in IGNORED_DIRS and not sd.startswith(".")]
+                            for vf_name in sorted(
+                                [f for f in s_files if not f.startswith(".") and Path(f).suffix.lower() in VIDEO_EXTS],
+                                key=_natural_key,
+                            ):
+                                vp = Path(s_root) / vf_name
+                                try:
+                                    sz = vp.stat().st_size
+                                except OSError:
+                                    continue
+                                if sz > 0:
+                                    _, ep_num = _parse_episode_info(vf_name, sub_season)
+                                    total_size += sz
+                                    all_vids.append({
+                                        "name": vf_name,
+                                        "path": str(vp),
+                                        "size": sz,
+                                        "season": sub_season,
+                                        "episode": ep_num,
+                                    })
+
+                    # Prune season subdirectories so they are never scanned as separate movie cards
+                    dirnames[:] = [d for d in dirnames if _parse_season_dir(d) is None]
+
+                    if not all_vids:
+                        continue
+                    all_vids.sort(key=lambda v: (int(v.get("season") or 1), int(v.get("episode") or 99999), _natural_key(v["name"])))
+                    seen_folders.add(dirpath)
+
+                    primary = all_vids[0]
+                    p_stem = Path(primary["name"]).stem
+                    nfo_path = dpath / "tvshow.nfo"
+                    if not nfo_path.is_file():
+                        for alt_name in ("movie.nfo", f"{p_stem}.nfo"):
+                            alt_nfo = dpath / alt_name
+                            if alt_nfo.is_file():
+                                nfo_path = alt_nfo
+                                break
+                    meta = _parse_nfo(nfo_path) if nfo_path.is_file() else {}
+                    poster = _find_sidecar(dpath, p_stem, POSTER_NAMES, "poster")
+                    fanart = _find_sidecar(dpath, p_stem, FANART_NAMES, "fanart")
+                    if not poster and season_dirs_map:
+                        first_sdir = season_dirs_map[min(season_dirs_map)]
+                        poster = _find_sidecar(first_sdir, p_stem, POSTER_NAMES, "poster")
+                    fallback_name = strip_ad_prefix(re.sub(r"\(\d{4}\)$", "", dpath.name).strip()) or strip_ad_prefix(p_stem)
+                    clean_title = meta.get("title") or fallback_name
+                    yr = meta.get("year") or (re.search(r"\((\d{4})\)", dpath.name).group(1) if re.search(r"\((\d{4})\)", dpath.name) else "")
+
+                    season_buckets: dict[int, list[dict[str, Any]]] = {}
+                    for v in all_vids:
+                        season_buckets.setdefault(int(v.get("season") or 1), []).append(v)
+                    seasons_meta = []
+                    for s_num in sorted(season_buckets):
+                        sdir = season_dirs_map.get(s_num)
+                        s_yr = yr
+                        if sdir and (sdir / "season.nfo").is_file():
+                            s_nfo_meta = _parse_nfo(sdir / "season.nfo")
+                            s_yr = s_nfo_meta.get("year") or s_yr
+                        seasons_meta.append({
+                            "season": s_num,
+                            "title": "特别篇" if s_num == 0 else f"第 {s_num} 季",
+                            "episode_count": len(season_buckets[s_num]),
+                            "year": s_yr,
+                            "poster_path": _find_season_poster(dpath, sdir, s_num, poster),
+                        })
+
+                    res_t, dyn_r, aud_s = _get_specs(dirpath, primary["path"], total_size, f"{clean_title} {primary['name']}")
+                    records.append((
+                        lid, dirpath, clean_title, meta.get("original_title", ""),
+                        yr, meta.get("rating", 0.0), meta.get("runtime_min", 0),
+                        meta.get("plot", ""), json.dumps(meta.get("genres", []), ensure_ascii=False),
+                        meta.get("country", ""), meta.get("director", ""), json.dumps(meta.get("actors", []), ensure_ascii=False),
+                        poster, fanart, str(nfo_path) if nfo_path.is_file() else "",
+                        json.dumps(all_vids, ensure_ascii=False), primary["path"], total_size, now,
+                        res_t, dyn_r, aud_s, json.dumps(seasons_meta, ensure_ascii=False),
+                    ))
+                    continue
+
+                if not vids:
+                    continue
+                if self._norm_path_key(dirpath) in ignored_paths:
+                    continue
                 valid_vids = []
                 total_size = 0
                 for vname in vids:
@@ -345,35 +654,14 @@ class MovieStore:
                     except OSError:
                         continue
                     if sz > 0:
+                        s_num, ep_num = _parse_episode_info(vname, 1)
                         total_size += sz
-                        valid_vids.append({"name": vname, "path": str(vp), "size": sz})
+                        valid_vids.append({"name": vname, "path": str(vp), "size": sz, "season": s_num, "episode": ep_num})
                 if not valid_vids:
                     continue
 
-                # If video files sit directly in root dir, key each file individually so unrelated root movies don't merge
-                if dpath == root:
-                    for vf in valid_vids:
-                        vp = Path(vf["path"])
-                        if self._norm_path_key(str(vp)) in ignored_paths:
-                            continue
-                        nfo = dpath / f"{vp.stem}.nfo"
-                        meta = _parse_nfo(nfo) if nfo.is_file() else {}
-                        poster = _find_sidecar(dpath, vp.stem, (), "poster")
-                        fanart = _find_sidecar(dpath, vp.stem, (), "fanart")
-                        seen_folders.add(str(vp))
-                        records.append((
-                            lid, str(vp), meta.get("title") or strip_ad_prefix(vp.stem), meta.get("original_title", ""),
-                            meta.get("year", ""), meta.get("rating", 0.0), meta.get("runtime_min", 0),
-                            meta.get("plot", ""), json.dumps(meta.get("genres", []), ensure_ascii=False),
-                            meta.get("director", ""), json.dumps(meta.get("actors", []), ensure_ascii=False),
-                            poster, fanart, str(nfo) if nfo.is_file() else "",
-                            json.dumps([vf], ensure_ascii=False), str(vp), vf["size"], now,
-                        ))
-                    continue
-
-                if self._norm_path_key(dirpath) in ignored_paths:
-                    continue
                 seen_folders.add(dirpath)
+                valid_vids.sort(key=lambda v: (int(v.get("season") or 1), int(v.get("episode") or 99999), _natural_key(v["name"])))
                 primary = valid_vids[0]
                 p_stem = Path(primary["name"]).stem
                 nfo_path = dpath / "movie.nfo"
@@ -390,13 +678,30 @@ class MovieStore:
                 clean_title = meta.get("title") or fallback_name
                 yr = meta.get("year") or (re.search(r"\((\d{4})\)", dpath.name).group(1) if re.search(r"\((\d{4})\)", dpath.name) else "")
 
+                seasons_meta = []
+                if len(valid_vids) > 1 or lib_cat in ("series", "anime"):
+                    s_buckets: dict[int, int] = {}
+                    for v in valid_vids:
+                        sn = int(v.get("season") or 1)
+                        s_buckets[sn] = s_buckets.get(sn, 0) + 1
+                    for sn in sorted(s_buckets):
+                        seasons_meta.append({
+                            "season": sn,
+                            "title": "特别篇" if sn == 0 else f"第 {sn} 季",
+                            "episode_count": s_buckets[sn],
+                            "year": yr,
+                            "poster_path": _find_season_poster(dpath, None, sn, poster),
+                        })
+
+                res_t, dyn_r, aud_s = _get_specs(dirpath, primary["path"], total_size, f"{clean_title} {primary['name']}")
                 records.append((
                     lid, dirpath, clean_title, meta.get("original_title", ""),
                     yr, meta.get("rating", 0.0), meta.get("runtime_min", 0),
                     meta.get("plot", ""), json.dumps(meta.get("genres", []), ensure_ascii=False),
-                    meta.get("director", ""), json.dumps(meta.get("actors", []), ensure_ascii=False),
+                    meta.get("country", ""), meta.get("director", ""), json.dumps(meta.get("actors", []), ensure_ascii=False),
                     poster, fanart, str(nfo_path) if nfo_path.is_file() else "",
                     json.dumps(valid_vids, ensure_ascii=False), primary["path"], total_size, now,
+                    res_t, dyn_r, aud_s, json.dumps(seasons_meta, ensure_ascii=False),
                 ))
 
         with self._lock, self._connect() as conn:
@@ -405,9 +710,10 @@ class MovieStore:
                     """
                     INSERT INTO movies (
                         library_id, folder_path, title, original_title, year, rating, runtime_min,
-                        plot, genres_json, director, actors_json, poster_path, fanart_path, nfo_path,
-                        video_files_json, primary_video_path, file_size, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        plot, genres_json, country, director, actors_json, poster_path, fanart_path, nfo_path,
+                        video_files_json, primary_video_path, file_size, updated_at,
+                        resolution_tier, dynamic_range, audio_spec, seasons_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(folder_path) DO UPDATE SET
                         library_id = excluded.library_id,
                         title = excluded.title,
@@ -417,6 +723,7 @@ class MovieStore:
                         runtime_min = excluded.runtime_min,
                         plot = excluded.plot,
                         genres_json = excluded.genres_json,
+                        country = excluded.country,
                         director = excluded.director,
                         actors_json = excluded.actors_json,
                         poster_path = excluded.poster_path,
@@ -425,11 +732,16 @@ class MovieStore:
                         video_files_json = excluded.video_files_json,
                         primary_video_path = excluded.primary_video_path,
                         file_size = excluded.file_size,
+                        resolution_tier = excluded.resolution_tier,
+                        dynamic_range = excluded.dynamic_range,
+                        audio_spec = excluded.audio_spec,
+                        seasons_json = excluded.seasons_json,
                         updated_at = CASE
                             WHEN movies.nfo_path != excluded.nfo_path
                               OR movies.poster_path != excluded.poster_path
                               OR movies.fanart_path != excluded.fanart_path
                               OR movies.title != excluded.title
+                              OR movies.seasons_json != excluded.seasons_json
                             THEN excluded.updated_at
                             ELSE movies.updated_at
                         END
@@ -470,6 +782,18 @@ class MovieStore:
             else (r["lib_category"] if "lib_category" in r.keys() else "movie")
         )
         ver = quote(str(r["updated_at"] or ""), safe="")
+        keys = set(r.keys())
+        raw_seasons = json.loads(r["seasons_json"] or "[]") if "seasons_json" in keys else []
+        seasons = []
+        for s in raw_seasons:
+            sn = int(s.get("season", 1))
+            seasons.append({
+                "season": sn,
+                "title": s.get("title") or ("特别篇" if sn == 0 else f"第 {sn} 季"),
+                "episode_count": int(s.get("episode_count") or 0),
+                "year": str(s.get("year") or r["year"] or ""),
+                "poster_url": f"/api/v1/movies/{mid}/season-poster?season={sn}&v={ver}",
+            })
         return {
             "movie_id": mid,
             "library_id": r["library_id"],
@@ -482,6 +806,12 @@ class MovieStore:
             "runtime_min": int(r["runtime_min"] or 0),
             "plot": r["plot"],
             "genres": json.loads(r["genres_json"] or "[]"),
+            "country": r["country"] if "country" in keys else "",
+            "resolution_tier": r["resolution_tier"] if "resolution_tier" in keys else "",
+            "dynamic_range": r["dynamic_range"] if "dynamic_range" in keys else "",
+            "audio_spec": r["audio_spec"] if "audio_spec" in keys else "",
+            "seasons": seasons,
+            "season_count": len(seasons),
             "director": r["director"],
             "actors": json.loads(r["actors_json"] or "[]"),
             "has_nfo": bool(r["nfo_path"]),
@@ -490,16 +820,16 @@ class MovieStore:
             "videos": videos,
             "episode_count": len(videos),
             "file_size": int(r["file_size"] or 0),
-            "liked": bool(r["liked"]) if "liked" in r.keys() else False,
-            "user_rating": float(r["user_rating"] or 0) if "user_rating" in r.keys() else 0.0,
-            "watched": bool(r["completed"]) if "completed" in r.keys() else False,
+            "liked": bool(r["liked"]) if "liked" in keys else False,
+            "user_rating": float(r["user_rating"] or 0) if "user_rating" in keys else 0.0,
+            "watched": bool(r["completed"]) if "completed" in keys else False,
             "watch": {
-                "video_path": r["watch_video_path"] if "watch_video_path" in r.keys() else "",
+                "video_path": r["watch_video_path"] if "watch_video_path" in keys else "",
                 "position_sec": pos,
                 "duration_sec": dur,
                 "percent": pct,
-                "completed": bool(r["completed"]) if "completed" in r.keys() else False,
-                "last_watched_at": r["last_watched_at"] if "last_watched_at" in r.keys() else "",
+                "completed": bool(r["completed"]) if "completed" in keys else False,
+                "last_watched_at": r["last_watched_at"] if "last_watched_at" in keys else "",
             },
         }
 
@@ -511,6 +841,11 @@ class MovieStore:
         scrape_status: str = "all",
         genre: str = "",
         year: str = "",
+        decade: str = "",
+        resolution: str = "",
+        dynamic_range: str = "",
+        audio_spec: str = "",
+        country: str = "",
         query: str = "",
         actor: str = "",
         only_watched: bool = False,
@@ -548,6 +883,51 @@ class MovieStore:
         if year:
             clauses.append("m.year = ?")
             params.append(year)
+        if decade:
+            cur_yr = datetime.now(timezone.utc).year
+            if decade == "this_year":
+                clauses.append("m.year = ?")
+                params.append(str(cur_yr))
+            elif decade == "2020s":
+                clauses.append("CAST(NULLIF(m.year, '') AS INTEGER) BETWEEN 2020 AND 2029")
+            elif decade == "2010s":
+                clauses.append("CAST(NULLIF(m.year, '') AS INTEGER) BETWEEN 2010 AND 2019")
+            elif decade == "2000s":
+                clauses.append("CAST(NULLIF(m.year, '') AS INTEGER) BETWEEN 2000 AND 2009")
+            elif decade == "1990s":
+                clauses.append("CAST(NULLIF(m.year, '') AS INTEGER) BETWEEN 1990 AND 1999")
+            elif decade == "1980s":
+                clauses.append("CAST(NULLIF(m.year, '') AS INTEGER) BETWEEN 1980 AND 1989")
+            elif decade == "older":
+                clauses.append("CAST(NULLIF(m.year, '') AS INTEGER) > 0 AND CAST(m.year AS INTEGER) < 1980")
+        if resolution:
+            if resolution == "other":
+                clauses.append("(m.resolution_tier = '' OR m.resolution_tier = 'other')")
+            else:
+                clauses.append("UPPER(m.resolution_tier) = ?")
+                params.append(resolution.upper())
+        if dynamic_range:
+            clauses.append("UPPER(m.dynamic_range) = ?")
+            params.append(dynamic_range.upper())
+        if audio_spec:
+            if audio_spec == "Other":
+                clauses.append("(m.audio_spec = '' OR m.audio_spec = 'Other')")
+            else:
+                clauses.append("LOWER(m.audio_spec) = ?")
+                params.append(audio_spec.lower())
+        if country:
+            c_clean = country.strip()
+            if c_clean == "欧美":
+                western = ("美国", "英国", "法国", "德国", "加拿大", "澳大利亚", "新西兰", "意大利", "西班牙", "荷兰", "芬兰", "捷克")
+                clauses.append("(" + " OR ".join("m.country LIKE ?" for _ in western) + ")")
+                params.extend(f"%{w}%" for w in western)
+            elif c_clean == "华语":
+                zh_regions = ("中国大陆", "中国香港", "中国台湾", "中国")
+                clauses.append("(" + " OR ".join("m.country LIKE ?" for _ in zh_regions) + ")")
+                params.extend(f"%{z}%" for z in zh_regions)
+            else:
+                clauses.append("m.country LIKE ?")
+                params.append(f"%{c_clean}%")
         if genre:
             clauses.append("m.genres_json LIKE ?")
             params.append(f'%"{genre}"%')
@@ -635,6 +1015,18 @@ class MovieStore:
                 ORDER BY m.year DESC
                 """
             ).fetchall()
+            country_rows = (
+                conn.execute(
+                    f"""
+                    SELECT m.country
+                    FROM movies m
+                    JOIN movie_libraries ml ON ml.library_id = m.library_id
+                    WHERE m.country != ''{jav_guard}
+                    """
+                ).fetchall()
+                if clean_offset == 0
+                else []
+            )
             cat_rows = (
                 conn.execute(
                     f"""
@@ -668,6 +1060,14 @@ class MovieStore:
             except Exception:
                 pass
 
+        country_counts: dict[str, int] = {}
+        for cr_row in country_rows:
+            for part in str(cr_row["country"] or "").split(","):
+                c_part = part.strip()
+                if c_part:
+                    country_counts[c_part] = country_counts.get(c_part, 0) + 1
+        countries_sorted = [k for k, _ in sorted(country_counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+
         category_counts: dict[str, int] = {}
         total_all = 0
         for cr in cat_rows:
@@ -687,6 +1087,7 @@ class MovieStore:
             "continue_watching": [self._row_to_movie(r) for r in continue_rows] if clean_offset == 0 else [],
             "genres": sorted(genres_set) if clean_offset == 0 else [],
             "years": [r["year"] for r in year_rows] if clean_offset == 0 else [],
+            "countries": countries_sorted if clean_offset == 0 else [],
             "category_counts": category_counts if clean_offset == 0 else {},
             "total_all": total_all if clean_offset == 0 else 0,
             "liked_count": int(liked_count or 0) if clean_offset == 0 else 0,
@@ -714,7 +1115,7 @@ class MovieStore:
                 """
                 UPDATE movies SET
                     title = ?, original_title = ?, year = ?, rating = ?, runtime_min = ?,
-                    plot = ?, genres_json = ?, director = ?, actors_json = ?,
+                    plot = ?, genres_json = ?, country = ?, director = ?, actors_json = ?,
                     poster_path = COALESCE(NULLIF(?, ''), poster_path),
                     fanart_path = COALESCE(NULLIF(?, ''), fanart_path),
                     nfo_path = ?, updated_at = ?
@@ -724,7 +1125,7 @@ class MovieStore:
                     meta["title"], meta.get("original_title", ""), meta.get("year", ""),
                     float(meta.get("rating") or 0), int(meta.get("runtime_min") or 0),
                     meta.get("plot", ""), json.dumps(meta.get("genres", []), ensure_ascii=False),
-                    meta.get("director", ""), json.dumps(meta.get("actors", []), ensure_ascii=False),
+                    meta.get("country", ""), meta.get("director", ""), json.dumps(meta.get("actors", []), ensure_ascii=False),
                     meta.get("poster_path", ""), meta.get("fanart_path", ""),
                     meta.get("nfo_path", ""), now, movie_id,
                 ),
@@ -989,6 +1390,22 @@ class MovieStore:
                 (movie_id, video_path, max(0.0, position_sec), max(0.0, duration_sec), 1 if is_done else 0, now),
             )
         return {"movie_id": movie_id, "position_sec": position_sec, "duration_sec": duration_sec, "completed": is_done, "last_watched_at": now}
+
+    def get_season_poster_file(self, movie_id: int, season: int) -> Path | None:
+        """Return season-specific poster file if present, falling back to main show poster."""
+        row = self.get_raw_movie_row(movie_id)
+        if not row:
+            return None
+        try:
+            seasons = json.loads(row["seasons_json"] or "[]")
+        except Exception:
+            seasons = []
+        for s in seasons:
+            if int(s.get("season", -1)) == int(season):
+                sp = str(s.get("poster_path") or "")
+                if sp and Path(sp).is_file():
+                    return Path(sp)
+        return self.get_or_build_poster(movie_id, "poster")
 
     def get_or_build_poster(self, movie_id: int, kind: str = "poster") -> Path | None:
         row = self.get_raw_movie_row(movie_id)
@@ -1458,7 +1875,7 @@ class MovieStore:
                 """
                 UPDATE movies SET
                     title = ?, original_title = '', year = ?, rating = 0, runtime_min = 0,
-                    plot = '', genres_json = '[]', director = '', actors_json = '[]',
+                    plot = '', genres_json = '[]', country = '', director = '', actors_json = '[]',
                     poster_path = '', fanart_path = '', nfo_path = '', category_override = '',
                     updated_at = ?
                 WHERE movie_id = ?
@@ -1671,7 +2088,7 @@ class MovieStore:
                 vp.rename(dst_vp)
                 renamed_count += 1
                 old_to_new[str(vp)] = str(dst_vp)
-                new_videos.append({"name": dst_vp.name, "path": str(dst_vp), "size": int(v.get("size") or 0)})
+                new_videos.append({**v, "name": dst_vp.name, "path": str(dst_vp), "size": int(v.get("size") or 0)})
 
                 # Rename companion subtitles and root-file sidecars sharing the old stem
                 for sibling in list(dst_vp.parent.iterdir()):

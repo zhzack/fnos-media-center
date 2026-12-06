@@ -289,3 +289,101 @@ def test_ad_prefix_filename_cleanup_and_duplicate_fanart_dedup(tmp_path: Path):
         assert (folder / "FWAY-104.srt").is_file()
         assert not dirty_video.exists()
         assert not dirty_sub.exists()
+
+
+def test_tv_season_aggregation_tech_filters_and_hide_jav_country_facet(tmp_path: Path):
+    tv_lib = tmp_path / "tv"
+    show_dir = tv_lib / "花田少年史"
+    s1_dir = show_dir / "Season 1"
+    s2_dir = show_dir / "Season 2"
+    s1_dir.mkdir(parents=True)
+    s2_dir.mkdir(parents=True)
+
+    (show_dir / "tvshow.nfo").write_text(
+        """<?xml version="1.0" encoding="utf-8"?>
+<tvshow>
+  <title>花田少年史</title>
+  <year>2002</year>
+  <rating>9.1</rating>
+  <country>日本</country>
+  <genre>动画</genre>
+</tvshow>""",
+        encoding="utf-8",
+    )
+    Image.new("RGB", (200, 300), (10, 80, 150)).save(show_dir / "poster.jpg", format="JPEG")
+    Image.new("RGB", (200, 300), (20, 160, 40)).save(show_dir / "season01-poster.jpg", format="JPEG")
+    Image.new("RGB", (200, 300), (200, 30, 30)).save(show_dir / "season02-poster.jpg", format="JPEG")
+
+    (s1_dir / "S01E01.1080p.AAC.mp4").write_bytes(b"\x00" * 64)
+    (s1_dir / "S01E02.1080p.AAC.mp4").write_bytes(b"\x00" * 64)
+    (s2_dir / "S02E01.1080p.AAC.mp4").write_bytes(b"\x00" * 64)
+
+    mv_lib = tmp_path / "movies"
+    mv_dir = mv_lib / "Avatar.2022"
+    mv_dir.mkdir(parents=True)
+    (mv_dir / "movie.nfo").write_text(
+        """<?xml version="1.0" encoding="utf-8"?>
+<movie>
+  <title>阿凡达：水之道</title>
+  <year>2022</year>
+  <rating>8.2</rating>
+  <country>美国</country>
+  <genre>科幻</genre>
+</movie>""",
+        encoding="utf-8",
+    )
+    (mv_dir / "Avatar.2022.2160p.DV.Atmos.mkv").write_bytes(b"\x00" * 128)
+
+    jav_lib = tmp_path / "jav"
+    jav_dir = jav_lib / "SSNI-123"
+    jav_dir.mkdir(parents=True)
+    (jav_dir / "SSNI-123.nfo").write_text(
+        "<movie><title>SSNI-123</title><year>2024</year><country>SecretCountry</country></movie>",
+        encoding="utf-8",
+    )
+    (jav_dir / "SSNI-123.mp4").write_bytes(b"\x00" * 64)
+
+    store = AlbumStore(tmp_path / "data")
+    app = create_album_app(store, auto_scan_on_startup=False)
+    mstore: MovieStore = app.state.movie_store
+    mstore.add_library("剧集", str(tv_lib), "series")
+    mstore.add_library("电影", str(mv_lib), "movie")
+    mstore.add_library("JAV", str(jav_lib), "jav")
+    mstore.rescan()
+
+    with TestClient(app) as client:
+        # 1. Verify hide_jav blocks JAV and hides SecretCountry from countries facet
+        put_res = client.put("/api/v1/settings", json={"hide_jav": True})
+        assert put_res.status_code == 200
+        res = client.get("/api/v1/movies").json()
+        assert res["total"] == 2
+        assert "SecretCountry" not in res["countries"]
+        assert "日本" in res["countries"]
+        assert "美国" in res["countries"]
+
+        shows = [m for m in res["movies"] if m["title"] == "花田少年史"]
+        assert len(shows) == 1
+        show = shows[0]
+        assert show["season_count"] == 2
+        assert show["episode_count"] == 3
+        assert [s["season"] for s in show["seasons"]] == [1, 2]
+        assert [s["episode_count"] for s in show["seasons"]] == [2, 1]
+        assert [(v["season"], v["episode"]) for v in show["videos"]] == [(1, 1), (1, 2), (2, 1)]
+        assert show["resolution_tier"] == "1080P"
+        assert show["audio_spec"] == "AAC"
+
+        # 2. Season poster endpoint returns Season 2 poster image
+        sp_res = client.get(f"/api/v1/movies/{show['movie_id']}/season-poster?season=2")
+        assert sp_res.status_code == 200
+        assert sp_res.headers["content-type"].startswith("image/")
+
+        # 3. Tech spec & country/decade filters
+        f4k = client.get("/api/v1/movies?resolution=4K&dynamic_range=DV&audio_spec=Atmos").json()
+        assert [m["title"] for m in f4k["movies"]] == ["阿凡达：水之道"]
+
+        f_eu = client.get("/api/v1/movies?country=欧美").json()
+        assert [m["title"] for m in f_eu["movies"]] == ["阿凡达：水之道"]
+
+        f_dec = client.get("/api/v1/movies?decade=2000s").json()
+        assert [m["title"] for m in f_dec["movies"]] == ["花田少年史"]
+

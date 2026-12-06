@@ -10,6 +10,32 @@ import httpx
 TMDB_IMAGE_BASE_POSTER = "https://image.tmdb.org/t/p/w500"
 TMDB_IMAGE_BASE_ORIGINAL = "https://image.tmdb.org/t/p/original"
 
+_COUNTRY_ZH_MAP = {
+    "CN": "中国大陆",
+    "HK": "中国香港",
+    "TW": "中国台湾",
+    "US": "美国",
+    "GB": "英国",
+    "UK": "英国",
+    "JP": "日本",
+    "KR": "韩国",
+    "FR": "法国",
+    "DE": "德国",
+    "CA": "加拿大",
+    "AU": "澳大利亚",
+    "NZ": "新西兰",
+    "IT": "意大利",
+    "ES": "西班牙",
+    "IN": "印度",
+    "TH": "泰国",
+    "RU": "俄罗斯",
+    "NL": "荷兰",
+    "FI": "芬兰",
+    "CZ": "捷克",
+    "IR": "伊朗",
+    "ZA": "南非",
+}
+
 
 class TmdbClient:
     """Thin TMDB HTTP v3 client parameterized by explicit `api_key` and `proxy`."""
@@ -190,6 +216,33 @@ class TmdbClient:
         rdate = det.get("release_date") or det.get("first_air_date") or ""
         poster_p = det.get("poster_path")
         back_p = det.get("backdrop_path")
+        countries: list[str] = []
+        for pc in det.get("production_countries") or []:
+            iso = str(pc.get("iso_3166_1") or "").upper()
+            cname = _COUNTRY_ZH_MAP.get(iso) or str(pc.get("name") or iso).strip()
+            if cname and cname not in countries:
+                countries.append(cname)
+        if not countries:
+            for oc in det.get("origin_country") or []:
+                iso = str(oc).upper()
+                cname = _COUNTRY_ZH_MAP.get(iso) or iso
+                if cname and cname not in countries:
+                    countries.append(cname)
+
+        tmdb_seasons = []
+        if mtype == "tv":
+            for s in det.get("seasons") or []:
+                s_num = s.get("season_number")
+                if s_num is None:
+                    continue
+                sp = s.get("poster_path")
+                tmdb_seasons.append({
+                    "season": int(s_num),
+                    "title": str(s.get("name") or "").strip(),
+                    "year": str(s.get("air_date") or "")[:4],
+                    "poster_url": f"{TMDB_IMAGE_BASE_POSTER}{sp}" if sp else "",
+                })
+
         return {
             **cand,
             "title": (det.get("title") or det.get("name") or cand.get("title") or "").strip(),
@@ -201,6 +254,8 @@ class TmdbClient:
             "genres": genres,
             "directors": directors,
             "actors": actors,
+            "country": ", ".join(countries),
+            "tmdb_seasons": tmdb_seasons,
             "poster_url": f"{TMDB_IMAGE_BASE_POSTER}{poster_p}" if poster_p else cand.get("poster_url", ""),
             "fanart_url": f"{TMDB_IMAGE_BASE_ORIGINAL}{back_p}" if back_p else cand.get("fanart_url", ""),
         }

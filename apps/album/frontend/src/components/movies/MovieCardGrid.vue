@@ -110,6 +110,34 @@ const sections = computed<MovieSection[]>(() => {
   }
   return list;
 });
+
+function resPillLabel(m: MovieItem): string {
+  const tier = (m.resolution_tier || '').toUpperCase();
+  if (tier === '4K') return '4K';
+  if (tier === '1080P') return '1080';
+  if (tier === '720P') return '720';
+  if (tier === '480P') return '480';
+  return '';
+}
+
+function cardSubtitle(m: MovieItem): string {
+  const sc = m.season_count || m.seasons?.length || 0;
+  if (sc > 1) {
+    return [`共 ${sc} 季`, m.year].filter(Boolean).join(' · ');
+  }
+  if ((m.episode_count || 0) > 1 || m.category === 'tv' || m.category === 'anime') {
+    const parts: string[] = [];
+    if ((m.episode_count || 0) > 1) parts.push(`共 ${m.episode_count} 集`);
+    else if (sc === 1) parts.push('第 1 季');
+    if (m.year) parts.push(m.year);
+    if (parts.length) return parts.join(' · ');
+  }
+  if (m.year) {
+    const g = m.genres?.[0];
+    return g ? `${m.year} · ${g}` : m.year;
+  }
+  return m.genres.slice(0, 2).join(' · ') || (m.has_nfo ? '已刮削' : '待刮削');
+}
 </script>
 
 <template>
@@ -154,16 +182,17 @@ const sections = computed<MovieSection[]>(() => {
           <div class="poster-wrap">
             <img :src="withPosterBust(m.poster_url, m.movie_id, posterBump)" loading="lazy" />
             <div class="badges-tl">
-              <span class="tag">{{ categoryLabel(m.category) }}</span>
-              <span v-if="m.rating > 0" class="tag" style="background: rgba(245,158,11,0.9); color: var(--ui-bg);">★ {{ m.rating }}</span>
+              <span v-if="m.rating > 0" class="tag tag-rating">{{ m.rating.toFixed(1) }}</span>
+              <span v-else class="tag">{{ categoryLabel(m.category) }}</span>
               <span v-if="m.user_rating && m.user_rating > 0" class="tag" style="background: rgba(56,189,248,0.92); color: var(--ui-bg);">我 {{ m.user_rating }}</span>
-              <span v-if="m.episode_count > 1" class="tag">{{ m.episode_count }}集</span>
             </div>
             <div class="badges-tr">
               <span v-if="m.liked" class="tag" style="background: rgba(239,68,68,0.92); color: #fff;">♥</span>
               <span v-if="m.watched || m.watch?.completed" class="tag" style="background: rgba(16,185,129,0.9); color: #fff;">✓</span>
               <span v-if="!m.has_nfo" class="tag" style="background: rgba(245,158,11,0.92); color: var(--ui-bg);">待刮削</span>
-              <span v-if="m.year" class="tag">{{ m.year }}</span>
+            </div>
+            <div v-if="resPillLabel(m)" class="badge-res-br">
+              {{ resPillLabel(m) }}
             </div>
 
             <!-- 悬停浮现卡片操作 -->
@@ -228,9 +257,7 @@ const sections = computed<MovieSection[]>(() => {
           </div>
 
           <div class="poster-title" :title="m.title">{{ m.title }}</div>
-          <div class="poster-sub">
-            {{ m.genres.slice(0, 2).join(' · ') || (m.has_nfo ? '已刮削' : '待刮削') }}
-          </div>
+          <div class="poster-sub">{{ cardSubtitle(m) }}</div>
         </div>
       </div>
     </section>
@@ -305,6 +332,35 @@ const sections = computed<MovieSection[]>(() => {
   height: 100%;
   object-fit: cover;
   display: block;
+}
+
+.tag-rating {
+  background: rgba(245, 158, 11, 0.94);
+  color: #111827;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.badge-res-br {
+  position: absolute;
+  right: 7px;
+  bottom: 8px;
+  z-index: 3;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #f8fafc;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  backdrop-filter: blur(4px);
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+
+.poster-card:hover .badge-res-br {
+  opacity: 0;
 }
 
 .poster-hover-actions {

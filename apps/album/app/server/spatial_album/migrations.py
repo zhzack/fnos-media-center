@@ -205,6 +205,11 @@ CREATE TABLE IF NOT EXISTS movies (
     category_override TEXT NOT NULL DEFAULT '',
     liked INTEGER NOT NULL DEFAULT 0,
     user_rating REAL NOT NULL DEFAULT 0,
+    country TEXT NOT NULL DEFAULT '',
+    resolution_tier TEXT NOT NULL DEFAULT '',
+    dynamic_range TEXT NOT NULL DEFAULT '',
+    audio_spec TEXT NOT NULL DEFAULT '',
+    seasons_json TEXT NOT NULL DEFAULT '[]',
     FOREIGN KEY (library_id) REFERENCES movie_libraries(library_id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS watch_history (
@@ -347,6 +352,11 @@ def _post_movies(conn: sqlite3.Connection) -> None:
             ("category_override", "TEXT NOT NULL DEFAULT ''"),
             ("liked", "INTEGER NOT NULL DEFAULT 0"),
             ("user_rating", "REAL NOT NULL DEFAULT 0"),
+            ("country", "TEXT NOT NULL DEFAULT ''"),
+            ("resolution_tier", "TEXT NOT NULL DEFAULT ''"),
+            ("dynamic_range", "TEXT NOT NULL DEFAULT ''"),
+            ("audio_spec", "TEXT NOT NULL DEFAULT ''"),
+            ("seasons_json", "TEXT NOT NULL DEFAULT '[]'"),
         ],
     )
 
