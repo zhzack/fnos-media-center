@@ -6,18 +6,20 @@
 
 ```text
 spatial-3d-lab/
-├── fnos-apps/
-│   ├── spatial_album/                      # 🎞️ 飞牛媒体中心主 App (:8810 · FastAPI + Vue 3)
+├── apps/
+│   ├── album/                              # 🎞️ 飞牛媒体中心主 App (:8810 · FastAPI + Vue 3)
 │   │   ├── app/server/spatial_album/       #   相册图库、影视墙、多源刮削器、字幕转码、后台任务中心、算力节点管理
 │   │   ├── frontend/                       #   Vue 3 + TypeScript + Vite 前端源码
 │   │   └── scripts/                        #   deploy.py（一键部署）+ autostart
-│   └── fnos_hub/                           # 🛠️ 飞牛综合运维与 Clash 控制中枢 App (:8899 · .fpk)
+│   ├── hub/                                # 🛠️ 飞牛综合运维与 Clash 控制中枢 App (:8899 · .fpk)
+│   └── studio3d/                           # 🧊 Spatial 3D Lab（8765）
+│       ├── src/spatial_lab/                #   核心库与 CLI（SHARP/Brush/VGGT/PLY）
+│       ├── platforms/                      #   跨平台本地推理脚本（Windows ROCm / macOS M4 MPS）
+│       └── viewer/                         #   WebGL2 3DGS 点云与视差预览器（8765 的首页）
+├── packages/                               # 跨服务共享包：media_core（纯函数）、media_clients（TMDB/相册客户端）
 ├── services/
 │   └── media-organizer/                    # 🧲 Media Hub 搜片检索下载器 & 影视/JAV 批处理 CLI (:8090)
-├── src/spatial_lab/                        # 🧊 Spatial 3D Lab 核心库与 CLI（SHARP/Brush/VGGT/PLY）
-├── platforms/                              # 跨平台本地推理脚本（Windows ROCm / macOS M4 MPS）
-├── viewer/                                 # WebGL2 3DGS 点云与视差预览器（8765 的首页）
-├── scripts/                                # deploy_studio3d.py、studio3d/（启动自检）、COLMAP & GPU 辅助脚本
+├── scripts/                                # deploy_studio3d.py、studio3d/（启动自检）、CI 检查脚本
 ├── docs/                                   # 技术文档（索引见 docs/README.md）
 ├── tests/                                  # 单元测试
 └── AGENTS.md                               # 在本仓库工作前必读：铁律、验证命令、约定
@@ -109,17 +111,17 @@ py -3.12 -m venv ../_venv-s3l                      # 建在仓库外，避免污
 ../_venv-s3l/Scripts/pip install -e ".[imaging,ply,api,dev]" \
     --index-url https://pypi.org/simple
 
-# 2) 后端测试（基线：40 passed / 3 skipped / 1 xfailed）
+# 2) 后端测试（基线：82 passed / 3 skipped / 1 xfailed）
 ../_venv-s3l/Scripts/python -m pytest -q
 
 # 3) 前端类型检查与构建（产物写入 app/server/spatial_album/static/，已 gitignore）
-cd fnos-apps/spatial_album/frontend && npm ci && npm run build
+cd apps/album/frontend && npm ci && npm run build
 
 # 4) 文档链接
 python scripts/check_doc_links.py
 
 # 5) 部署前只读检查（不改任何东西）
-python fnos-apps/spatial_album/scripts/deploy.py --check-only   # 相册 8810
+python apps/album/scripts/deploy.py --check-only   # 相册 8810
 python scripts/deploy_studio3d.py --check                       # 3D 工作台 8765
 ```
 

@@ -94,13 +94,15 @@ V2.1 只做三件事：**把"待确认"换成实测、把结构换成能部署�
 
 ### 2.4 代码规模（`L2`）
 
+> 行数为 M7a 搬迁前的统计；目录搬迁不改内容，数字仍然成立，只是路径前缀变了。
+
 | 区域 | 行数 | 文件 | 说明 |
 |---|---:|---:|---|
-| `src/spatial_lab/` | 6,626 | 15 | 3D 库、CLI、API 工作台（34 个端点） |
-| `fnos-apps/spatial_album/app/server/` | 7,618 | 9 | 相册服务（93 个端点） |
-| `fnos-apps/fnos_hub/` | 799 | 1 | Portal / 反代 |
+| `apps/studio3d/src/spatial_lab/` | 6,626 | 15 | 3D 库、CLI、API 工作台（34 个端点） |
+| `apps/album/app/server/` | 7,618 | 9 | 相册服务（93 个端点） |
+| `apps/hub/` | 799 | 1 | Portal / 反代 |
 | `services/media-organizer/` | 6,160 | 15 | 搜片下载 CLI + Web |
-| `frontend/src/` | 10,059 | 31 | Vue 3 + TS |
+| `apps/album/frontend/src/` | 10,059 | 31 | Vue 3 + TS |
 | `tests/` | 2,205 | 9 | 覆盖不足 |
 | **合计** | **33,467** | **80** | 不含 `vendor`、`node_modules` |
 
@@ -198,14 +200,19 @@ media-center/                       # 仓库根名暂不改（见 §4.4）
 
 ### 4.3 旧 → 新映射
 
-| 当前 | 目标 | 方式 |
-|---|---|---|
-| `fnos-apps/spatial_album/` | `apps/album/` | 整包 `git mv`，内部零改动 |
-| `fnos-apps/fnos_hub/` | `apps/hub/` | 整包 `git mv` |
-| `src/spatial_lab/`、`viewer/`、`platforms/` | `apps/studio3d/` 下对应位置 | `git mv`；`src/` 内部拆分留 M7b |
-| `services/media-organizer/` | 不动 | 目录改名晚于部署脚本治理 |
-| `fnos-apps/spatial_album/frontend/` | 随包进 `apps/album/frontend/` | 不独立成 `frontend/`（A2） |
-| `docs/*.md` | 原地 + 新增索引 | 不重排文件，先建导航 |
+状态：**已全部执行（M7a，2026-12-06）**，见 §7 M7a 执行记录。
+
+| 当前 | 目标 | 方式 | 状态 |
+|---|---|---|---|
+| `fnos-apps/spatial_album/` | `apps/album/` | 整包 `git mv`，内部零改动 | ✅ |
+| `fnos-apps/fnos_hub/` | `apps/hub/` | 整包 `git mv` | ✅ |
+| `src/spatial_lab/`、`viewer/`、`platforms/` | `apps/studio3d/` 下对应位置 | `git mv`；`src/` 内部拆分留 M7b | ✅ |
+| `services/media-organizer/` | 不动 | 目录改名晚于部署脚本治理 | 未动（有意） |
+| `fnos-apps/spatial_album/frontend/` | 随包进 `apps/album/frontend/` | 不独立成 `frontend/`（A2） | ✅ |
+| `docs/*.md` | 原地 + 新增索引 | 不重排文件，先建导航 | 未动（有意） |
+
+`scripts/` 也没动：`deploy_studio3d.py` 与 `check_*.py` 都是**仓库级运维工具**，不是某个应用包的一部分。
+搬进 `apps/studio3d/` 会让它的 `parents[1]` 从「仓库根」变成「apps/」，多一层依赖——M7a 的目标是消除层数耦合，不是增加。
 
 ### 4.4 明确不做的三件事
 
@@ -348,7 +355,7 @@ CI 落地后基线：**40 passed / 3 skipped / 1 xfailed**（无构建产物时 
 
 - [x] 先给 `rescan_libraries` 补黄金用例（`tests/test_rescan_golden.py`）：临时目录树 → 索引全表快照与增量重扫校验。
 - [x] 按挂载（`album_mounts.py`）/ 扫描索引（`album_scanner.py`）/ 查询（`album_queries.py`）/ 查重与回收站（`album_duplicates.py`、`album_trash.py`）/ 产物（`album_artifacts.py`）/ 跨盘转移（`album_transfer.py`）拆分扁平协作者（A4），`AlbumStore` 原方法保留转发，核心文件从 2,666 行降至 ~500 行。
-- [x] `/api/nas/*` 收口到 `src/spatial_lab/nas_adapter.py`（`NasPhotoAdapter`），启用 `album_api` 时全部读/浏览/缩略图走 8810 HTTP，保留离线 SMB 测试兼容回退。
+- [x] `/api/nas/*` 收口到 `apps/studio3d/src/spatial_lab/nas_adapter.py`（`NasPhotoAdapter`），启用 `album_api` 时全部读/浏览/缩略图走 8810 HTTP，保留离线 SMB 测试兼容回退。
 - [ ] 确认离线调用方全部清理后，再彻底移除 `NasPhotoManager` 的直连实现。
 
 验收：`store.py` 降到 ~1,200 行；黄金用例全绿；旧接口响应 diff 为空。
@@ -494,7 +501,7 @@ python -m venv .venv
 .venv/Scripts/python -m pip install -U pip
 .venv/Scripts/pip install -e ".[imaging,api,dev]" numpy
 .venv/Scripts/python -m pytest -q 2>&1 | tail -30
-cd fnos-apps/spatial_album/frontend && npm ci && npm run build
+cd apps/album/frontend && npm ci && npm run build
 ```
 
 ### T0-03 现场核对（20 分钟，只读）

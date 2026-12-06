@@ -15,13 +15,13 @@
 
 因 Windows（AMD ROCm）与 macOS（Apple Silicon MPS）在 PyTorch 驱动栈、内存释放与渲染依赖上存在差异，项目已分别提供独立目录：
 
-* **macOS（Mac mini M4 / MPS）**：见 [platforms/macos-m4/README.md](../platforms/macos-m4/README.md)
+* **macOS（Mac mini M4 / MPS）**：见 [platforms/macos-m4/README.md](../apps/studio3d/platforms/macos-m4/README.md)
   ```bash
   bash ./platforms/macos-m4/setup_macos.sh
   ~/spatial-3d-lab/.venv/bin/python ./platforms/macos-m4/run_sharp_mps.py \
     -i ./samples/mug.jpg -o ./outputs/mac-m4/mug -c ./models/sharp_2572gikvuh.pt
   ```
-* **Windows（9800X3D + RX 9070 XT ROCm）**：见 [platforms/windows-rocm/README.md](../platforms/windows-rocm/README.md)
+* **Windows（9800X3D + RX 9070 XT ROCm）**：见 [platforms/windows-rocm/README.md](../apps/studio3d/platforms/windows-rocm/README.md)
   ```powershell
   .\platforms\windows-rocm\setup_rocm.ps1
   python .\platforms\windows-rocm\run_sharp_rocm.py `

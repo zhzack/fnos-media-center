@@ -66,4 +66,4 @@
 | `scripts/check_doc_links.py` | 检查 Markdown 相对链接（跳过代码块与 http 链接） |
 | `scripts/check_schema_registry.py` | 新增 `CREATE TABLE` 必须登记归属，否则 CI 失败 |
 | `scripts/deploy_studio3d.py --check` | 8765 源码同步的只读比对 |
-| `fnos-apps/spatial_album/scripts/deploy.py --check-only` | 8810 模块枚举与远端导入自检 |
+| `apps/album/scripts/deploy.py --check-only` | 8810 模块枚举与远端导入自检 |

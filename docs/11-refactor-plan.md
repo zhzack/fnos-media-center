@@ -3,6 +3,9 @@
 > **已归档（2026-12-06）**：本文件的批次划分已被 `docs/飞牛NAS媒体中心_整体架构调整与全量整改实施计划_V2.1.md` 取代。
 > 保留原因：B0–B9 的任务级细节（文件 / 改法 / 验证 / 回滚）仍可作执行参考；但**结构方案与顺序以 V2.1 为准**。
 > 已知偏差：本文件把「纯搬迁」与「内部重排」合进 B1，且未覆盖 8765 的第三份源码副本与 venv 耦合。
+> **路径说明**：文中 `fnos-apps/spatial_album`、`src/spatial_lab`、`viewer/` 等是搬迁前的位置。
+> M7a 已完成搬迁（`apps/album`、`apps/studio3d/src/spatial_lab`、`apps/studio3d/viewer`），
+> 本文路径按原样保留，换算见 [`docs/14`](./14-deploy-runbook.md) §1。
 
 > 依据 [`docs/10-architecture-audit-2026-12.md`](./10-architecture-audit-2026-12.md)。
 > rev.1 把仓库当成「3D Lab 带两个附属应用」来排，与你的定位相反。rev.2 先定结构，再定重构。

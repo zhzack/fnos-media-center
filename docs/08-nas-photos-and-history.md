@@ -2,7 +2,7 @@
 
 > **状态：当前仍在运行的旧路径，计划在 M4 收口为适配层。**
 > 本文描述的是 8765 侧**直连 NAS** 的实现（SMB 直读、SSH 拉 `photo.db`、`/api/nas/*` 11 个端点）。
-> 文档认可的集成方式其实是相册的 HTTP API（`src/spatial_lab/album_client.py` → `:8810/api/v1/*`），
+> 文档认可的集成方式其实是相册的 HTTP API（`apps/studio3d/src/spatial_lab/album_client.py` → `:8810/api/v1/*`），
 > 两条路径目前并行、各自维护一份索引（见 `docs/09` §1.1）。
 > 新代码不要再往这里加直连逻辑；M4 会保留 URL、替换实现，新旧结果逐字段对比后再下线。
 
@@ -10,12 +10,12 @@
 
 为了直接从 **飞牛 NAS（fnOS `trim.photos`）** 挑照片并管理每次不同方案生成的 3D 产物，项目新增了三层结构：
 
-1. **NAS 照片访问层（`src/spatial_lab/nas_photos.py`）**：
+1. **NAS 照片访问层（`apps/studio3d/src/spatial_lab/nas_photos.py`）**：
    - **SMB / 本机挂载目录直读**：支持配置飞牛共享目录（如 Windows SMB UNC 路径 `\\<NAS_IP>\外接存储-...\photo` 或 `\\<NAS_IP>\Photos`），直接安全浏览子文件夹、搜索、分页，并按需生成轻量级 JPEG 缩略图缓存到 `outputs/catalog/nas_thumbs/`。
    - **飞牛相册只读索引（`nas_album_index.db`）**：支持从飞牛 `trim.photos` 的 `photo.db` 提取只读元数据快照（`user_album`、`photo`、`album_user_photo`），在无 SpatiaLite 扩展的 Windows 环境下按相册（如「猫咪」「Screenshots」「相机」等）和拍摄日期秒级筛选，再通过 `nas_prefix -> local_path` 前缀映射定位原图。
    - **苹果 iPhone HEIC 自动转码**：若 NAS 照片为 `.heic`/`.heif`，送入推理任务前会自动利用 `pillow-heif` 保留 EXIF（含方向与焦距）转为 `.jpg`。
 
-2. **源图片 ↔ 方案 ↔ 产物关系库（`src/spatial_lab/catalog.py`）**：
+2. **源图片 ↔ 方案 ↔ 产物关系库（`apps/studio3d/src/spatial_lab/catalog.py`）**：
    - 持久化存储于 `outputs/catalog/history.db`（SQLite WAL），核心表结构为：
      - `sources`：每张源照片的全局唯一标识 `source_id`（`src_<sha256前16位>`）、来源类型（`nas_photos` / `upload` / `sample`）、原始路径或相册名、分辨率、相机型号、缓存缩略图与复用原图。
      - `generations`：每次生成任务（请求方案 `requested_method`、实际执行方案 `resolved_method`、状态、耗时/显存/点云指标、用户备注 `notes`、标签 `tags`、置顶 `pinned`）。

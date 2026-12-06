@@ -15,19 +15,38 @@
 | 进程 | `cmd/main` → `python -m spatial_album.app` | `run_studio3d.sh` → `python -m spatial_lab.api_app` | `python3 web_app.py --port 8090` |
 | 解释器 | `/vol1/@appdata/spatial_album/.venv/bin/python` | **同一个 venv（借用）** | `/usr/bin/python3`（系统） |
 | 启动/重启 | `appcenter-cli stop/start spatial_album` | `systemctl restart spatial-3d-lab` | `systemctl restart fnos-media-hub` |
-| 部署脚本 | `fnos-apps/spatial_album/scripts/deploy.py` | `scripts/deploy_studio3d.py` | **无**（见 §4） |
+| 部署脚本 | `apps/album/scripts/deploy.py` | `scripts/deploy_studio3d.py` | **无**（见 §4） |
 | 校验 | `/api/v1/health` 的 `version` + 首页资源 200 | `/api/health` 的 `python`/`viewer_index` + 首页 md5 | 首页 200 + 日志 |
 | 回滚 | 重跑旧版本（`git checkout` 后 `--bump none`） | `deploy_studio3d.py --rollback` | 手工覆盖回去 |
 
 三个服务都需要 root 才能重启，而 `b1ue` 的 `sudo` 需要密码。两个部署脚本因此走
 `docker run --privileged -v /:/host ... chroot /host`（`b1ue` 在 `docker` 组，等价 root）。
 
+### 1.1 仓库路径映射（M7a 之后）
+
+**NAS 上的绝对路径一个都没变**（`/vol1/@appcenter/spatial_album`、`/vol1/@appdata/spatial-3d-lab/src`、
+`/vol1/1000/tools/media-organizer`）。变的是**仓库内**的位置：
+
+| 搬迁前（M7a 之前） | 现在 |
+|---|---|
+| `fnos-apps/spatial_album/` | `apps/album/` |
+| `fnos-apps/fnos_hub/` | `apps/hub/` |
+| `src/spatial_lab/` | `apps/studio3d/src/spatial_lab/` |
+| `viewer/` | `apps/studio3d/viewer/` |
+| `platforms/` | `apps/studio3d/platforms/` |
+
+`scripts/`、`services/`、`packages/`、`docs/` 没动。
+
+`docs/10`–`docs/13` 与 V2.0 原件里的路径是**搬迁前的记录**（审计证据、实测输出），按原样保留，
+读的时候按上表换算。`deploy_studio3d.py` 的同步清单也依赖这张表：仓库内源在 `apps/studio3d/` 下，
+但归档落点仍是远端的 `src/` + `packages/` + `viewer/`——**仓库结构不透传到 NAS**。
+
 ## 2. 相册 8810：`deploy.py`
 
 ```bash
-python fnos-apps/spatial_album/scripts/deploy.py --check-only   # 只读：枚举模块、比对远端、试导入
-python fnos-apps/spatial_album/scripts/deploy.py                # 版本+1 → 构建 → 上传 → 重启 → 校验
-python fnos-apps/spatial_album/scripts/deploy.py --bump none    # 不改版本号，只重新部署
+python apps/album/scripts/deploy.py --check-only   # 只读：枚举模块、比对远端、试导入
+python apps/album/scripts/deploy.py                # 版本+1 → 构建 → 上传 → 重启 → 校验
+python apps/album/scripts/deploy.py --bump none    # 不改版本号，只重新部署
 ```
 
 一次完整部署做这些事：
@@ -42,7 +61,7 @@ python fnos-apps/spatial_album/scripts/deploy.py --bump none    # 不改版本�
 改动要点（T0-06）：
 
 - 模块清单由 `SERVER_PY` 白名单改为 `local_modules()` 目录枚举。旧行为最坏的情况不是报错，而是**新增模块漏登记时上传显示成功、远端仍是旧文件**。
-- 仓库根由 `APP_DIR.parents[1]` 改为 `lab_root()` 向上查找 `pyproject.toml` + `fnos-apps`。`parents[N]` 把目录层数当契约，包一挪（`fnos-apps/spatial_album` → `apps/album`）就静默指错。
+- 仓库根由 `APP_DIR.parents[1]` 改为 `lab_root()` 向上查找 `pyproject.toml` + `AGENTS.md`。`parents[N]` 把目录层数当契约，包一挪就静默指错——M7a 把 `fnos-apps/spatial_album` 搬到 `apps/album` 时层数恰好没变（都是 2 层），属于运气，不是设计。
 - `index.html` 响应带 `Cache-Control: no-store`（`app.py`）。否则部署换了 hash、删了旧 chunk，浏览器仍拿旧页面去请求已删除的 bundle。
 
 ## 3. 3D 工作台 8765：`deploy_studio3d.py`
@@ -55,7 +74,7 @@ python scripts/deploy_studio3d.py --install-unit   # 同时安装自检脚本与
 python scripts/deploy_studio3d.py --rollback       # 回到最近一次备份
 ```
 
-同步范围是 `src/spatial_lab/` 与 `viewer/`（目录里有什么传什么，跳过 `__pycache__`）。
+同步范围是 `apps/studio3d/src/spatial_lab/` 与 `viewer/`（目录里有什么传什么，跳过 `__pycache__`）。
 每次部署前把远端 `src/` 与 `viewer/` 复制到 `/vol1/@appdata/spatial-3d-lab/.deploy-backup/<时间戳>/`，
 上传后逐文件比对 md5，最后请求首页并与本地 `viewer/index.html` 比对内容——**md5 一致只证明文件到了，
 首页比对才证明服务真的在跑这一版**。
@@ -66,7 +85,7 @@ python scripts/deploy_studio3d.py --rollback       # 回到最近一次备份
 
 | 情况 | 日志 | 退出码 |
 |---|---|---|
-| `src/spatial_lab` 不存在 | `FATAL 源码目录不存在…修复：deploy_studio3d.py` | 78 |
+| `apps/studio3d/src/spatial_lab` 不存在 | `FATAL 源码目录不存在…修复：deploy_studio3d.py` | 78 |
 | 解释器不存在/不可执行 | `FATAL 解释器不可执行…8765 借用相册应用的 venv` | 78 |
 | `import spatial_lab.api_app` 失败 | `FATAL 模块导入失败` + 原始 traceback | 78 |
 | `viewer/index.html` 缺失 | `WARN 缺少…首页会 404，API 仍可用` | 继续启动 |

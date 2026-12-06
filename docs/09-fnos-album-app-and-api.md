@@ -1,6 +1,6 @@
 # 飞牛独立「空间相册」fnOS App 与纯 API 解耦架构说明
 
-为了实现 **相册管理归 NAS（飞牛端）**、**3D 生成/运镜剪辑归工作站工具（Windows / Mac）** 的清晰分层，本项目在 [`fnos-apps/spatial_album/`](../fnos-apps/spatial_album/) 实现了可打包安装为飞牛原生 `.fpk` 的独立桌面应用 **「空间相册 (`spatial_album`)」**，同时让 `spatial-3d-lab` 彻底改为仅通过 HTTP REST API 与该相册交互。
+为了实现 **相册管理归 NAS（飞牛端）**、**3D 生成/运镜剪辑归工作站工具（Windows / Mac）** 的清晰分层，本项目在 [`apps/album/`](../apps/album/) 实现了可打包安装为飞牛原生 `.fpk` 的独立桌面应用 **「空间相册 (`spatial_album`)」**，同时让 `spatial-3d-lab` 彻底改为仅通过 HTTP REST API 与该相册交互。
 
 ---
 
@@ -8,7 +8,7 @@
 
 > ⚠️ **下面这张图是设计意图，不是当前的运行时事实。**
 > 实测（2026-12-06）发现两处偏差：① 8765 **并不在** Win/Mac 上跑，它就在这台 NAS 上；
-> ② 「不再直接挂载或操作 NAS SMB 文件」**尚未成立**——`src/spatial_lab/nas_photos.py`
+> ② 「不再直接挂载或操作 NAS SMB 文件」**尚未成立**——`apps/studio3d/src/spatial_lab/nas_photos.py`
 > 仍在 SMB 直读与 SSH 拉库，`api_app.py` 仍对外暴露 11 个 `/api/nas/*`。
 > 真实拓扑见 §1.1，收口计划见 V2.1 的 M4。
 
@@ -61,8 +61,8 @@
 
 | 路径 | 入口 | 事实来源 | 状态 |
 |---|---|---|---|
-| A（文档认可） | `src/spatial_lab/album_client.py` → `:8810/api/v1/*` | 相册索引 | 零测试覆盖，M4 前先补契约测试 |
-| B（仍在用） | `src/spatial_lab/nas_photos.py` → SMB 直读 / 飞牛 `photo.db` / SSH | NAS 文件系统 | 1,422 行，`/api/nas/*` 11 个端点仍在服务 |
+| A（文档认可） | `apps/studio3d/src/spatial_lab/album_client.py` → `:8810/api/v1/*` | 相册索引 | 零测试覆盖，M4 前先补契约测试 |
+| B（仍在用） | `apps/studio3d/src/spatial_lab/nas_photos.py` → SMB 直读 / 飞牛 `photo.db` / SSH | NAS 文件系统 | 1,422 行，`/api/nas/*` 11 个端点仍在服务 |
 
 `viewer/index.html` 有 8 处 `fetch('/api/nas/...')` 撑起飞牛相册面板，所以 B 不能直接删；
 M4 的做法是**保留 URL、替换实现**（Adapter），新旧结果逐字段对比后再下线直连代码。
@@ -119,7 +119,7 @@ M4 的做法是**保留 URL、替换实现**（Adapter），新旧结果逐字�
 也可以通过环境变量覆盖：`SPATIAL_LAB_ALBUM_API=http://192.168.68.146:8810`。
 
 配置后：
-- 所有相册浏览、时间线、缩略图和原图拉取均通过 [`RemoteAlbumClient`](../src/spatial_lab/album_client.py) 经 HTTP 完成；
+- 所有相册浏览、时间线、缩略图和原图拉取均通过 [`RemoteAlbumClient`](../apps/studio3d/src/spatial_lab/album_client.py) 经 HTTP 完成；
 - 从相册选中照片生成 3D 高斯模型、或对当前 `.ply` 做非破坏性运镜剪辑导出 `.mp4`/`.gif` 时，完成后会自动通过 `POST /api/v1/artifacts` 归档回飞牛空间相册；
 - 「历史映射」与「作品相册」面板会显示 `☁️ 已归档`，也可随时点击 `☁️ 存相册` 手动补传。
 
@@ -128,13 +128,13 @@ M4 的做法是**保留 URL、替换实现**（Adapter），新旧结果逐字�
 ## 5. 打包与部署 `.fpk` 到飞牛 NAS
 
 ```bash
-# 在飞牛 NAS 上的 fnos-apps/spatial_album 目录执行：
+# 在应用包目录（apps/album）执行，需飞牛打包环境（fnpack）：
 fnpack build
 sudo appcenter-cli install-fpk spatial_album.fpk
 sudo appcenter-cli list
 ```
 
-服务源码与图标、权限清单、安装脚本均位于 [`fnos-apps/spatial_album/`](../fnos-apps/spatial_album/)，持久化数据（SQLite 数据库、缩略图缓存、回传产物和回收站）保存在 `/vol1/@appdata/spatial_album/`，升级重装 `.fpk` 时不会丢失图库索引与产物。
+服务源码与图标、权限清单、安装脚本均位于 [`apps/album/`](../apps/album/)，持久化数据（SQLite 数据库、缩略图缓存、回传产物和回收站）保存在 `/vol1/@appdata/spatial_album/`，升级重装 `.fpk` 时不会丢失图库索引与产物。
 
 ## 6. 从工作站快速更新前端（只改 Vue 时无需重新打包 `.fpk`）
 
@@ -143,8 +143,8 @@ NAS 上的实际代码目录是 `/vol1/@appcenter/spatial_album/`，前端静态
 因此只改前端时可以直接构建后覆盖静态文件，无需 `fnpack build` 和 `appcenter-cli install-fpk`。
 
 ```bash
-# 1. 本地构建（产物写入 fnos-apps/spatial_album/app/server/spatial_album/static/）
-cd fnos-apps/spatial_album/frontend
+# 1. 本地构建（产物写入 apps/album/app/server/spatial_album/static/）
+cd apps/album/frontend
 npm run build
 
 # 2. 备份 NAS 上的入口文件（可选但建议）
@@ -152,9 +152,9 @@ ssh <user>@<nas-ip> 'cd /vol1/@appcenter/spatial_album/server/spatial_album/stat
   cp -p index.html "index.html.bak.$(date +%Y%m%d%H%M%S)"'
 
 # 3. 上传 index.html 与构建生成的新 hash 资源
-scp fnos-apps/spatial_album/app/server/spatial_album/static/index.html \
-    fnos-apps/spatial_album/app/server/spatial_album/static/assets/<新hash>.js \
-    fnos-apps/spatial_album/app/server/spatial_album/static/assets/<新hash>.css \
+scp apps/album/app/server/spatial_album/static/index.html \
+    apps/album/app/server/spatial_album/static/assets/<新hash>.js \
+    apps/album/app/server/spatial_album/static/assets/<新hash>.css \
     <user>@<nas-ip>:/vol1/@appcenter/spatial_album/server/spatial_album/static/
 
 # 4. 把 JS/CSS 移入 assets 子目录
@@ -213,7 +213,7 @@ docker run --rm --privileged --pid=host -v /:/host alpine:3.19 \
 （FastAPI + `/api/v1/health`）和 `frontend/package.json`：
 
 ```bash
-cd fnos-apps/spatial_album
+cd apps/album
 python scripts/deploy.py                    # patch 版本 +1 → 构建 → 上传 → appcenter 重启 → 校验
 python scripts/deploy.py --bump minor       # minor +1
 python scripts/deploy.py --bump none        # 版本不变，重新发布
