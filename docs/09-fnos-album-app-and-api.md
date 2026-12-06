@@ -86,3 +86,112 @@ sudo appcenter-cli list
 ```
 
 服务源码与图标、权限清单、安装脚本均位于 [`fnos-apps/spatial_album/`](../fnos-apps/spatial_album/)，持久化数据（SQLite 数据库、缩略图缓存、回传产物和回收站）保存在 `/vol1/@appdata/spatial_album/`，升级重装 `.fpk` 时不会丢失图库索引与产物。
+
+## 6. 从工作站快速更新前端（只改 Vue 时无需重新打包 `.fpk`）
+
+NAS 上的实际代码目录是 `/vol1/@appcenter/spatial_album/`，前端静态资源位于
+`/vol1/@appcenter/spatial_album/server/spatial_album/static/`。该目录对配置中的 SSH 账号可写，
+因此只改前端时可以直接构建后覆盖静态文件，无需 `fnpack build` 和 `appcenter-cli install-fpk`。
+
+```bash
+# 1. 本地构建（产物写入 fnos-apps/spatial_album/app/server/spatial_album/static/）
+cd fnos-apps/spatial_album/frontend
+npm run build
+
+# 2. 备份 NAS 上的入口文件（可选但建议）
+ssh <user>@<nas-ip> 'cd /vol1/@appcenter/spatial_album/server/spatial_album/static && \
+  cp -p index.html "index.html.bak.$(date +%Y%m%d%H%M%S)"'
+
+# 3. 上传 index.html 与构建生成的新 hash 资源
+scp fnos-apps/spatial_album/app/server/spatial_album/static/index.html \
+    fnos-apps/spatial_album/app/server/spatial_album/static/assets/<新hash>.js \
+    fnos-apps/spatial_album/app/server/spatial_album/static/assets/<新hash>.css \
+    <user>@<nas-ip>:/vol1/@appcenter/spatial_album/server/spatial_album/static/
+
+# 4. 把 JS/CSS 移入 assets 子目录
+ssh <user>@<nas-ip> 'cd /vol1/@appcenter/spatial_album/server/spatial_album/static && \
+  mv <新hash>.js <新hash>.css assets/'
+
+# 5. 验证（index.html 是每次请求实时读取，无需重启服务）
+curl -s http://<nas-ip>:8810/ | grep -o 'assets/[^"]*'
+curl -s -o /dev/null -w '%{http_code}\n' http://<nas-ip>:8810/assets/<新hash>.js
+```
+
+SSH 地址与账号保存在 `outputs/catalog/nas_config.json`（`ssh_host` / `ssh_user`），密码不入库；
+工作站已配置免密 SSH 密钥时可直接连接。若改了 Python 后端代码，则仍需走 `.fpk` 打包安装流程。
+
+## 7. 应用生命周期：一律走 appcenter
+
+两个 Web 入口都是飞牛应用中心注册的应用，**不要再用 `nohup` 手动拉起**（会与应用中心抢端口，
+`app.pid` 也对不上，典型症状是「代码已替换但行为没变」）。
+
+| 应用 ID | 显示名 | 端口 | 说明 |
+|---|---|---|---|
+| `spatial_album` | 空间相册 | 8810 | 相册本体：API、静态资源、刮削、播放器 |
+| `fnos_hub` | 飞牛总控中心 | 8899 | 外壳，用 `iframe` 内嵌 8810，不做业务 |
+
+```bash
+# 查看与启停（官方流程）
+sudo appcenter-cli list
+sudo appcenter-cli status spatial_album
+sudo appcenter-cli stop  spatial_album && sudo appcenter-cli start spatial_album
+
+# 改了后端 Python（store.py / scraper_and_subs.py / extra_routes.py / app.py）后必须重启应用；
+# 只改前端静态资源（index.html + assets/*.js|css）不需要重启。
+```
+
+运行态体检：
+
+```bash
+ss -lntp | grep -E ':8810|:8899'          # 监听 PID 应等于 /vol1/@appdata/<app>/app.pid
+tail -f /var/log/apps/spatial_album.log    # 应用中心日志
+tail -f /vol1/@appdata/spatial_album/info.log
+```
+
+若当前账号 `sudo` 需要密码但在 `docker` 组，可用一次性特权容器等价 root 执行（不要在容器内常驻进程）：
+
+```bash
+docker run --rm --privileged --pid=host -v /:/host alpine:3.19 \
+  chroot /host /usr/trim/bin/appcenter-cli start spatial_album
+```
+
+`spatial-3d-lab.service`（8765）不属于 fpk 应用，仍是独立 systemd 单元，服务于 3D 工作站，
+与相册无关——排查相册问题时不要重启它。
+
+## 8. 一键部署与开机自启
+
+`VERSION` 是唯一版本号来源，部署脚本会把它同步进 `manifest`、`app/server/spatial_album/app.py`
+（FastAPI + `/api/v1/health`）和 `frontend/package.json`：
+
+```bash
+cd fnos-apps/spatial_album
+python scripts/deploy.py                    # patch 版本 +1 → 构建 → 上传 → appcenter 重启 → 校验
+python scripts/deploy.py --bump minor       # minor +1
+python scripts/deploy.py --bump none        # 版本不变，重新发布
+python scripts/deploy.py --install-autostart # 顺带安装/更新开机自启单元
+```
+
+脚本做的事：
+
+1. 版本号 +1 并同步 4 处（不一致会导致「页面显示旧版本 / 健康检查对不上」）；
+2. `npm run build`（产物直接写入 `app/server/spatial_album/static`）；
+3. 上传 `index.html`、被引用的 `assets/*.js|css`（含 chunk 依赖闭包）与全部后端 `.py`，
+   本地与远端的过期 hash 产物一起清掉，不再产生 `*.bak` 垃圾；
+4. `appcenter-cli stop/start spatial_album`（官方流程，不用 kill / nohup）；
+5. 轮询 `/api/v1/health` 直到 `version` 等于新版本，再逐个校验静态资源可达，任一失败即非 0 退出；
+6. `--install-autostart` 时安装下面的开机自启单元。
+
+开机自启（默认不装，装了才生效）：
+
+```bash
+python scripts/deploy.py --bump none --install-autostart
+```
+
+- `/usr/local/sbin/fnos-apps-autostart`：按 `appcenter-cli start` 依次拉起
+  `spatial_album:8810`、`fnos_hub:8899`；端口已在监听则跳过（幂等），日志 `/var/log/fnos-apps-autostart.log`。
+- `/etc/systemd/system/fnos-apps-autostart.service`：`After=trim_main.service`，`Type=oneshot` +
+  `RemainAfterExit=yes`，`WantedBy=multi-user.target`——与 fnOS 自己的 `system_startup.service` 同一时序段。
+- 验证是否生效：`systemctl stop` 应用后执行 `systemctl start fnos-apps-autostart`，端口应在数秒内恢复。
+
+> 应用中心显示的版本号来自安装包元数据，直接改文件不会变；要让它同步需重新 `fnpack build` +
+> `appcenter-cli install-fpk`。日常判断是否生效以 `/api/v1/health` 的 `version` 为准。
