@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -12,6 +13,7 @@ import shutil
 import sqlite3
 import subprocess
 import threading
+import time
 from urllib.parse import quote
 import uuid
 from typing import Any
@@ -19,6 +21,8 @@ import xml.etree.ElementTree as ET
 
 from spatial_album import migrations
 from spatial_album.thumbs import VIDEO_EXTS
+
+logger = logging.getLogger("spatial_album.movies")
 
 POSTER_NAMES = ("poster.jpg", "poster.jpeg", "poster.png", "folder.jpg", "cover.jpg")
 FANART_NAMES = ("fanart.jpg", "fanart.jpeg", "fanart.png", "backdrop.jpg", "backdrop.png")
@@ -38,7 +42,8 @@ def _parse_nfo(nfo_path: Path) -> dict[str, Any]:
     try:
         tree = ET.parse(nfo_path)
         root = tree.getroot()
-    except Exception:
+    except Exception as exc:
+        logger.warning("Failed parsing NFO %s: %s", nfo_path, exc)
         return {}
 
     def txt(tag: str) -> str:
@@ -218,12 +223,14 @@ class MovieStore:
 
     def rescan(self, library_id: str | None = None, progress_cb: Any = None) -> dict[str, Any]:
         """Scan movie libraries, parse NFO/posters/fanarts, and sync into `movies` table."""
+        t0 = time.monotonic()
         with self._lock, self._connect() as conn:
             if library_id:
                 libs = conn.execute("SELECT * FROM movie_libraries WHERE library_id = ?", (library_id,)).fetchall()
             else:
                 libs = conn.execute("SELECT * FROM movie_libraries").fetchall()
 
+        logger.info("Movie scan started: %d target libraries (library_id=%s)", len(libs), library_id or "all")
         if progress_cb:
             progress_cb(0, max(1, len(libs)), f"准备扫描 {len(libs)} 个影视库...")
 
@@ -359,6 +366,13 @@ class MovieStore:
                     conn.executemany("DELETE FROM movies WHERE movie_id = ?", to_del)
 
             total = conn.execute("SELECT COUNT(*) FROM movies").fetchone()[0]
+        logger.info(
+            "Movie scan finished in %.2fs: libraries=%s upserted=%d total=%d",
+            time.monotonic() - t0,
+            scanned_libs,
+            upserted,
+            int(total),
+        )
         return {"scanned_libraries": scanned_libs, "upserted": upserted, "total_movies": int(total)}
 
     def _row_to_movie(self, r: sqlite3.Row) -> dict[str, Any]:

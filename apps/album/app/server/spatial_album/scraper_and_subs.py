@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import html as html_lib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -14,6 +15,8 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
+
+logger = logging.getLogger("spatial_album.scraper")
 
 from media_clients.tmdb import (
     TMDB_IMAGE_BASE_ORIGINAL as TMDB_ORIGINAL,
@@ -219,8 +222,10 @@ def _http_download(url: str, dst: Path, *, config: ScraperConfig | None = None) 
                 if r.status_code == 200 and len(r.content) > 1024:
                     dst.write_bytes(r.content)
                     return True
-        except Exception:
+        except Exception as exc:
+            logger.debug("Download failed via proxy=%s url=%s: %s", proxy or "direct", url, exc)
             continue
+    logger.warning("Artwork download failed after retries: %s", url)
     return False
 
 
@@ -726,10 +731,11 @@ def search_network_candidates(
     candidates: list[dict[str, Any]] = []
     with ThreadPoolExecutor(max_workers=min(7, max(1, len(tasks)))) as pool:
         futs = [(name, pool.submit(fn)) for name, fn in tasks]
-        for _, fut in futs:
+        for tname, fut in futs:
             try:
                 candidates.extend(fut.result(timeout=7.5))
-            except Exception:
+            except Exception as exc:
+                logger.warning("Scraper provider %s failed for query=%r: %s", tname, raw_q, exc)
                 continue
 
     # If Douban returned standard title and TMDB missed Chinese slang, enrich top Douban entry via TMDB
@@ -751,6 +757,7 @@ def search_network_candidates(
 
     if detected_year and not explicit_year:
         unique.sort(key=lambda c: 0 if c.get("year") == detected_year else 1)
+    logger.info("Scrape search query=%r source=%s hint=%s -> %d candidates", raw_q, source, hint, len(unique[:24]))
     return unique[:24]
 
 
@@ -823,6 +830,14 @@ def apply_candidate_to_folder(
         include_extended=False,
     )
     nfo_file.write_bytes(xml_bytes)
+    logger.info(
+        "Applied scrape metadata title=%r source=%s nfo=%s poster=%s fanart=%s",
+        meta.get("title") or stem,
+        candidate.get("source"),
+        nfo_file.name,
+        poster_file.is_file(),
+        fanart_file.is_file(),
+    )
 
     return {
         "title": meta.get("title") or stem,

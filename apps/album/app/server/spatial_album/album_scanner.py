@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import fnmatch
+import logging
 import os
 import re
 import sqlite3
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -13,6 +15,8 @@ from typing import Any, Callable
 from media_core.dates import format_date_label, format_month_label, normalize_photo_date
 from spatial_album.album_mounts import IGNORED_DIR_NAMES
 from spatial_album.thumbs import IMAGE_EXTS, LIVE_VIDEO_EXTS, RAW_EXTS, VIDEO_EXTS, probe_image_exif_summary, probe_video_summary
+
+logger = logging.getLogger("spatial_album.scanner")
 
 ALL_MEDIA_EXTS = IMAGE_EXTS | RAW_EXTS | VIDEO_EXTS
 
@@ -54,8 +58,8 @@ def load_trim_metadata_lookup(store: Any) -> tuple[dict[str, dict[str, Any]], li
         ):
             album_links.append((int(r["album_id"]), str(r["file_path"])))
         src.close()
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Failed reading trim.photos DB %s: %s", db_file, exc)
     return meta_by_path, trim_albums, album_links
 
 
@@ -127,11 +131,13 @@ def rescan_libraries(
     progress_cb: Callable[[int, int, str], None] | None = None,
 ) -> dict[str, Any]:
     """Walk enabled libraries without holding DB lock, then commit snapshot fast."""
+    t0 = time.monotonic()
     cfg = store.get_settings()
     skip_movie_libs = bool(cfg.get("auto_skip_movie_libs", True))
     exclude_globs = [g.strip() for g in str(cfg.get("album_exclude_globs") or "").split(",") if g.strip()]
 
     libs = [lib for lib in store.list_libraries() if lib["enabled"] and lib["exists"]]
+    logger.info("Album scan started: %d enabled libraries (import_trim=%s, probe_exif=%s)", len(libs), import_trim_metadata, probe_exif_for_new)
     if progress_cb:
         progress_cb(0, max(1, len(libs)), f"准备扫描 {len(libs)} 个相册图库...")
     meta_by_path, trim_albums, album_links = (
@@ -373,6 +379,17 @@ def rescan_libraries(
             "SELECT COUNT(*) FROM photos WHERE trashed = 0 AND has_live_photo = 1"
         ).fetchone()[0]
 
+    elapsed = time.monotonic() - t0
+    logger.info(
+        "Album scan finished in %.2fs: added=%d updated=%d pruned=%d active=%d paired_raw=%d live=%d",
+        elapsed,
+        len(to_insert),
+        len(to_update),
+        len(to_prune),
+        int(total_active),
+        int(hidden_raw),
+        int(live_pairs),
+    )
     return {
         "scanned_at": now,
         "added": len(to_insert),

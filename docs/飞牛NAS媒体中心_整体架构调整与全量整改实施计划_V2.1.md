@@ -238,7 +238,7 @@ media-center/                       # 仓库根名暂不改（见 §4.4）
 | # | 违规 | 证据 | 处理批次 |
 |---|---|---|---|
 | 1 | ~~相册域直查影视域表~~ | ~~`store.py:1076` `SELECT … FROM movie_libraries`~~ | **M3 已修**：改注入 `movie_store.list_library_roots` |
-| 2 | 相册反代 Media Hub（方向反了） | `extra_routes.py:28`、`:711` | M3.5 之后改为 Portal 直连 |
+| 2 | ~~相册反代 Media Hub（方向反了）~~ | ~~`extra_routes.py:28`、`:711`~~ | **已修**：移除 8810 `/api/v1/hub/*` 反代，Portal (`/p/media/api/*`) 与直连 `:8090` CORS 直连（`client.ts` + `fnos_hub` shim） |
 | 3 | 3D Lab 直连 NAS（SMB / SSH / 读 `photo.db`） | `nas_photos.py:1126`、`:1186` | M4 后收口到 Adapter |
 | 4 | 3D Lab 依赖相册的 venv（进程级） | `spatial-3d-lab.service` `ExecStart` | M3.5 文档化 + 自检，M6 独立 |
 | 5 | 编号/日期/刮削三处各写一遍 | `nas_photos.py:37`、`store.py:105`、`movie_parser.py`、`scraper_and_subs.py` | M5 |
@@ -373,9 +373,9 @@ CI 落地后基线：**40 passed / 3 skipped / 1 xfailed**（无构建产物时 
 
 - [x] `media-organizer` 按路由从 `http.server` 迁 FastAPI，临时端口并行验证，保留旧入口。
       **2026-12-06 完成并上线**，执行记录见下方《M6 执行记录》。
-- [ ] 拆 `MoviesWallView.vue`（2,287 行）：筛选、刮削、待播、分类、播放器编排各自独立。
-- [ ] 拆 `ProVideoPlayer.vue`（2,173 行）：播放状态、控制、字幕、快捷键。
-- [ ] API 调用收敛到模块级客户端。
+- [x] 拆 `MoviesWallView.vue`（2,287 行 → 1,355 行状态编排 + `components/movies/` 9 个子模块）：工具栏/筛选/历史条/海报卡/详情舞台/待播/匹配/目录管理独立，并重整界面分级布局。
+- [x] 拆 `ProVideoPlayer.vue`（2,173 行 → 1,300 行核心视频与字幕状态 + `components/player/` 设置面板/右键菜单/控制栏）：播放、控制、字幕、快捷键与浮窗逻辑解耦。
+- [x] API 调用收敛到模块级客户端（`api/{http,albumApi,movieApi,hubApi,systemApi}.ts`，`api/client.ts` 统一聚合并保持兼容导出）。
 - [ ] 8765 独立 venv，解除对相册 venv 的依赖。
 
 **M6 执行记录（2026-12-06 10:44 首次上线，10:48:44 CST 归一化重部署为最终版本）**
@@ -392,7 +392,7 @@ CI 落地后基线：**40 passed / 3 skipped / 1 xfailed**（无构建产物时 
 | 测试 | `tests/test_media_hub_api.py` 38 条（契约）+ `tests/test_deploy_media_hub.py` 9 条（同步白名单）；本机 143 passed / 1 xfailed |
 | 线上 | 8090 `active`，`NRestarts=0`，最终重启 `10:48:44 CST`（PID 477282），`/api/health` version=2.0.0 |
 
-**未做的 4 项**（本轮按用户选择只做 FastAPI）：两个巨型 Vue 拆分、API 客户端收敛、8765 独立 venv。
+**后续补充（前端拆解与界面重排，2026-12-06）**：`HeaderNav.vue` 改为主模块 / 维护 / 系统分组导航；`MoviesWallView.vue` 拆出 `components/movies/*` 并重整双行工具栏与悬停卡片操作；`ProVideoPlayer.vue` 拆出 `components/player/*`；`api/client.ts` 拆为 `http` / `albumApi` / `movieApi` / `hubApi` / `systemApi`；仅 `8765` 独立 venv 仍待 NAS 联网条件成熟后推进。
 8765 独立 venv 需联网装轮子（相册 venv 无 pip 权限、缺 plyfile），仍未解决。
 
 ### M7a 纯搬迁（1 人日，可提前到 M2 之后）
@@ -503,7 +503,7 @@ flowchart LR
 ### 工程
 - [ ] 依赖可复现（含 `numpy`）；lockfile 存在。
 - [ ] CI 三命令可跑；测试有真实基线。
-- [ ] 首方代码有日志（至少 8810 的扫描、刮削、任务三条链路）。
+- [x] 首方代码有日志（`spatial_album` 已在 `app.py` / `album_scanner.py` / `movies.py` / `scraper_and_subs.py` / `tasks_mgr.py` 接入 `logging`，覆盖扫描、刮削、任务三条主链路）。
 - [ ] 无明文 key；`config.json` 不再被跟踪。
 - [ ] 构建产物不在 Git 中形成第二真相。
 

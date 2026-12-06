@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import logging
 from pathlib import Path
 import sqlite3
 import threading
@@ -12,6 +13,8 @@ from typing import Any, Callable
 import uuid
 
 from spatial_album import migrations
+
+logger = logging.getLogger("spatial_album.tasks")
 
 
 def _utc_now() -> str:
@@ -99,6 +102,7 @@ class TaskManager:
                     """,
                     (task_id, kind, title, initial_step, total, json.dumps([f"[{now[11:19]}] {initial_step}"], ensure_ascii=False), now, now),
                 )
+        logger.info("Task submitted: id=%s kind=%s title=%r total=%d", task_id, kind, title, total)
 
         def runner() -> None:
             ctx = TaskContext(self, task_id)
@@ -106,6 +110,7 @@ class TaskManager:
                 res = fn(ctx) or {}
                 end_now = _utc_now()
                 final_status = "cancelled" if ev.is_set() else "done"
+                logger.info("Task %s finished: id=%s kind=%s", final_status, task_id, kind)
                 with self._lock, self._connect() as conn:
                     row = conn.execute("SELECT processed, total, logs_json FROM app_tasks WHERE task_id = ?", (task_id,)).fetchone()
                     logs = json.loads(row["logs_json"] or "[]") if row else []
@@ -135,6 +140,7 @@ class TaskManager:
             except Exception as exc:
                 err_now = _utc_now()
                 tb = traceback.format_exc().splitlines()[-1]
+                logger.exception("Task failed: id=%s kind=%s title=%r", task_id, kind, title)
                 with self._lock, self._connect() as conn:
                     row = conn.execute("SELECT logs_json FROM app_tasks WHERE task_id = ?", (task_id,)).fetchone()
                     logs = json.loads(row["logs_json"] or "[]") if row else []
@@ -192,6 +198,7 @@ class TaskManager:
         ev = self._cancel_flags.get(task_id)
         if ev:
             ev.set()
+            logger.info("Task cancellation requested: id=%s", task_id)
             self._update_progress(task_id, step="正在请求取消...", log="收到取消请求")
             return True
         return False

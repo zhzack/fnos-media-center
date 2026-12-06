@@ -9,22 +9,53 @@ body {
   min-height: 100vh;
 }
 
-header {
+header, .app-header {
   position: sticky; top: 0; z-index: var(--ui-z-header);
   background: rgba(9, 13, 20, 0.94);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
   padding: 10px 18px;
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
 }
 
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+.header-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; white-space: nowrap; }
 .pill {
   font-size: 11px; padding: 2px 8px; border-radius: 999px;
   background: var(--surface2); border: 1px solid var(--border); color: var(--muted);
 }
 
-nav { display: flex; gap: 6px; flex-wrap: wrap; }
+.header-nav {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+.nav-group {
+  display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
+  padding: 3px; border-radius: 10px;
+  background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(148, 163, 184, 0.16);
+}
+.nav-group button {
+  border-color: transparent; background: transparent; padding: 5px 10px; font-size: 12.5px;
+  display: inline-flex; align-items: center; gap: 5px; border-radius: 8px;
+}
+.nav-group button:hover {
+  background: rgba(56, 189, 248, 0.1); border-color: rgba(56, 189, 248, 0.25);
+}
+.nav-group button.active {
+  background: rgba(56, 189, 248, 0.22); border-color: rgba(56, 189, 248, 0.5); color: #fff; font-weight: 600;
+}
+.nav-divider {
+  width: 1px; height: 22px; background: rgba(148, 163, 184, 0.22); flex-shrink: 0;
+}
+.nav-badge {
+  font-size: 10px; font-weight: 700; line-height: 1.2;
+  padding: 1px 6px; border-radius: 999px;
+  background: rgba(56, 189, 248, 0.18); color: var(--ui-accent-soft);
+}
+.nav-badge.warn { background: rgba(245, 158, 11, 0.2); color: var(--ui-warn-soft); }
+.nav-badge.pulse { background: rgba(16, 185, 129, 0.24); color: var(--ui-ok-soft); }
+@media (max-width: 1120px) {
+  .nav-divider { display: none; }
+}
 button, select, input:not([type="range"]) {
   font-family: inherit; font-size: 13px;
   background: var(--surface); color: var(--text);

@@ -4,6 +4,10 @@ import { api } from '../api/client';
 import type { SubtitleTrack } from '../types';
 import { useToast } from '../composables/useToast';
 import { useSettings } from '../composables/useSettings';
+import PlayerContextMenu from './player/PlayerContextMenu.vue';
+import PlayerControlBar from './player/PlayerControlBar.vue';
+import PlayerSettingsPanel, { type PlayerSettingsTab } from './player/PlayerSettingsPanel.vue';
+import { formatSec } from './player/playerUtils';
 
 const { showToast } = useToast();
 const { appSettings } = useSettings();
@@ -44,8 +48,8 @@ const emit = defineEmits<{
 const rootRef = ref<HTMLDivElement | null>(null);
 const videoRef = ref<HTMLVideoElement | null>(null);
 const trackRef = ref<HTMLTrackElement | null>(null);
-const progressWrapRef = ref<HTMLDivElement | null>(null);
-const contextMenuRef = ref<HTMLElement | null>(null);
+const controlBarRef = ref<InstanceType<typeof PlayerControlBar> | null>(null);
+const contextMenuRef = ref<InstanceType<typeof PlayerContextMenu> | null>(null);
 const subtitleFileInput = ref<HTMLInputElement | null>(null);
 
 const VOLUME_STORAGE_KEY = 'spatial_album_player_volume';
@@ -123,8 +127,6 @@ const isAnyFullscreen = computed(() => isNativeFullscreen.value || isWebFullscre
 const controlsAwake = ref(true);
 const controlsHovered = ref(false);
 const isSeeking = ref(false);
-const scrubRatio = ref(0);
-const hoverRatio = ref<number | null>(null);
 
 const subtitles = ref<SubtitleTrack[]>([]);
 const uploadedSubtitles = ref<(SubtitleTrack & { rawVtt: string })[]>([]);
@@ -135,28 +137,12 @@ const subtitleOffset = ref(restoreSubOffset());
 const activeCues = ref<string[]>([]);
 
 const settingsOpen = ref(false);
-const settingsTab = ref<'stream' | 'audio' | 'subtitle' | 'channel' | 'hdr' | 'image' | 'more'>('subtitle');
-const subtitleAdjustOpen = ref(false);
-const subtitleSearchOpen = ref(false);
-const subtitleAddOpen = ref(false);
-const subtitleQuery = ref('');
-const speedPopoverOpen = ref(false);
+const settingsTab = ref<PlayerSettingsTab>('subtitle');
 const contextMenu = ref({ visible: false, x: 0, y: 0 });
 const audioTracks = ref<{ index: number; label: string; enabled: boolean }[]>([]);
 const videoInfo = ref({ width: 0, height: 0 });
 
 const speedOptions = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
-const subSizeOptions = ['sm', 'md', 'lg'] as const;
-const aspectOptions = ['default', '16:9', '4:3', 'stretch'] as const;
-const settingsTabs = [
-  { id: 'stream', label: '码流' },
-  { id: 'audio', label: '音轨' },
-  { id: 'subtitle', label: '字幕' },
-  { id: 'channel', label: '声道' },
-  { id: 'hdr', label: 'HDR/杜比' },
-  { id: 'image', label: '图像' },
-  { id: 'more', label: '更多' },
-] as const;
 
 let noticeTimer: number | null = null;
 let controlsTimer: number | null = null;
@@ -178,14 +164,6 @@ const subFontPx = computed(() => {
 });
 
 const allSubtitles = computed<SubtitleTrack[]>(() => [...subtitles.value, ...uploadedSubtitles.value]);
-const filteredSubtitles = computed(() => {
-  const q = subtitleQuery.value.trim().toLowerCase();
-  if (!q) return allSubtitles.value;
-  return allSubtitles.value.filter(
-    (s) => subtitleLabel(s).toLowerCase().includes(q) || s.path.toLowerCase().includes(q)
-  );
-});
-const currentTabLabel = computed(() => settingsTabs.find((t) => t.id === settingsTab.value)?.label || '设置');
 const bufferHealthy = computed(() => (videoRef.value?.readyState || 0) >= 3);
 const hdrTags = computed(() => {
   const title = props.title || '';
@@ -211,29 +189,6 @@ const useFloatingControlsInFullscreen = computed(
   () => isAnyFullscreen.value && autoHideFullscreenControls.value
 );
 
-const progressPct = computed(() => {
-  if (isSeeking.value) return Math.max(0, Math.min(100, scrubRatio.value * 100));
-  if (!duration.value || duration.value <= 0) return 0;
-  return Math.max(0, Math.min(100, (currentTime.value / duration.value) * 100));
-});
-
-const bufferedPct = computed(() => {
-  if (!duration.value || duration.value <= 0) return 0;
-  return Math.max(0, Math.min(100, (bufferedEnd.value / duration.value) * 100));
-});
-
-const previewTimeText = computed(() => {
-  const r = isSeeking.value ? scrubRatio.value : hoverRatio.value;
-  if (r === null || !duration.value) return '';
-  return formatSec(r * duration.value);
-});
-
-const previewLeftPct = computed(() => {
-  const r = isSeeking.value ? scrubRatio.value : hoverRatio.value;
-  if (r === null) return 0;
-  return Math.max(3, Math.min(97, r * 100));
-});
-
 const videoStyle = computed(() => {
   const transforms: string[] = [];
   if (rotationDeg.value) transforms.push(`rotate(${rotationDeg.value}deg)`);
@@ -245,15 +200,6 @@ const videoStyle = computed(() => {
   };
 });
 
-function subtitleLabel(s: SubtitleTrack): string {
-  const raw = s.label || s.name || s.path.split('/').pop() || s.path;
-  if (/chs|simplified|简体/i.test(raw) && /cht|traditional|繁体|eng|english/i.test(raw)) return '中文-CHS&ENG';
-  if (/chs|simplified|简体/i.test(raw)) return '中文-CHS';
-  if (/cht|traditional|繁体/i.test(raw)) return '中文-CHT';
-  if (/eng|english/i.test(raw)) return '英语-ENG';
-  return raw;
-}
-
 function flashOsd(msg: string) {
   notice.value = msg;
   if (noticeTimer !== null) clearTimeout(noticeTimer);
@@ -261,16 +207,6 @@ function flashOsd(msg: string) {
     notice.value = '';
     noticeTimer = null;
   }, 1800);
-}
-
-function formatSec(sec: number): string {
-  if (!Number.isFinite(sec) || sec <= 0) return '00:00';
-  const s = Math.floor(sec);
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const rem = s % 60;
-  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
-  return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
 }
 
 function holdControls(ms = CONTROLS_HOLD_MS) {
@@ -578,7 +514,7 @@ function togglePlay() {
 
 function onStageClick() {
   closeContextMenu();
-  speedPopoverOpen.value = false;
+  controlBarRef.value?.closePopovers();
   if (clickTimer !== null) clearTimeout(clickTimer);
   clickTimer = window.setTimeout(() => {
     clickTimer = null;
@@ -604,60 +540,13 @@ function seekRelative(delta: number) {
   flashOsd(`${delta >= 0 ? '⏩ +' : '⏪ '}${delta}s (${formatSec(next)})`);
 }
 
-function ratioFromClientX(clientX: number): number {
-  const el = progressWrapRef.value;
-  if (!el) return 0;
-  const rect = el.getBoundingClientRect();
-  if (rect.width <= 0) return 0;
-  return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-}
-
-function onProgressPointerDown(ev: PointerEvent) {
-  if (ev.button !== 0) return;
-  ev.preventDefault();
-  ev.stopPropagation();
-  const el = progressWrapRef.value;
-  if (!el) return;
-  try {
-    el.setPointerCapture(ev.pointerId);
-  } catch {}
-  isSeeking.value = true;
-  scrubRatio.value = ratioFromClientX(ev.clientX);
-  holdControls(10 * 60 * 1000);
-}
-
-function onProgressPointerMove(ev: PointerEvent) {
-  const r = ratioFromClientX(ev.clientX);
-  hoverRatio.value = r;
-  if (isSeeking.value) {
-    scrubRatio.value = r;
-  }
-}
-
-function finishSeek(commit: boolean) {
-  if (!isSeeking.value) return;
-  const r = scrubRatio.value;
-  isSeeking.value = false;
+function seekAbsolute(sec: number) {
   const v = videoRef.value;
-  if (commit && v && duration.value > 0) {
-    const target = r * duration.value;
-    v.currentTime = target;
-    currentTime.value = target;
-  }
+  if (!v || !duration.value) return;
+  const target = Math.max(0, Math.min(duration.value, sec));
+  v.currentTime = target;
+  currentTime.value = target;
   holdControls();
-}
-
-function onProgressPointerUp(ev: PointerEvent) {
-  if (!isSeeking.value) return;
-  scrubRatio.value = ratioFromClientX(ev.clientX);
-  try {
-    progressWrapRef.value?.releasePointerCapture(ev.pointerId);
-  } catch {}
-  finishSeek(true);
-}
-
-function onProgressPointerLeave() {
-  if (!isSeeking.value) hoverRatio.value = null;
 }
 
 function setVolumeVal(val: number) {
@@ -885,6 +774,20 @@ function ctxCall(fn: () => void) {
   closeContextMenu();
 }
 
+function onSubtitleButtonClick() {
+  if (allSubtitles.value.length) {
+    toggleSubtitles();
+  } else {
+    settingsOpen.value = true;
+    settingsTab.value = 'subtitle';
+  }
+}
+
+function onSelectSpeed(rate: number) {
+  playbackRate.value = rate;
+  flashOsd(`倍速 ${rate}x`);
+}
+
 function showShortcutHelp() {
   const sc = appSettings.value.player_shortcuts || {};
   const text = `快捷键：${sc.play_pause || 'Space'} 播放/暂停 · ${sc.seek_back || '←'}/${sc.seek_fwd || '→'} 快退/进 · J/L ±10s · ${sc.mute || 'M'} 静音 · ${sc.fullscreen || 'F'} 全屏 · ${sc.toggle_sub || 'C'} 字幕 · T 字号 · ,/. 字幕偏移 · R 旋转 · S 截图 · PageUp/PageDown 上/下一个`;
@@ -908,7 +811,7 @@ function onGlobalKeyDown(ev: KeyboardEvent) {
 
   if (ev.key === 'Escape') {
     closeContextMenu();
-    speedPopoverOpen.value = false;
+    controlBarRef.value?.closePopovers();
     settingsOpen.value = false;
     if (isWebFullscreen.value) {
       ev.preventDefault();
@@ -1147,368 +1050,103 @@ defineExpose({
         @change="addSubtitleFile"
       />
 
-      <!-- 右键菜单 -->
-      <div
-        v-if="contextMenu.visible"
+      <PlayerContextMenu
         ref="contextMenuRef"
-        class="pvp-context-menu"
-        :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }"
-        @click.stop
-        @mousedown.stop
-      >
-        <button @click="ctxCall(togglePlay)">{{ isPlaying ? '⏸ 暂停' : '▶ 播放' }}</button>
-        <button v-if="fullscreenTargetId" @click="ctxEmit('prev')">⏮ 上一个</button>
-        <button v-if="fullscreenTargetId" @click="ctxEmit('next')">⏭ 下一个</button>
-        <button v-if="fullscreenTargetId" @click="ctxEmit('toggle-playlist')">📋 显示/隐藏列表</button>
-        <div class="pvp-menu-sep"></div>
-        <button @click="ctxCall(captureFrame)">📸 截图</button>
-        <button @click="ctxCall(toggleSubtitles)">💬 {{ selectedSubPath ? '关闭字幕' : '开启字幕' }}</button>
-        <button @click="ctxCall(cycleSubSize)">🔠 字幕字号：{{ subSizeLabel }}</button>
-        <button @click="ctxCall(() => adjustSubOffset(-0.5))">⏪ 字幕提前 0.5s</button>
-        <button @click="ctxCall(() => adjustSubOffset(0.5))">⏩ 字幕延后 0.5s</button>
-        <div class="pvp-menu-sep"></div>
-        <button @click="ctxCall(rotateStep)">↻ 旋转画面 ({{ rotationDeg }}°)</button>
-        <button @click="ctxCall(toggleMirror)">🪞 {{ mirrorH ? '关闭镜像' : '水平镜像' }}</button>
-        <div class="pvp-menu-sep"></div>
-        <button @click="ctxOpenSettings">⚙ 播放器设置</button>
-        <button @click="ctxCall(toggleFullscreen)">{{ isAnyFullscreen ? '⮌ 退出全屏' : '⛶ 全屏' }}</button>
-        <button @click="ctxCall(togglePip)">⧉ 画中画</button>
-      </div>
+        :visible="contextMenu.visible"
+        :x="contextMenu.x"
+        :y="contextMenu.y"
+        :is-playing="isPlaying"
+        :show-playlist-actions="Boolean(fullscreenTargetId)"
+        :has-selected-sub="Boolean(selectedSubPath)"
+        :sub-size-label="subSizeLabel"
+        :rotation-deg="rotationDeg"
+        :mirror-h="mirrorH"
+        :is-any-fullscreen="isAnyFullscreen"
+        @toggle-play="ctxCall(togglePlay)"
+        @prev="ctxEmit('prev')"
+        @next="ctxEmit('next')"
+        @toggle-playlist="ctxEmit('toggle-playlist')"
+        @capture-frame="ctxCall(captureFrame)"
+        @toggle-subtitles="ctxCall(toggleSubtitles)"
+        @cycle-sub-size="ctxCall(cycleSubSize)"
+        @sub-offset="(delta) => ctxCall(() => adjustSubOffset(delta))"
+        @rotate="ctxCall(rotateStep)"
+        @toggle-mirror="ctxCall(toggleMirror)"
+        @open-settings="ctxOpenSettings"
+        @toggle-fullscreen="ctxCall(toggleFullscreen)"
+        @toggle-pip="ctxCall(togglePip)"
+      />
 
-      <!-- 右侧设置浮窗：全屏且右侧播放列表展开时自动左移避让，互不重叠 -->
-      <div
-        v-if="settingsOpen"
-        class="pvp-settings-panel"
-        :class="{ 'pvp-settings-shifted': isAnyFullscreen && playlistOpen }"
-        @click.stop
-        @mousedown.stop
-      >
-        <div class="pvp-settings-tabs">
-          <button
-            v-for="tab in settingsTabs"
-            :key="tab.id"
-            :class="{ active: settingsTab === tab.id }"
-            @click="settingsTab = tab.id"
-          >
-            {{ tab.label }}
-          </button>
-        </div>
-
-        <div class="pvp-settings-main">
-          <div class="pvp-settings-header">
-            <strong>{{ currentTabLabel }}</strong>
-            <button class="pvp-settings-x" @click="settingsOpen = false">✕</button>
-          </div>
-
-          <div class="pvp-settings-content">
-            <template v-if="settingsTab === 'subtitle'">
-              <div class="pvp-sub-actions">
-                <button :class="{ active: subtitleAdjustOpen }" @click="subtitleAdjustOpen = !subtitleAdjustOpen">⚙ 调整字幕</button>
-                <button :class="{ active: subtitleSearchOpen }" @click="subtitleSearchOpen = !subtitleSearchOpen">🔎 搜索字幕</button>
-                <button :class="{ active: subtitleAddOpen }" @click="subtitleAddOpen = !subtitleAddOpen">＋ 添加字幕</button>
-              </div>
-
-              <div v-if="subtitleAdjustOpen" class="pvp-inline-box">
-                <div class="pvp-inline-row">
-                  <span>字号</span>
-                  <button
-                    v-for="sz in subSizeOptions"
-                    :key="sz"
-                    :class="{ active: subSize === sz }"
-                    @click="subSize = sz"
-                  >
-                    {{ sz === 'sm' ? '小' : sz === 'lg' ? '大' : '中' }}
-                  </button>
-                </div>
-                <div class="pvp-inline-row">
-                  <span>时间偏移</span>
-                  <button @click="adjustSubOffset(-0.5)">-0.5s</button>
-                  <button @click="adjustSubOffset(0.5)">+0.5s</button>
-                  <button v-if="subtitleOffset !== 0" @click="subtitleOffset = 0">归零 ({{ subtitleOffset }}s)</button>
-                  <span v-else style="color: var(--ui-faint);">{{ subtitleOffset }}s</span>
-                </div>
-              </div>
-
-              <div v-if="subtitleSearchOpen" class="pvp-inline-box">
-                <input
-                  v-model="subtitleQuery"
-                  type="text"
-                  class="pvp-input"
-                  placeholder="按语言 / 文件名筛选可用字幕..."
-                />
-              </div>
-
-              <div v-if="subtitleAddOpen" class="pvp-inline-box">
-                <button class="pvp-upload-btn" @click="subtitleFileInput?.click()">📂 选择本地 .vtt / .srt 字幕文件</button>
-              </div>
-
-              <div class="pvp-sub-list">
-                <button
-                  class="pvp-sub-row"
-                  :class="{ selected: !selectedSubPath }"
-                  @click="selectedSubPath = ''"
-                >
-                  <span class="pvp-radio" :class="{ on: !selectedSubPath }"></span>
-                  <span>关闭字幕</span>
-                </button>
-                <button
-                  v-for="s in filteredSubtitles"
-                  :key="s.path"
-                  class="pvp-sub-row"
-                  :class="{ selected: selectedSubPath === s.path }"
-                  @click="selectedSubPath = s.path"
-                >
-                  <span class="pvp-radio" :class="{ on: selectedSubPath === s.path }"></span>
-                  <span>{{ subtitleLabel(s) }}</span>
-                  <span class="pvp-sub-path">{{ s.name || s.path }}</span>
-                </button>
-                <div v-if="!filteredSubtitles.length" class="pvp-empty">当前目录未发现外挂字幕，可点「添加字幕」导入 .srt / .vtt</div>
-              </div>
-            </template>
-
-            <template v-else-if="settingsTab === 'audio'">
-              <template v-if="audioTracks.length">
-                <button
-                  v-for="t in audioTracks"
-                  :key="t.index"
-                  class="pvp-sub-row"
-                  :class="{ selected: t.enabled }"
-                  @click="selectAudioTrack(t.index)"
-                >
-                  <span class="pvp-radio" :class="{ on: t.enabled }"></span>
-                  <span>{{ t.label }}</span>
-                </button>
-              </template>
-              <div v-else class="pvp-empty">
-                当前为默认音轨（浏览器仅在多音轨封装且开启实验特性时暴露音轨切换列表）。
-              </div>
-            </template>
-
-            <template v-else-if="settingsTab === 'stream'">
-              <div class="pvp-info-row"><span>直出原画</span><code>原始流直放 · 无二次压制</code></div>
-              <div class="pvp-info-row" v-if="videoInfo.width"><span>分辨率</span><code>{{ videoInfo.width }} × {{ videoInfo.height }}</code></div>
-              <div class="pvp-info-row"><span>缓冲状态</span><code>{{ bufferHealthy ? '就绪可拖拽' : '缓冲中' }}</code></div>
-              <div class="pvp-info-row">
-                <span>音量</span>
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  :value="muted ? 0 : Math.round(volume * 100)"
-                  class="pvp-range"
-                  @input="onVolumeInput"
-                />
-                <code>{{ muted ? '静音' : Math.round(volume * 100) + '%' }}</code>
-              </div>
-              <div class="pvp-info-row"><span>文件名</span><code class="pvp-ellipsis">{{ title || src }}</code></div>
-            </template>
-
-            <template v-else-if="settingsTab === 'channel'">
-              <div class="pvp-info-row"><span>输出模式</span><code>立体声直通</code></div>
-              <div class="pvp-info-row">
-                <span>静音</span>
-                <button :class="{ active: muted }" @click="toggleMute">{{ muted ? '已静音' : '正常出声' }}</button>
-              </div>
-              <p class="pvp-hint">Web 播放器遵循系统默认多声道直通；如需源码透传 Atmos / DTS-HD，可配合外挂本地播放器。</p>
-            </template>
-
-            <template v-else-if="settingsTab === 'hdr'">
-              <div class="pvp-info-row">
-                <span>片源标识</span>
-                <code v-if="hdrTags.length">{{ hdrTags.join(' · ') }}</code>
-                <code v-else>标准动态范围 (SDR)</code>
-              </div>
-              <p class="pvp-hint">直出原画不改写色域元数据，支持 HDR 的显示器 / 浏览器会自动直通色调映射。</p>
-            </template>
-
-            <template v-else-if="settingsTab === 'image'">
-              <div class="pvp-info-row"><span>旋转</span><button @click="rotateStep">↻ {{ rotationDeg }}°</button></div>
-              <div class="pvp-info-row"><span>镜像</span><button :class="{ active: mirrorH }" @click="toggleMirror">{{ mirrorH ? '已开启' : '已关闭' }}</button></div>
-              <div class="pvp-info-row">
-                <span>画面比例</span>
-                <button
-                  v-for="mode in aspectOptions"
-                  :key="mode"
-                  :class="{ active: aspectMode === mode }"
-                  @click="aspectMode = mode"
-                >
-                  {{ mode === 'default' ? '默认' : mode }}
-                </button>
-              </div>
-            </template>
-
-            <template v-else>
-              <div class="pvp-info-row"><span>单文件循环</span><button :class="{ active: loopEnabled }" @click="toggleLoop">{{ loopEnabled ? '已开启' : '已关闭' }}</button></div>
-              <div class="pvp-info-row">
-                <span>全屏底栏</span>
-                <button :class="{ active: autoHideFullscreenControls }" @click="toggleAutoHideFullscreenControls">
-                  {{ autoHideFullscreenControls ? '自动隐藏' : '常显' }}
-                </button>
-              </div>
-              <div class="pvp-info-row"><span>截图</span><button @click="captureFrame">📸 截取当前帧</button></div>
-              <div class="pvp-info-row"><span>快捷键</span><button @click="showShortcutHelp">⌨️ 查看说明</button></div>
-              <div class="pvp-hint">字幕字号 T · 偏移 ,/. · 旋转 R · 截图 S · 上下集 PageUp/PageDown</div>
-            </template>
-          </div>
-        </div>
-      </div>
+      <PlayerSettingsPanel
+        :open="settingsOpen"
+        :shifted="isAnyFullscreen && playlistOpen"
+        v-model:tab="settingsTab"
+        :subtitles="allSubtitles"
+        v-model:selected-sub-path="selectedSubPath"
+        v-model:sub-size="subSize"
+        :subtitle-offset="subtitleOffset"
+        :audio-tracks="audioTracks"
+        :video-info="videoInfo"
+        :buffer-healthy="bufferHealthy"
+        :volume="volume"
+        :muted="muted"
+        :title-text="title || src"
+        :hdr-tags="hdrTags"
+        :rotation-deg="rotationDeg"
+        :mirror-h="mirrorH"
+        v-model:aspect-mode="aspectMode"
+        :loop-enabled="loopEnabled"
+        :auto-hide-fullscreen-controls="autoHideFullscreenControls"
+        @close="settingsOpen = false"
+        @adjust-sub-offset="adjustSubOffset"
+        @reset-sub-offset="subtitleOffset = 0"
+        @pick-sub-file="subtitleFileInput?.click()"
+        @select-audio-track="selectAudioTrack"
+        @volume-input="onVolumeInput"
+        @toggle-mute="toggleMute"
+        @rotate="rotateStep"
+        @toggle-mirror="toggleMirror"
+        @toggle-loop="toggleLoop"
+        @toggle-auto-hide="toggleAutoHideFullscreenControls"
+        @capture-frame="captureFrame"
+        @show-shortcut-help="showShortcutHelp"
+      />
 
       <div v-if="notice" class="pvp-notice">{{ notice }}</div>
     </div>
 
-    <!-- 独立两行底部控制栏：第一行纯进度条，第二行纯按钮，物理隔离零遮挡 -->
-    <div
-      class="pvp-controls"
-      :class="{
-        'pvp-controls-hidden': !controlsVisible,
-        'pvp-controls-floating': useFloatingControlsInFullscreen,
-      }"
-      @click.stop
-      @mousedown.stop
-      @pointerenter="controlsHovered = true; holdControls(10 * 60 * 1000)"
-      @pointerleave="controlsHovered = false; holdControls()"
-    >
-      <!-- Row 1: 进度条 -->
-      <div
-        ref="progressWrapRef"
-        class="pvp-progress-wrap"
-        @pointerdown="onProgressPointerDown"
-        @pointermove="onProgressPointerMove"
-        @pointerup="onProgressPointerUp"
-        @pointercancel="finishSeek(false)"
-        @pointerleave="onProgressPointerLeave"
-      >
-        <div class="pvp-progress-track">
-          <div class="pvp-progress-buf" :style="{ width: bufferedPct + '%' }"></div>
-          <div class="pvp-progress-fill" :style="{ width: progressPct + '%' }"></div>
-          <div class="pvp-progress-thumb" :style="{ left: progressPct + '%' }"></div>
-        </div>
-        <div
-          v-if="previewTimeText"
-          class="pvp-progress-tip"
-          :style="{ left: previewLeftPct + '%' }"
-        >
-          {{ previewTimeText }}
-        </div>
-      </div>
-
-      <!-- Row 2: 按键行 -->
-      <div class="pvp-bar-row">
-        <div class="pvp-bar-left">
-          <button
-            class="pvp-ctl-btn pvp-ctl-primary"
-            :title="isPlaying ? '暂停 (Space)' : '播放 (Space)'"
-            @click="togglePlay"
-          >
-            {{ isPlaying ? '⏸' : '▶' }}
-          </button>
-          <button
-            v-if="fullscreenTargetId || mediaKind === 'movie'"
-            class="pvp-ctl-btn"
-            title="上一个 (PageUp / B)"
-            @click="emit('prev')"
-          >
-            ⏮
-          </button>
-          <button
-            v-if="fullscreenTargetId || mediaKind === 'movie'"
-            class="pvp-ctl-btn"
-            title="下一个 (PageDown / N)"
-            @click="emit('next')"
-          >
-            ⏭
-          </button>
-
-          <span class="pvp-time">{{ formatSec(currentTime) }} / {{ formatSec(duration) }}</span>
-
-          <div class="pvp-vol-dock">
-            <button
-              class="pvp-ctl-btn pvp-vol-btn"
-              :title="muted ? '取消静音 (M)' : '静音 (M)'"
-              @click="toggleMute"
-            >
-              {{ muted || volume === 0 ? '🔇' : volume < 0.5 ? '🔉' : '🔊' }}
-            </button>
-            <input
-              type="range"
-              min="0"
-              max="100"
-              :value="muted ? 0 : Math.round(volume * 100)"
-              class="pvp-vol-range"
-              title="调节音量"
-              @input="onVolumeInput"
-            />
-            <span class="pvp-vol-val">{{ muted ? '0%' : Math.round(volume * 100) + '%' }}</span>
-          </div>
-        </div>
-
-        <div class="pvp-bar-right">
-          <div class="pvp-speed-wrap">
-            <button
-              class="pvp-ctl-btn pvp-ctl-text"
-              title="倍速播放"
-              @click="speedPopoverOpen = !speedPopoverOpen"
-            >
-              {{ playbackRate }}x
-            </button>
-            <div v-if="speedPopoverOpen" class="pvp-speed-menu" @click.stop>
-              <button
-                v-for="r in speedOptions"
-                :key="r"
-                :class="{ active: playbackRate === r }"
-                @click="playbackRate = r; speedPopoverOpen = false; flashOsd(`倍速 ${r}x`)"
-              >
-                {{ r }}x
-              </button>
-            </div>
-          </div>
-
-          <button
-            class="pvp-ctl-btn pvp-ctl-text"
-            :class="{ active: Boolean(selectedSubPath) }"
-            title="切换字幕 (C)"
-            @click="allSubtitles.length ? toggleSubtitles() : ((settingsOpen = true), (settingsTab = 'subtitle'))"
-          >
-            💬 字幕
-          </button>
-
-          <button
-            v-if="fullscreenTargetId"
-            class="pvp-ctl-btn pvp-ctl-text"
-            title="播放列表 (P)"
-            @click="emit('toggle-playlist')"
-          >
-            📋 列表
-          </button>
-
-          <button
-            class="pvp-ctl-btn"
-            :class="{ active: settingsOpen }"
-            title="播放器设置"
-            @click="settingsOpen = !settingsOpen"
-          >
-            ⚙
-          </button>
-
-          <button
-            class="pvp-ctl-btn"
-            title="画中画"
-            @click="togglePip"
-          >
-            ⧉
-          </button>
-
-          <button
-            class="pvp-ctl-btn"
-            :class="{ active: isAnyFullscreen }"
-            :title="isAnyFullscreen ? '退出全屏 (F)' : '全屏 (F)'"
-            @click="toggleFullscreen"
-          >
-            {{ isAnyFullscreen ? '⮌' : '⛶' }}
-          </button>
-        </div>
-      </div>
-    </div>
+    <PlayerControlBar
+      ref="controlBarRef"
+      :visible="controlsVisible"
+      :floating="useFloatingControlsInFullscreen"
+      :is-playing="isPlaying"
+      :current-time="currentTime"
+      :duration="duration"
+      :buffered-end="bufferedEnd"
+      :volume="volume"
+      :muted="muted"
+      :playback-rate="playbackRate"
+      :has-selected-sub="Boolean(selectedSubPath)"
+      :show-nav-buttons="Boolean(fullscreenTargetId || mediaKind === 'movie')"
+      :show-playlist-button="Boolean(fullscreenTargetId)"
+      :settings-open="settingsOpen"
+      :is-any-fullscreen="isAnyFullscreen"
+      @seek="seekAbsolute"
+      @seeking-change="isSeeking = $event"
+      @hover-change="controlsHovered = $event"
+      @hold-controls="holdControls"
+      @toggle-play="togglePlay"
+      @prev="emit('prev')"
+      @next="emit('next')"
+      @toggle-mute="toggleMute"
+      @volume-input="onVolumeInput"
+      @select-speed="onSelectSpeed"
+      @subtitle-click="onSubtitleButtonClick"
+      @toggle-playlist="emit('toggle-playlist')"
+      @toggle-settings="settingsOpen = !settingsOpen"
+      @toggle-pip="togglePip"
+      @toggle-fullscreen="toggleFullscreen"
+    />
   </div>
 </template>
 
@@ -1640,517 +1278,6 @@ defineExpose({
   color: #fff;
   font-size: 13px;
   pointer-events: none;
-}
-
-/* 底部控制栏：独立两行，绝不让进度条盖住按键 */
-.pvp-controls {
-  position: relative;
-  z-index: 30;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  background: rgba(10, 14, 22, 0.96);
-  border-top: 1px solid rgba(148, 163, 184, 0.16);
-  transform: translate3d(0, 0, 0);
-  will-change: transform, opacity;
-}
-
-.pvp-controls.pvp-controls-floating {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: linear-gradient(180deg, rgba(10, 14, 22, 0.35) 0%, rgba(10, 14, 22, 0.92) 45%, rgba(10, 14, 22, 0.98) 100%);
-  border-top: none;
-}
-
-.pvp-controls.pvp-controls-hidden {
-  display: none;
-}
-
-.pvp-progress-wrap {
-  position: relative;
-  height: 22px;
-  padding: 0 12px;
-  display: flex;
-  align-items: center;
-  cursor: pointer;
-  touch-action: none;
-}
-
-.pvp-progress-track {
-  position: relative;
-  width: 100%;
-  height: 5px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.22);
-  transition: height 0.12s ease;
-}
-
-.pvp-progress-wrap:hover .pvp-progress-track {
-  height: 7px;
-}
-
-.pvp-progress-buf {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  border-radius: inherit;
-  background: rgba(255, 255, 255, 0.32);
-  pointer-events: none;
-}
-
-.pvp-progress-fill {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  border-radius: inherit;
-  background: linear-gradient(90deg, var(--ui-accent), #7dd3fc);
-  box-shadow: 0 0 8px rgba(56, 189, 248, 0.45);
-  pointer-events: none;
-}
-
-.pvp-progress-thumb {
-  position: absolute;
-  top: 50%;
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  background: #fff;
-  border: 2px solid var(--ui-accent);
-  box-shadow: 0 0 8px rgba(56, 189, 248, 0.75);
-  transform: translate(-50%, -50%) scale(0.85);
-  transition: transform 0.12s ease;
-  pointer-events: none;
-}
-
-.pvp-progress-wrap:hover .pvp-progress-thumb {
-  transform: translate(-50%, -50%) scale(1.1);
-}
-
-.pvp-progress-tip {
-  position: absolute;
-  bottom: 24px;
-  transform: translateX(-50%);
-  padding: 3px 7px;
-  border-radius: 5px;
-  background: rgba(9, 13, 20, 0.92);
-  border: 1px solid var(--ui-border-strong);
-  color: #fff;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  pointer-events: none;
-  white-space: nowrap;
-}
-
-.pvp-bar-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 2px 10px 8px;
-  min-height: 36px;
-}
-
-.pvp-bar-left,
-.pvp-bar-right {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-}
-
-.pvp-ctl-btn {
-  background: transparent;
-  border: 1px solid transparent;
-  color: #e2e8f0;
-  border-radius: 6px;
-  padding: 4px 8px;
-  font-size: 14px;
-  line-height: 1.2;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.pvp-ctl-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
-  border-color: rgba(148, 163, 184, 0.25);
-  color: #fff;
-}
-
-.pvp-ctl-btn.active {
-  color: var(--ui-accent-soft);
-  background: rgba(56, 189, 248, 0.16);
-  border-color: rgba(56, 189, 248, 0.4);
-}
-
-.pvp-ctl-primary {
-  font-size: 15px;
-  min-width: 34px;
-}
-
-.pvp-ctl-text {
-  font-size: 12px;
-  padding: 4px 8px;
-}
-
-.pvp-time {
-  font-size: 12px;
-  color: rgba(226, 232, 240, 0.85);
-  padding: 0 6px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.pvp-vol-dock {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: 2px;
-}
-
-.pvp-vol-btn {
-  padding: 4px 6px;
-}
-
-.pvp-vol-range {
-  width: 82px;
-  height: 4px;
-  accent-color: var(--ui-accent);
-  cursor: pointer;
-}
-
-.pvp-vol-val {
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.78);
-  min-width: 32px;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.pvp-speed-wrap {
-  position: relative;
-}
-
-.pvp-speed-menu {
-  position: absolute;
-  bottom: calc(100% + 6px);
-  right: 0;
-  z-index: 45;
-  background: rgba(12, 16, 24, 0.97);
-  border: 1px solid var(--ui-border-strong);
-  border-radius: 6px;
-  padding: 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.65);
-}
-
-.pvp-speed-menu button {
-  background: transparent;
-  border: none;
-  color: var(--ui-text-soft);
-  padding: 4px 12px;
-  border-radius: 4px;
-  font-size: 12px;
-  text-align: center;
-  cursor: pointer;
-}
-
-.pvp-speed-menu button:hover,
-.pvp-speed-menu button.active {
-  background: rgba(56, 189, 248, 0.2);
-  color: var(--ui-accent-soft);
-}
-
-@media (max-width: 720px) {
-  .pvp-vol-range,
-  .pvp-vol-val {
-    display: none;
-  }
-}
-
-.pvp-context-menu {
-  position: absolute;
-  z-index: 40;
-  width: 204px;
-  max-height: calc(100% - 8px);
-  overflow-y: auto;
-  background: rgba(12, 16, 24, 0.97);
-  border: 1px solid var(--ui-border-strong);
-  border-radius: 6px;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7);
-  padding: 4px;
-  backdrop-filter: blur(8px);
-}
-
-.pvp-context-menu button {
-  display: block;
-  width: 100%;
-  text-align: left;
-  background: transparent;
-  border: none;
-  color: var(--ui-text-soft);
-  border-radius: 4px;
-  padding: 6px 9px;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.pvp-context-menu button:hover {
-  background: var(--ui-border);
-  color: var(--ui-accent-soft);
-}
-
-.pvp-menu-sep {
-  height: 1px;
-  background: var(--ui-border);
-  margin: 4px;
-}
-
-.pvp-settings-panel {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  z-index: 35;
-  width: min(460px, calc(100% - 24px));
-  max-height: calc(100% - 88px);
-  display: flex;
-  background: rgba(12, 16, 24, 0.96);
-  border: 1px solid var(--ui-border-strong);
-  border-radius: 8px;
-  box-shadow: 0 18px 45px rgba(0, 0, 0, 0.65);
-  overflow: hidden;
-  color: var(--ui-text);
-  backdrop-filter: blur(8px);
-  transition: right 0.16s ease;
-}
-
-.pvp-settings-panel.pvp-settings-shifted {
-  right: calc(min(320px, 34vw) + 18px);
-  max-width: calc(100% - min(320px, 34vw) - 30px);
-}
-
-.pvp-settings-tabs {
-  width: 86px;
-  flex-shrink: 0;
-  background: rgba(0, 0, 0, 0.32);
-  border-right: 1px solid var(--ui-border);
-  display: flex;
-  flex-direction: column;
-  padding: 8px 0;
-  overflow-y: auto;
-}
-
-.pvp-settings-tabs button {
-  background: transparent;
-  border: none;
-  color: var(--ui-muted);
-  text-align: center;
-  padding: 9px 4px;
-  font-size: 12px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.pvp-settings-tabs button:hover {
-  color: var(--ui-text);
-}
-
-.pvp-settings-tabs button.active {
-  background: var(--ui-border);
-  color: var(--ui-accent-soft);
-  font-weight: 600;
-}
-
-.pvp-settings-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.pvp-settings-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--ui-border);
-  font-size: 13px;
-}
-
-.pvp-settings-x {
-  background: transparent;
-  border: none;
-  color: var(--ui-muted);
-  cursor: pointer;
-  font-size: 14px;
-}
-
-.pvp-settings-x:hover {
-  color: var(--ui-text-bright);
-}
-
-.pvp-settings-content {
-  padding: 10px 14px 14px;
-  overflow-y: auto;
-  font-size: 12px;
-}
-
-.pvp-sub-actions {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.pvp-sub-actions button,
-.pvp-inline-row button,
-.pvp-info-row button,
-.pvp-upload-btn {
-  background: var(--ui-border);
-  border: 1px solid var(--ui-border-strong);
-  border-radius: 4px;
-  color: var(--ui-text-soft);
-  padding: 4px 9px;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.pvp-sub-actions button:hover,
-.pvp-sub-actions button.active,
-.pvp-inline-row button:hover,
-.pvp-inline-row button.active,
-.pvp-info-row button:hover,
-.pvp-info-row button.active,
-.pvp-upload-btn:hover {
-  border-color: var(--ui-accent);
-  color: var(--ui-accent-soft);
-}
-
-.pvp-inline-box {
-  background: rgba(30, 41, 59, 0.5);
-  border: 1px solid var(--ui-border);
-  border-radius: 5px;
-  padding: 8px;
-  margin-bottom: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.pvp-inline-row,
-.pvp-info-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 28px;
-}
-
-.pvp-inline-row > span:first-child,
-.pvp-info-row > span:first-child {
-  width: 74px;
-  flex-shrink: 0;
-  color: var(--ui-muted);
-}
-
-.pvp-input {
-  background: var(--ui-surface-deep);
-  border: 1px solid var(--ui-border-strong);
-  border-radius: 4px;
-  color: var(--ui-text);
-  padding: 5px 8px;
-  font-size: 12px;
-  width: 100%;
-}
-
-.pvp-range {
-  flex: 1;
-  accent-color: var(--ui-accent);
-}
-
-.pvp-sub-list {
-  border-top: 1px solid var(--ui-border);
-}
-
-.pvp-sub-row {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  background: transparent;
-  border: none;
-  border-bottom: 1px solid var(--ui-border);
-  color: var(--ui-text-soft);
-  padding: 8px 6px;
-  text-align: left;
-  cursor: pointer;
-  font-size: 12px;
-}
-
-.pvp-sub-row:hover {
-  background: rgba(30, 41, 59, 0.55);
-}
-
-.pvp-sub-row.selected {
-  color: var(--ui-accent-soft);
-}
-
-.pvp-radio {
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  border: 1px solid var(--ui-faint);
-  flex-shrink: 0;
-  position: relative;
-}
-
-.pvp-radio.on {
-  border-color: var(--ui-accent);
-}
-
-.pvp-radio.on::after {
-  content: '';
-  position: absolute;
-  inset: 3px;
-  border-radius: 50%;
-  background: var(--ui-accent);
-}
-
-.pvp-sub-path {
-  margin-left: auto;
-  color: var(--ui-faint);
-  font-size: 10px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 45%;
-}
-
-.pvp-ellipsis {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 260px;
-}
-
-.pvp-hint,
-.pvp-empty {
-  color: var(--ui-muted);
-  line-height: 1.6;
-  margin-top: 8px;
-}
-
-.pvp-empty {
-  padding: 18px 6px;
-  text-align: center;
-}
-
-code {
-  color: var(--ui-warn);
-  font-size: 11px;
 }
 
 .pvp-notice {

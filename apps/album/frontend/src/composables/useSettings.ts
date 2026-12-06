@@ -1,5 +1,5 @@
 import { ref } from 'vue';
-import { api } from '../api/client';
+import { api, setMediaHubBase } from '../api/client';
 import type { AppSettings } from '../types';
 
 export const DEFAULT_SHORTCUTS: Record<string, string> = {
@@ -54,6 +54,7 @@ export async function loadAppSettings(force = false) {
           ...(res.settings.player_shortcuts || {}),
         },
       };
+      setMediaHubBase(appSettings.value.media_hub_url);
       loadedOnce = true;
     }
   } catch {}
@@ -71,6 +72,7 @@ export async function saveAppSettings(patch: Partial<AppSettings>) {
         ...(res.settings.player_shortcuts || {}),
       },
     };
+    setMediaHubBase(appSettings.value.media_hub_url);
     loadedOnce = true;
   }
   return appSettings.value;

@@ -8,7 +8,6 @@ from pathlib import Path
 import tempfile
 from typing import Annotated, Any
 
-import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel
@@ -25,8 +24,6 @@ from spatial_album.scraper_and_subs import (
     search_network_candidates,
 )
 from spatial_album.thumbs import get_or_build_video_stream
-
-MEDIA_HUB_BASE = os.environ.get("MEDIA_HUB_BASE_URL", "http://127.0.0.1:8090")
 
 
 class MovieLibCreateReq(BaseModel):
@@ -713,24 +710,3 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
             store=store,
         )
         return {"job": job}
-
-    # ================= 3. Media Hub Bridge (/api/v1/hub/* -> :8090/api/*) =================
-
-    @app.api_route("/api/v1/hub/{subpath:path}", methods=["GET", "POST"])
-    async def bridge_media_hub(subpath: str, request: Request) -> Response:
-        hub_base = (store.get_settings().get("media_hub_url") or MEDIA_HUB_BASE).rstrip("/")
-        url = f"{hub_base}/api/{subpath}"
-        if request.url.query:
-            url += f"?{request.url.query}"
-        body = await request.body()
-        try:
-            async with httpx.AsyncClient(timeout=45.0, trust_env=False) as client:
-                resp = await client.request(
-                    request.method,
-                    url,
-                    content=body if body else None,
-                    headers={"Content-Type": request.headers.get("content-type", "application/json")},
-                )
-            return Response(content=resp.content, status_code=resp.status_code, media_type=resp.headers.get("content-type", "application/json"))
-        except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"Media Hub 服务 (8090) 不可达: {exc}") from exc

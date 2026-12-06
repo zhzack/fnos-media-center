@@ -498,7 +498,7 @@ def build_proxy_shim(prefix: str) -> str:
     return (
         "<script>(function(){"
         f"const P='{prefix}';"
-        "function rw(u){if(typeof u==='string'&&u.startsWith('/')&&!u.startsWith('//')&&!u.startsWith(P+'/')){return P+u;}return u;}"
+        "function rw(u){if(typeof u==='string'&&u.startsWith('/')&&!u.startsWith('//')&&!u.startsWith('/p/')){return P+u;}return u;}"
         "const _f=window.fetch;window.fetch=function(i,n){if(typeof i==='string'){i=rw(i);}else if(i&&i.url){try{const u=new URL(i.url);if(u.origin===location.origin){i=new Request(rw(u.pathname+u.search),i);}}catch(e){}}return _f.call(this,i,n);};"
         "const _xo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){const a=Array.prototype.slice.call(arguments);a[1]=rw(u);return _xo.apply(this,a);};"
         "if(window.EventSource){const _ES=window.EventSource;window.EventSource=function(u,o){return new _ES(rw(u),o);};}"
