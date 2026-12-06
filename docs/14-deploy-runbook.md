@@ -136,13 +136,25 @@ ssh b1ue@192.168.68.146 'docker run --rm --privileged --pid=host -v /:/host alpi
   chroot /host /bin/sh -c "journalctl -u spatial-3d-lab -n 30 --no-pager"'
 ```
 
-## 6. 五个容易踩的坑
+## 6. 六个容易踩的坑
 
 1. **`manifest` 的 `appname` 不能改**：它决定数据目录 `/vol1/@appdata/spatial_album/`，改了等于换库。
 2. **8765 的源码是第三份副本**（仓库 → NAS appdata），不是 git 检出；只改仓库不同步，线上不变。
 3. **CRLF 会杀死脚本**：`core.autocrlf=true` 下检出的 `*.sh` 带 CRLF，shebang 变成 `#!/bin/sh\r`，报错是 `bad interpreter`。仓库已加 `.gitattributes` 钉死 `*.sh` / `*.service` / `cmd/main` 为 LF。
 4. **备份别抓错库**：`/vol1/@appdata/spatial_album/` 下同时有 `album_app.db`（20 MB，真实库，WAL 模式）和 `album.db`（0 字节）。要备份就用 `sqlite3 ... ".backup"`，不要 `cp`。
 5. **`b1ue` 的 `sudo` 要密码**：脚本里统一用 docker chroot 通道；手工操作时要么输密码，要么用 §4 的写法。
+6. **`[Error]Failed to launch app. error code 10330` 不等于部署失败**：文件已经传上去了、import 自检也过了，是**进程启动后崩了**。此时 `deploy.py` 只会看到健康检查 502，真正原因在应用日志里：
+
+   ```bash
+   ssh b1ue@192.168.68.146 'tail -40 /vol1/@appdata/spatial_album/info.log'
+   ```
+
+   2026-12-06 的真实案例：`NameError: name 'json' is not defined`（`store.py` 拆模块时漏了 `import json`）。这类错误**本地测试抓不到**——那条分支只在"库里已有设置"时才走到，测试库全是空的。所以：
+
+   - 拆分/搬迁模块后，先跑 `ruff check --select F821`，别只信 pytest 全绿；
+   - 部署失败时**先看 `info.log` 再决定回滚**，回滚会把已经正确的文件也退回去。
+
+   遇到这种情况，`deploy.py` 的备份目录在 `/vol1/@appdata/spatial_album/deploy-backup-*/`，修复后直接重跑即可，不必先回滚。
 
 ## 7. 本次改造与验证记录（T0-06）
 
