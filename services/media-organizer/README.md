@@ -7,9 +7,9 @@
 ## 🌟 核心功能特性
 
 - 🔍 **万能智能搜索 (番号 / 电影名自动分流)**：
-  - **一体化检索入口**：无需区分命令，直接在 [search.bat](search.bat) 或 `search.py` 中输入任意内容；
+  - **一体化检索入口**：无需区分命令，直接运行 `python search.py` 并输入任意内容；
   - **全自动类型判断**：输入 `CAWD-980` / `cawd069` / `FC2-PPV-1234567` 自动走 JAV 专属引擎；输入 `流浪地球` / `奥本海默` / `Inception` 自动走 TMDB + 电影多源引擎；输入网址自动抓取页面番号；
-  - 亦支持在主菜单 [run.bat](run.bat) 中按 `9` 随时使用。
+  - 在 NAS 上也可从 `fnos_tool.sh` 控制台的 `[1]` 进入同一入口。
 - 🌐 **全自动番号智能嗅探**：
   - **网址直接解析**：支持直接输入网页 URL（如 `x18r.com` 演员作品页、影视论坛等），自动提取整页全部番号；
   - **剪贴板一键读取**：针对部署了 Cloudflare 人机防护的网站（如 `Jable.tv`），提供专属控制台 1 秒提取脚本，结合剪贴板一键完成秒级导入；
@@ -36,57 +36,37 @@
 ## 📁 目录与文件架构
 
 ```text
-jav-magnet-downloader/
+media-organizer/
 │
-├── bin/
-│   └── aria2c.exe              # 内置免安装纯命令行极速下载核心
-│
-├── history/                    # 三重历史归档目录（永不丢失记录）
-│   ├── all_history.csv         # 全局番号历史台账 (带精确时间/番号/做种数/大小/标签，Excel双击即看)
-│   ├── movie_history.csv       # 全局电影历史台账 (带片名/年份/分辨率/体积/做种数/来源/Hash)
-│   ├── all_magnets_history.txt # 全局历史磁力链接库 (全量累加自动去重)
-│   ├── magnets_2026xxxx.txt    # 每次运行生成的独立时间戳纯磁链快照
-│   └── results_2026xxxx.md     # 每次运行生成的独立时间戳详细Markdown报告快照
-│
-├── torrents/                   # 自动预下载的 .torrent 种子文件库
-│
-├── web_app.py                  # 飞牛 NAS 影视中枢 Web 服务核心 (REST API + 磁盘扫描 + Aria2调度)
+├── web_app.py                  # 飞牛 NAS 影视中枢 Web 服务核心 (REST API + 磁盘扫描 + Aria2 调度)
 ├── web/
-│   └── index.html              # 现代化单页 Web 控制台 (自适应手机/平板/电脑，支持任意选盘下载)
-├── start_web.bat               # Windows 本地一键启动 Web 服务脚本 (http://127.0.0.1:8090)
+│   └── index.html              # 单页 Web 控制台 (自适应手机/平板/电脑，支持任意选盘下载)
 ├── search.py                   # 智能万能检索入口 (输入番号/电影名/网址均可，自动识别类型并调度对应引擎)
-├── search.bat                  # 智能万能搜索 Windows 双击一键启动脚本
-├── movie_downloader.py         # 智能电影/影视多源磁力检索与自动下载引擎 (TMDB识别 + 4K/1080p/中字)
-├── movie.bat                   # 电影磁力检索 Windows 双击一键启动脚本
-├── code_parser.py              # 番号智能解析与网页/剪贴板嗅探脚本
 ├── magnet_downloader.py        # 核心全自动磁力检索、健康校验与下载调度引擎
+├── movie_downloader.py         # 智能电影/影视多源磁力检索与自动下载引擎 (TMDB识别 + 4K/1080p/中字)
 ├── movie_parser.py             # 常规电影名称智能解析器 (自动过滤压制组与噪音词，提取片名与年份)
-├── organize_movies.py          # 常规电影智能整理核心脚本 (规范为 电影名 (年份) 独立目录并清除垃圾)
-├── organize_movies.bat         # 常规电影整理 Windows 双击一键执行脚本
-├── scrape_movies.py            # 常规电影元数据与海报智能刮削脚本 (TMDB官方源 + 豆瓣双引擎)
-├── scrape_movies.bat           # 常规电影刮削 Windows 双击一键执行脚本
+├── code_parser.py              # 番号智能解析与网页/剪贴板嗅探脚本
 ├── organize_videos.py          # JAV/番号文件智能归类、规范化与垃圾清理核心脚本
-├── organize.bat                # 整理工具 Windows 双击一键执行脚本 (支持拖拽文件夹)
-├── organize.ps1                # 整理工具 PowerShell 启动器
-├── compare_videos.py           # 多目录/多硬盘智能比对、查重与版本优选核心脚本
-├── compare.bat                 # 比对去重 Windows 双击一键执行脚本 (支持拖拽两目录)
+├── organize_movies.py          # 常规电影智能整理核心脚本 (规范为 电影名 (年份) 独立目录并清除垃圾)
+├── organize_task_manager.py    # 整理任务的后台执行与状态管理
+├── scrape_movies.py            # 常规电影元数据与海报智能刮削脚本 (TMDB官方源 + 豆瓣双引擎)
 ├── scrape_feiniu.py            # 飞牛影视 (fnOS) JAV 智能刮削脚本 (DMM官方源直连，生成横版+竖版双海报)
-├── scrape.bat                  # 飞牛影视刮削 Windows 双击一键执行脚本
-├── scrape.ps1                  # 飞牛影视刮削 PowerShell 启动器
+├── compare_videos.py           # 多目录/多硬盘智能比对、查重与版本优选核心脚本
 ├── feiniu_reader.py            # 自动读取飞牛影视 App (trimmedia.db) 媒体库配置目录脚本
 ├── feiniu_refresher.py         # 飞牛影视 (trim-media API) 媒体库实时扫描与元数据刷新触发器 (带 authx 签名与会话自动识别)
+├── config_manager.py           # 配置读写、索引器管理与连通性检测
+├── config.example.json         # 配置模板 (config.json 缺失时由代码按默认值自动生成)
+├── requirements.txt            # Python 依赖清单
 ├── fnos_tool.sh                # 飞牛 NAS 原生终端交互式控制台菜单 (支持挂载盘一键选择)
 ├── cron_organize_and_scrape.sh # 飞牛 NAS Web 计划任务后台全自动整理+刮削执行脚本
-├── sync_to_nas.py              # 飞牛 NAS 一键远程同步与部署脚本 (支持创建全局软链接)
-├── sync_nas.bat                # Windows 双击一键同步部署到飞牛 NAS 脚本
 ├── input_codes.txt             # 待检索的番号清单文件 (一行一个，随时修改)
-├── magnets.txt                 # 当前最新批次纯磁力链接 (一行一条，方便批量复制)
-├── results.md                  # 当前最新批次格式化 Markdown 结果报告
-├── results.json                # 当前最新批次 JSON 元数据
-├── run.ps1                     # 原生 PowerShell 彩色交互式导航菜单
-├── run.bat                     # Windows 双击快速启动脚本
 └── README.md                   # 完整说明文档
 ```
+
+运行时自动生成、不入版本控制：`history/`（历史台账与时间戳快照）、`torrents/`（预下载种子）、`downloads/`（默认下载目录）、`logs/`（计划任务流水）、`magnets.txt` / `results.md` / `results.json`（最新批次输出）、`config.json`（含索引器 Key 与代理凭据）。
+
+> [!NOTE]
+> 本目录**没有** Windows 双击启动脚本（`run.bat` / `search.bat` / `organize.bat` / `compare.bat` / `*.ps1` 等）。它们从未进入过版本控制，仓库里也没有对应文件，因此本文档此前引用的链接全部失效，现已改为直接给命令。Windows 上请用 `python xxx.py`，NAS 上用 `fnos_tool.sh`。
 
 ---
 
@@ -98,7 +78,7 @@ jav-magnet-downloader/
 
 - **访问地址**：
   - 飞牛 NAS（局域网内任意手机/平板/电脑）：**`http://192.168.68.146:8090`**
-  - 本地运行：双击 [start_web.bat](start_web.bat) 打开 `http://127.0.0.1:8090`
+  - 本地运行：`python web_app.py`，然后打开 `http://127.0.0.1:8090`
 - **核心特色**：
   1. **万能智能搜索**：输入片名、番号或网址，自动识别并多源聚合检索，电影自动匹配 TMDB 官方海报与评分；
   2. **自由挑选 NAS 存储位置**：自动扫描并列出飞牛影视已配置的媒体库文件夹（电影库/网剧库/动漫库/番号库）与所有外接硬盘，点击即可切换，亦支持手动输入任意自定义路径；
@@ -211,8 +191,8 @@ python magnet_downloader.py --aria2 --aria2-rpc http://127.0.0.1:6800/jsonrpc --
 - **专属历史台账**：每次搜索自动存入 `history/movie_history.csv`（可用 Excel 直接查阅）及时间戳快照。
 
 #### 1. 快速使用
-- **双击 [movie.bat](movie.bat)**：直接输入电影名即可进入交互选种；
-- 或者运行 [run.bat](run.bat) / [run.ps1](run.ps1) 主菜单，输入 **`M`**。
+- 直接运行 `python movie_downloader.py`：输入电影名即可进入交互选种；
+- 或在 `fnos_tool.sh` 控制台选 `[2]`（电影多源磁力检索）。
 
 #### 2. 常用命令行示例
 ```powershell
@@ -243,13 +223,13 @@ python movie_downloader.py -q "沙丘" --min-seeds 5 --sort seeds
 
 使用本工具箱内置的整理套件，可一键完成**清洗、重命名为纯正番号、按系列分文件夹归类**并**彻底清理垃圾文件**：
 
-#### 方式一：双击一键执行（最方便）
-- 直接双击运行 **`organize.bat`**。
-- 脚本会先以 **Dry-Run 预演模式** 列出所有待重命名与归类的文件，提示您确认 `(Y/N)` 后安全执行。
-- **支持拖拽文件夹**：也可以将任意包含视频的文件夹直接拖动到 `organize.bat` 上进行整理！
+#### 方式一：先预演再执行（最安全）
+- 先跑 `python organize_videos.py --dry-run`，以 **Dry-Run 预演模式** 列出所有待重命名与归类的文件。
+- 确认清单无误后去掉 `--dry-run` 正式执行。
+- 指定目录：`python organize_videos.py -d "D:\Downloads\JAV"`。
 
-#### 方式二：在总控菜单中运行
-- 双击运行 **`run.bat`** 或在终端执行 `.\run.ps1`，输入选项 **`O`** 即可调起整理程序。
+#### 方式二：在 NAS 控制台中运行
+- `fnos_tool.sh` 选 **`[7]`**（番号：整理 + 刮削全流程）或 **`[8]`**（仅整理）。
 
 #### 方式三：命令行自由调度
 ```powershell
@@ -271,16 +251,15 @@ python organize_videos.py -d "D:\Downloads\JAV"
 
 使用比对工具可自动扫描所有重复番号，对比体积与修改时间，帮您一键或人工选择保留哪一份：
 
-#### 方式一：双击一键执行（最方便）
-- 直接双击运行 **`compare.bat`**。
-- 按提示输入目录 A（如 `X:\`）和目录 B（如 `Y:\`），或直接把两个文件夹同时拖拽到 `compare.bat` 上。
+#### 方式一：交互式比对
+- 直接运行 **`python compare_videos.py "X:\" "Y:\"`**，按提示逐个决定保留哪一份。
 - 提供 3 种模式：
   1. **交互挑选模式**：逐个呈现彩色对比表格，输入 `[1]` 保留 A、`[2]` 保留 B、`[K]` 跳过、`[A]` 全局自动保留最大；
   2. **自动优选模式**：一键自动保留体积更大（画质更高）的一份，清理较小多余版本；
   3. **仅预演报告**：仅扫描并输出重复对比清单，不删除任何文件。
 
-#### 方式二：在总控菜单中运行
-- 双击运行 **`run.bat`** 或在终端执行 `.\run.ps1`，输入选项 **`D`** 即可调起比对去重工具。
+#### 方式二：在 NAS 控制台中运行
+- `fnos_tool.sh` 选 **`[10]`**（多盘/多目录影视查重比对）。
 
 #### 方式三：命令行灵活调用
 ```powershell
@@ -299,30 +278,23 @@ python compare_videos.py "X:\"
 
 ---
 
-## 🖥️ 交互式菜单一览（PowerShell 启动）
+## 🖥️ 交互式菜单
 
-双击 [run.bat](run.bat) 或在 PowerShell 中输入：
-```powershell
-.\run.ps1
-```
-将打开彩色控制台导航面板：
+仓库里只有一套交互式菜单：NAS 上的 `fnos_tool.sh`（14 项，见下文「飞牛 NAS 原生部署」）。Windows 侧没有 `.bat` / `.ps1` 启动器，所有能力都通过下文的命令行参数调用。
 
-| 快捷键 | 模式说明 | 适用场景 |
-| :---: | :--- | :--- |
-| **`U`** | **网址一键直达** | 输入网页 URL -> 自动解析番号 -> 自动查找磁力并归档 |
-| **`C`** | **剪贴板一键直达** | Jable 控制台复制后直接按此项，一键提取并查找磁力 |
-| **`1`** | **默认推荐模式** | 直接读取 `input_codes.txt`，自动匹配最高做种数磁链 |
-| **`2`** | **中文字幕优先** | 自动优先挑选带 `中文字幕` / `-C` / `中字` 标签的版本 |
-| **`3`** | **追加模式检索** | 检索结果追加到现有 `magnets.txt` 末尾，不覆盖原文件 |
-| **`4`** | **实时 Tracker 探测** | 开启原生 UDP 探针向全球 Tracker 实测当前活跃在线做种人数 |
-| **`5`** | **终端极速下载** | 检索后无缝调起内置 `aria2c` 直接在终端高速下载 |
-| **`6`** | **交互挑选模式** | 每个番号展示候选表格（包含大小/做种数/标题），由您手动挑选 |
-| **`7`** | **唤醒本地客户端** | 检索后直接唤醒 Windows 默认关联的迅雷 / BitComet 等工具 |
-| **`8`** | **推送到 qBittorrent** | 自动登录并推送到本机 qBittorrent WebUI 队列 |
-| **`9`** | **自定义临时输入** | 临时在命令行输入几个番号进行检索 |
-| **`O`** | **视频归类与清洗** | 剥离网址前缀/保留纯番号/系列前缀建文件夹/清理种子与垃圾 |
-| **`D`** | **跨盘比对与去重** | 扫描两个根目录/智能按番号比对/画质优选/选择保留哪一份 |
-| **`0`** | **打开历史文件夹** | 直接在 Windows 资源管理器中打开 `history` 归档文件夹 |
+常用入口对照：
+
+| 想做的事 | 命令 |
+| :--- | :--- |
+| 万能检索（番号 / 电影名 / 网址自动分流） | `python search.py` |
+| 番号磁力检索 | `python magnet_downloader.py -zh` |
+| 电影磁力检索 | `python movie_downloader.py -q "片名"` |
+| 番号整理 | `python organize_videos.py --dry-run` |
+| 电影整理 | `python organize_movies.py --dry-run` |
+| 跨盘比对去重 | `python compare_videos.py "X:\" "Y:\" --dry-run` |
+| 电影刮削 | `python scrape_movies.py` |
+| 飞牛影视 JAV 刮削 | `python scrape_feiniu.py` |
+| Web 控制台 | `python web_app.py` |
 
 ---
 
