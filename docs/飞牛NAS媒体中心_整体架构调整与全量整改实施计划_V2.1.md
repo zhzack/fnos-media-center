@@ -331,7 +331,7 @@ CI 落地后基线：**40 passed / 3 skipped / 1 xfailed**（无构建产物时 
 | **计划外发现** | `album_client.health()` 在未配置时返回 `configured=False` 而不抛异常，但其余方法都抛 `RuntimeError`；两种风格并存，已在测试里分别钉住，未统一（改动会影响 3D 工作台的错误提示文案） |
 | **计划外发现** | `store._init_db` 里的 `ALTER TABLE photos` 依赖"先建表后加列"的顺序；如果只把 DDL 搬走、把 ALTER 留在原地，新建库会因为列已存在而报错。所以 DDL 与补齐钩子必须一起搬 |
 | 未做 | 拆库（每域一个 `.db`）。跨库事务成本高于收益，所有权靠代码约束而非文件系统；见 `docs/15` §6 |
-| 基线 | 62 passed / 3 skipped / 1 xfailed（无构建产物 61/4/1），新增 22 条 |
+| 基线 | 本机 65 passed / 3 skipped / 1 xfailed，CI 口径 64/4/1（无构建产物 63/5/1），新增 25 条 |
 | 部署 | 2026-12-06 **09:04:43 CST** 重启 8810（PID 402614，版本 1.4.15，部署总耗时 26.2s）。生产库 `schema_version` 5 个域均为 1，`applied_at` = 09:04:44 CST；photos 23,984 / movies 202 与备份一致，`integrity_check = ok` |
 
 ### M3.5 部署能力升级（1–2 人日，**新增，必须在 M4 之前**）

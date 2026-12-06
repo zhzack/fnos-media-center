@@ -40,7 +40,7 @@
 ## 3. 验证（改完必跑，别凭感觉）
 
 ```bash
-# 后端：62 passed / 3 skipped / 1 xfailed 是当前基线
+# 后端：65 passed / 3 skipped / 1 xfailed 是当前基线（本机 torch 或 Mac 可用时）
 py -3.12 -m venv ../_venv-s3l          # 建在仓库外，避免污染工作区
 ../_venv-s3l/Scripts/pip install -e ".[imaging,ply,api,dev]" \
     --index-url https://pypi.org/simple
@@ -62,12 +62,20 @@ python scripts/deploy_studio3d.py --check
 
 | 状态 | 含义 |
 |---|---|
-| `skipped`（3 或 4 条） | 3 条需要 `torch`（渲染用例 + `test_rdna4_gemm_patch.py` 整模块），torch 按平台安装，没装就跳过；第 4 条是 UI 服务用例，**没有前端构建产物时跳过**（先 `npm run build` 就会跑） |
+| `skipped`（3～5 条） | 3 条需要 `torch`（渲染用例 + `test_rdna4_gemm_patch.py` 整模块），torch 按平台安装，没装就跳过；运镜导出那条在没有 torch、也 ssh 不到 Mac mini 时再跳一条（CI 就是这种）；还有 1 条 UI 服务用例，**没有前端构建产物时跳过**（先 `npm run build` 就会跑） |
 | `xfailed`（1 条） | `test_magic_byte_mismatch_decoding_and_zero_byte_guard`：0 字节文件该不该入库，实现与测试断言冲突，**待产品决策**，见 `docs/13` |
 | `warnings`（1 条） | `starlette.testclient` 的 httpx 弃用提示，上游问题 |
 
-所以两种合法基线：有构建产物 `62 passed / 3 skipped / 1 xfailed`，无构建产物 `61 passed / 4 skipped / 1 xfailed`。
-CI 会先构建再跑测试，走的是前者。
+四种合法基线（取决于「有没有前端构建产物」×「能不能真渲染」）：
+
+| 构建产物 | 本地 torch / Mac | 结果 |
+|---|---|---|
+| 有 | 有 | `65 passed / 3 skipped / 1 xfailed`（本机常态） |
+| 有 | 无 | `64 passed / 4 skipped / 1 xfailed`（**CI 走这条**，CI 先构建再跑测试） |
+| 无 | 有 | `64 passed / 4 skipped / 1 xfailed` |
+| 无 | 无 | `63 passed / 5 skipped / 1 xfailed` |
+
+判断环境差异用 `SPATIAL_LAB_MAC_HOST=nonexistent.invalid pytest -q` 模拟"没有 Mac"。
 
 CI 在 `.github/workflows/ci.yml`，三个作业：pytest（py3.11 + 3.12，含 schema 归属检查）、前端构建、文档链接与换行符。
 

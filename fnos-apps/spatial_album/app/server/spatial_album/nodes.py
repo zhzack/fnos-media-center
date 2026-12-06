@@ -30,6 +30,19 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def read_ssh_config() -> str:
+    """读 `/root/.ssh/config`；读不到就返回空串。
+
+    不能用 `is_file()` 先判：父目录 `/root` 是 0700，非 root 身份下 `stat()`
+    抛 `PermissionError` 而不是返回 False。构造函数里探测一个"有就更好"的
+    配置，不该有能力把整个应用拖垮（CI 上就是这样连带 24 条用例失败）。
+    """
+    try:
+        return (SSH_DIR / "config").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
 def ensure_nas_ssh_key() -> str:
     """Return NAS root SSH public key, generating an ed25519 keypair if absent."""
     SSH_DIR.mkdir(parents=True, exist_ok=True)
@@ -79,8 +92,8 @@ class NodeManager:
         with self._lock, self._connect() as conn:
             migrations.apply(conn, "nodes")
             cnt = conn.execute("SELECT COUNT(*) FROM compute_nodes").fetchone()[0]
-            if cnt == 0 and (SSH_DIR / "config").is_file():
-                cfg_txt = (SSH_DIR / "config").read_text(encoding="utf-8", errors="replace")
+            if cnt == 0:
+                cfg_txt = read_ssh_config()
                 if "192.168.68.97" in cfg_txt:
                     conn.execute(
                         """

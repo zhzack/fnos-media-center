@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import os
 import sqlite3
+import subprocess
 import time
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -12,6 +15,32 @@ from spatial_lab.catalog import CatalogStore
 from spatial_lab.job_manager import JobManager
 from spatial_lab.methods import MethodSpec
 from spatial_lab.nas_photos import NasPhotoManager
+
+
+def _render_available() -> bool:
+    """运镜导出要真的渲染：要么本机有 torch + plyfile，要么能 ssh 到局域网 Mac mini。
+
+    两个都没有时（比如 GitHub runner）任务会落进远程分支并必然失败——那是环境
+    缺失，不是代码回归，所以显式 skip。探测只做一次，失败按 2 秒超时收口。
+    """
+    if JobManager._can_render_locally():
+        return True
+    host = os.environ.get("SPATIAL_LAB_MAC_HOST", "mac").strip()
+    try:
+        proc = subprocess.run(
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=2", host, "true"],
+            capture_output=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return proc.returncode == 0
+
+
+requires_render = pytest.mark.skipif(
+    not _render_available(),
+    reason="运镜导出需要本地 torch+plyfile，或可 ssh 的局域网 Mac mini；两者都没有则跳过",
+)
 
 
 def _make_sample_image(path: Path, color: tuple[int, int, int] = (80, 140, 210)) -> None:
@@ -300,6 +329,7 @@ def _write_mini_ply(path: Path) -> None:
     path.write_bytes(bytes(buf))
 
 
+@requires_render
 def test_gallery_and_nondestructive_camera_script_export(tmp_path: Path) -> None:
     import hashlib
 
