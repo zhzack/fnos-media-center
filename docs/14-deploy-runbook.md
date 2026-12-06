@@ -108,28 +108,62 @@ Python 侧 `spatial_lab/paths.py:app_root()` 读它（没设时才按标记文�
 > **8765 依赖相册的 venv**：相册被卸载/重装会带走 `/vol1/@appdata/spatial_album/.venv`，
 > 8765 随即起不来。自检会把这句话直接写进日志。彻底解法是给 8765 独立 venv（V2.1 的 M6）。
 
-## 4. Media Hub 8090：没有脚本
+## 4. Media Hub 8090：用部署脚本，别再手工 scp
 
-代码是 `/vol1/1000/tools/media-organizer` 下的一份手工副本，跑在用户 home、不受应用中心备份策略覆盖。
-改完要生效只有两步：
+代码是 `/vol1/1000/tools/media-organizer` 下的一份平铺副本，跑在用户 home、不受应用中心备份策略覆盖。
+**M6 之后不要再逐个 scp**：手工挑文件正是 2026-12-06 那次漂移的原因（5 个 `.py` 落后于仓库，
+其中 `code_parser.py` 还停在 M4 共享包改造之前，服务却照样 200）。
 
 ```bash
-# 1) 上传改动的文件（在仓库根执行）
-scp services/media-organizer/<改动的文件>.py b1ue@192.168.68.146:/vol1/1000/tools/media-organizer/
-
-# 2) 重启（需 root；b1ue 的 sudo 要密码）
-sudo systemctl restart fnos-media-hub
-# 或无密码通道：
-ssh b1ue@192.168.68.146 'docker run --rm --privileged --pid=host -v /:/host alpine:3.19 \
-  chroot /host /bin/sh -c "systemctl restart fnos-media-hub && systemctl is-active fnos-media-hub"'
-
-# 3) 校验
-curl -s -o /dev/null -w '%{http_code}\n' http://192.168.68.146:8090/
+# 只读比对（看看线上和仓库差多少）
+python scripts/deploy_media_hub.py --check
+# 正式部署：备份 → 上传 → md5 校验 → 依赖检查 → 重启 → 三层验收
+python scripts/deploy_media_hub.py
+# 回滚
+python scripts/deploy_media_hub.py --rollback
 ```
+
+脚本的**同步面是白名单**：顶层 `*.py`、`requirements.txt`、`web/`、`packages/media_core/`。
+`config.json`、`history/`、`downloads/`、`logs/`、`input_codes.txt`、`fnos_tool.sh` 一律不碰
+（前几个是运行时数据，最后一个是下面那段已知漂移）。部署后自动验收三件事：首页内容与本地
+`web/index.html` 逐字节一致、`/api/parse_codes` 能把 `SSIS-123` 解出来（证明共享包与目录布局都对）、
+`/api/paths` 返回 `success:true`。**只看 md5 会被"文件到了但服务起不来"骗过**，M7a 已经吃过一次亏。
+
+### M6：8090 已迁到 FastAPI（2026-12-06 10:44 首次上线，最终重启 10:48:44 CST）
+
+| 项 | 迁之前 | 迁之后 |
+|---|---|---|
+| HTTP 层 | `ThreadingHTTPServer` + `BaseHTTPRequestHandler`（606 行单文件） | FastAPI + uvicorn |
+| 代码 | 全在 `web_app.py` | `web_app.py`（入口）/ `web_api.py`（路由）/ `web_handlers.py`（业务）/ `aria2_service.py` |
+| 启动命令 | `python3 web_app.py --port 8090` | **不变**，unit 无需改动 |
+| 健康检查 | 无 | `GET /api/health` → `{"status":"ok","version":"2.0.0"}` |
+| 依赖 | pillow / requests / bs4 / rich | 再加 `fastapi` + `uvicorn` |
+
+新装机器（或重做完系统）只需一次：
+
+```bash
+# 8090 用的是系统 /usr/bin/python3，Debian 12 受 PEP 668 管理，必须带这两个 flag
+python3 -m pip install --user --break-system-packages fastapi uvicorn
+```
+
+漏装不会静默降级：`web_app.py` 会打印缺什么并以 **78（EX_CONFIG）** 退出，日志里一眼能看出来。
+部署脚本的 `ensure_deps()` 也会在重启前自动补装。
+
+**TMDB key 的落点变了。** 仓库里的 `movie_downloader.py` 已不再硬编码 key，只从
+`TMDB_API_KEY` 环境变量读。部署时把线上旧代码里的那把 key 迁到了
+`/etc/systemd/system/fnos-media-hub.service.d/tmdb.conf`（root、`0600`、`daemon-reload`），
+**没有进仓库、没有改主 unit**。当前仍是旧 key，轮换后只改这个 drop-in 再重启即可：
+
+```bash
+# 轮换：改完 drop-in 后 systemctl daemon-reload && systemctl restart fnos-media-hub
+```
+
+前端 `web/index.html` 一行没改：路径、字段名、CORS、业务失败仍是 `HTTP 200 + success:false`、
+未知路径仍是 `{"error":"Not Found"}`。`tests/test_media_hub_api.py`（38 条）把这些约定逐条钉住了。
 
 ### 已知漂移：`fnos_tool.sh`（务必先看再覆盖）
 
-2026-12-06 逐文件比对，17 个脚本里 **16 个与仓库一致，只有 `fnos_tool.sh` 不同**：
+2026-12-06 首次逐文件比对，17 个脚本里 **16 个与仓库一致，只有 `fnos_tool.sh` 不同**：
 
 ```
 NAS  /vol1/1000/tools/media-organizer/fnos_tool.sh:496
@@ -149,6 +183,10 @@ NAS 上这一份把 **sudo 密码明文写进了脚本**（仓库里的是干净
 
 我没有改它：这属于凭据处置，需要你确认。
 
+> M6 部署（10:44）把此前漂移的 4 个业务 `.py` 与 `web_app.py` 一并同步了，
+> `fnos_tool.sh` 仍按上面的结论保留线上原样。`deploy_media_hub.py` 的白名单
+> 特意排除了它并有用例钉住，避免哪次"顺手全量同步"把它覆盖掉。
+
 ## 5. 变更后的验收清单
 
 ```bash
@@ -156,8 +194,9 @@ NAS 上这一份把 **sudo 密码明文写进了脚本**（仓库里的是干净
 curl -s http://192.168.68.146:8810/api/v1/health | python -c "import sys,json;d=json.load(sys.stdin);print(d['version'],d['stats'])"
 # 8765
 curl -s http://192.168.68.146:8765/api/health | python -c "import sys,json;d=json.load(sys.stdin);print(d['python'],d['viewer_index'])"
-# 8090
-curl -s -o /dev/null -w '8090:%{http_code}\n' http://192.168.68.146:8090/
+# 8090（M6 起有健康检查，别只看首页 200）
+curl -s http://192.168.68.146:8090/api/health
+python scripts/deploy_media_hub.py --check
 ```
 
 再看日志（都以 root 写入，普通用户读不到 `journalctl`）：

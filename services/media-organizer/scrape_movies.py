@@ -18,12 +18,11 @@ import time
 import argparse
 import urllib.request
 import urllib.parse
-from pathlib import Path
 from typing import Dict, List, Optional, Any, Tuple
 
-_REPO_PKG_DIR = Path(__file__).resolve().parents[2] / "packages"
-if _REPO_PKG_DIR.is_dir() and str(_REPO_PKG_DIR) not in sys.path:
-    sys.path.insert(0, str(_REPO_PKG_DIR))
+from pkg_path import ensure_packages_on_path
+
+ensure_packages_on_path()
 
 from media_clients.tmdb import (
     TMDB_IMAGE_BASE_ORIGINAL,

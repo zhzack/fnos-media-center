@@ -4,3 +4,9 @@ pillow>=10.0
 requests>=2.31
 beautifulsoup4>=4.12
 rich>=13.0
+
+# 8090 从 ThreadingHTTPServer 迁到 FastAPI（M6）：这两个必须装，否则 web_app.py
+# 会打印"缺少依赖"并以 78 退出（EX_CONFIG）。飞牛 NAS 的 /usr/bin/python3
+# 受 PEP 668 管理，安装要带 --user --break-system-packages，见 docs/14 §4。
+fastapi>=0.110
+uvicorn>=0.27

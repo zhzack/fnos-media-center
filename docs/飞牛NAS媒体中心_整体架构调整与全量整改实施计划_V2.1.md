@@ -371,11 +371,29 @@ CI 落地后基线：**40 passed / 3 skipped / 1 xfailed**（无构建产物时 
 
 ### M6 服务现代化与统一前端（4–6 人日，可延后）
 
-- [ ] `media-organizer` 按路由从 `http.server` 迁 FastAPI，临时端口并行验证，保留旧入口。
+- [x] `media-organizer` 按路由从 `http.server` 迁 FastAPI，临时端口并行验证，保留旧入口。
+      **2026-12-06 完成并上线**，执行记录见下方《M6 执行记录》。
 - [ ] 拆 `MoviesWallView.vue`（2,287 行）：筛选、刮削、待播、分类、播放器编排各自独立。
 - [ ] 拆 `ProVideoPlayer.vue`（2,173 行）：播放状态、控制、字幕、快捷键。
 - [ ] API 调用收敛到模块级客户端。
 - [ ] 8765 独立 venv，解除对相册 venv 的依赖。
+
+**M6 执行记录（2026-12-06 10:44 首次上线，10:48:44 CST 归一化重部署为最终版本）**
+
+| 项 | 结果 |
+|---|---|
+| 拆分 | `web_app.py` 606 行 → 入口 76 行；新增 `web_api.py`（路由/CORS/404）、`web_handlers.py`（业务，纯函数）、`aria2_service.py`、`pkg_path.py` |
+| 兼容 | systemd `ExecStart` 一字未改；`web/index.html` 一字未改；字段、CORS、业务失败 200、非法 JSON 当空 body、404 形状全部保持 |
+| 入口 | `python3 web_app.py --port 8090`（unit 不变），新增 `GET /api/health` 供部署验收 |
+| 共享包 | `pkg_path.py` 统一解析 `media_core` 位置；部署时把 `packages/media_core` 落到服务目录下 `packages/`，`/api/parse_codes` 线上实测通过 |
+| 部署 | 新增 `scripts/deploy_media_hub.py`（白名单同步、备份、md5、依赖自检、重启轮询、三层验收）；此前"没有脚本、靠手工 scp"的坑关闭 |
+| 依赖 | `fastapi` / `uvicorn` 装到 b1ue 的 user site（`/usr/bin/python3` 受 PEP 668 管理，需 `--user --break-system-packages`），漏装时服务以 78 退出并打印修复命令 |
+| 密钥 | 仓库版 `movie_downloader.py` 只读 `TMDB_API_KEY`；线上旧 key 迁入 root 所有、0600 的 systemd drop-in，**仓库无明文**；轮换仍需用户决策 |
+| 测试 | `tests/test_media_hub_api.py` 38 条（契约）+ `tests/test_deploy_media_hub.py` 9 条（同步白名单）；本机 143 passed / 1 xfailed |
+| 线上 | 8090 `active`，`NRestarts=0`，最终重启 `10:48:44 CST`（PID 477282），`/api/health` version=2.0.0 |
+
+**未做的 4 项**（本轮按用户选择只做 FastAPI）：两个巨型 Vue 拆分、API 客户端收敛、8765 独立 venv。
+8765 独立 venv 需联网装轮子（相册 venv 无 pip 权限、缺 plyfile），仍未解决。
 
 ### M7a 纯搬迁（1 人日，可提前到 M2 之后）
 

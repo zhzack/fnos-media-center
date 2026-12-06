@@ -31,6 +31,10 @@
 | media-organizer | 8090 | `ThreadingHTTPServer` | `web_app.py:576`、`extra_routes.py:28` |
 | spatial_lab 工作台 | 8765 | `python -m spatial_lab.api_app` | `api_app.py`、前端 `HoneyviewLightbox.vue:70` |
 
+> **注（后补）**：上表是 2026-12-06 审计当时的快照，其中的 `ThreadingHTTPServer` 与
+> `web_app.py:576` 行号是历史事实，保留不改。M6（同日 10:44）之后 8090 已迁到
+> FastAPI + uvicorn，入口文件名与 systemd 的 `ExecStart` 未变，见 `docs/14` §4。
+
 > 8765 的部署位置需注意：`docs/09:158` 称 `spatial-3d-lab.service`（8765）「服务于 3D 工作站」，但同一文档的架构图（:12）把 8765 画在 Win/Mac 侧。两种形态都可能存在（NAS 上一份 + 工作站一份），因此实际是 **3–4 个进程、跨 1–2 台机器**。这一点文档没有说清，属未确认项。
 
 **基线状态（重要）**：本次**未能执行测试**。当前解释器 Python 3.13.14 未安装 `pytest`/`fastapi`/`PIL`，仓库内无 venv、无 Python lockfile（`pyproject.toml:11` `dependencies = []`）。`.pytest_cache` 最后写入时间为 11-28，早于绝大多数代码（12-06），`lastfailed` 为空但已失效。因此下文中「测试是否通过」一律为**未验证**，不臆测。

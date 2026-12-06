@@ -38,7 +38,11 @@
 ```text
 media-organizer/
 │
-├── web_app.py                  # 飞牛 NAS 影视中枢 Web 服务核心 (REST API + 磁盘扫描 + Aria2 调度)
+├── web_app.py                  # 8090 入口：argparse + uvicorn（systemd 的 ExecStart 保持这一行不变）
+├── web_api.py                  # FastAPI 路由、CORS、404 形状、/api/health（M6 新增）
+├── web_handlers.py             # 各端点的业务逻辑，纯函数，可单测（M6 新增）
+├── aria2_service.py            # Aria2 RPC 守护与任务交互、体积/速率格式化（M6 新增）
+├── pkg_path.py                 # 解析 media_core/media_clients 共享包目录（M6 新增）
 ├── web/
 │   └── index.html              # 单页 Web 控制台 (自适应手机/平板/电脑，支持任意选盘下载)
 ├── search.py                   # 智能万能检索入口 (输入番号/电影名/网址均可，自动识别类型并调度对应引擎)
@@ -78,7 +82,10 @@ media-organizer/
 
 - **访问地址**：
   - 飞牛 NAS（局域网内任意手机/平板/电脑）：**`http://192.168.68.146:8090`**
-  - 本地运行：`python web_app.py`，然后打开 `http://127.0.0.1:8090`
+  - 本地运行：`python3 -m pip install --user --break-system-packages fastapi uvicorn` 后
+    `python web_app.py [-p 8090] [-b 0.0.0.0]`，然后打开 `http://127.0.0.1:8090`
+  - 健康检查：`curl http://127.0.0.1:8090/api/health`（返回 `{"status":"ok","version":"2.0.0"}`）
+  - 部署到 NAS：**别手工 scp**，在仓库根跑 `python scripts/deploy_media_hub.py`（细节见 `docs/14` §4）
 - **核心特色**：
   1. **万能智能搜索**：输入片名、番号或网址，自动识别并多源聚合检索，电影自动匹配 TMDB 官方海报与评分；
   2. **自由挑选 NAS 存储位置**：自动扫描并列出飞牛影视已配置的媒体库文件夹（电影库/网剧库/动漫库/番号库）与所有外接硬盘，点击即可切换，亦支持手动输入任意自定义路径；

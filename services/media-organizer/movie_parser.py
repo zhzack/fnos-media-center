@@ -7,12 +7,11 @@
 
 import os
 import sys
-from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any
 
-_REPO_PKG_DIR = Path(__file__).resolve().parents[2] / "packages"
-if _REPO_PKG_DIR.is_dir() and str(_REPO_PKG_DIR) not in sys.path:
-    sys.path.insert(0, str(_REPO_PKG_DIR))
+from pkg_path import ensure_packages_on_path
+
+ensure_packages_on_path()
 
 from media_core.titles import (
     CLEAN_PATTERNS,

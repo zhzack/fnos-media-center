@@ -16,6 +16,11 @@
 | Media Hub 搜片下载 | 8090 | `services/media-organizer/` | `fnos-media-hub.service` | `systemctl restart fnos-media-hub` |
 | 3D 工作台 | 8765 | `apps/studio3d/src/spatial_lab/` + `apps/studio3d/viewer/` | `run_studio3d.sh` → `-m spatial_lab.api_app` | `systemctl restart spatial-3d-lab` |
 
+> **8090 已迁 FastAPI（M6）**：`web_app.py` 仍是入口、`web_app.py --port 8090` 仍是 unit 的
+> `ExecStart`（没动 unit），但部署**必须**走 `python scripts/deploy_media_hub.py`——手工 scp
+> 单文件已经造成过 5 个模块漂移。服务用 `/usr/bin/python3`，`fastapi`/`uvicorn` 装在 b1ue
+> 的 user site（PEP 668，见 `docs/14` §4）；TMDB key 在 systemd drop-in 里，不在仓库。
+
 `fnos_hub` 不是"外壳"而已：它的 `PROXY_TARGETS` 已把 album/media/3d 反代到 8810/8090/8765，
 `/p/album|media|3d` 就是统一入口。**不要再新建一个 Portal 应用**。
 
@@ -44,8 +49,8 @@
 ## 3. 验证（改完必跑，别凭感觉）
 
 ```bash
-# 后端：96 passed / 1 xfailed 是装齐 torch、且前端产物已构建时的基线；
-# 缺 torch（3 条）或未构建 UI（部分用例）会显示为 skipped，先确认是不是环境问题再怀疑代码
+# 后端：143 passed / 1 xfailed 是装齐 torch、前端产物已构建时的基线（M6/M7b 后）
+# 缺 torch 或没构建 UI 会显示为 skipped，先确认是不是环境问题再怀疑代码
 py -3.12 -m venv ../_venv-s3l          # 建在仓库外，避免污染工作区
 ../_venv-s3l/Scripts/pip install -e ".[imaging,ply,api,dev]" \
     --index-url https://pypi.org/simple
@@ -80,7 +85,9 @@ python scripts/deploy_studio3d.py --check
 | `xfailed`（1 条） | `test_magic_byte_mismatch_decoding_and_zero_byte_guard`：0 字节文件该不该入库，实现与测试断言冲突，**待产品决策**，见 `docs/13` |
 | `warnings`（1 条） | `starlette.testclient` 的 httpx 弃用提示，上游问题 |
 
-四种合法基线（取决于「有没有前端构建产物」×「能不能真渲染」）：
+四种合法基线（取决于「有没有前端构建产物」×「能不能真渲染」）。
+**下表是 M7b 之前的旧基线**：M7b 加了 7 条、M6 加了 47 条与框架无关的用例，
+所以实际 passed 数 = 下表数字 + 54，skip 数不变；CI 具体数字以 `.github/workflows/ci.yml` 输出为准。
 
 | 构建产物 | 本地 torch / Mac | 结果 |
 |---|---|---|
