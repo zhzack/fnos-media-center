@@ -833,6 +833,20 @@
         "notnull": 1,
         "pk": 0,
         "type": "TEXT"
+      },
+      {
+        "default": "0",
+        "name": "liked",
+        "notnull": 1,
+        "pk": 0,
+        "type": "INTEGER"
+      },
+      {
+        "default": "0",
+        "name": "user_rating",
+        "notnull": 1,
+        "pk": 0,
+        "type": "REAL"
       }
     ],
     "foreign_keys": [

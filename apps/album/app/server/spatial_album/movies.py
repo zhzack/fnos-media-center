@@ -116,6 +116,9 @@ class MovieStore:
         self.db_path = db_path
         self.thumbs_dir = thumbs_dir / "movies"
         self.thumbs_dir.mkdir(parents=True, exist_ok=True)
+        self.actors_dir = self.thumbs_dir / "actors"
+        self.actors_dir.mkdir(parents=True, exist_ok=True)
+        self.actors_cache_file = self.thumbs_dir / "actors_cache.json"
         self.ignored_paths_file = self.db_path.parent / "ignored_movie_paths.json"
         self._lock = threading.RLock()
         self._mediainfo_cache: dict[tuple[str, int, int], dict[str, Any]] = {}
@@ -485,6 +488,9 @@ class MovieStore:
             "videos": videos,
             "episode_count": len(videos),
             "file_size": int(r["file_size"] or 0),
+            "liked": bool(r["liked"]) if "liked" in r.keys() else False,
+            "user_rating": float(r["user_rating"] or 0) if "user_rating" in r.keys() else 0.0,
+            "watched": bool(r["completed"]) if "completed" in r.keys() else False,
             "watch": {
                 "video_path": r["watch_video_path"] if "watch_video_path" in r.keys() else "",
                 "position_sec": pos,
@@ -504,7 +510,11 @@ class MovieStore:
         genre: str = "",
         year: str = "",
         query: str = "",
+        actor: str = "",
         only_watched: bool = False,
+        only_liked: bool = False,
+        watch_state: str = "all",
+        sort_by: str = "recent",
         exclude_jav: bool = False,
         offset: int = 0,
         limit: int = 40,
@@ -541,13 +551,36 @@ class MovieStore:
             params.append(f'%"{genre}"%')
         if only_watched:
             clauses.append("wh.last_watched_at IS NOT NULL")
+        if only_liked:
+            clauses.append("COALESCE(m.liked, 0) = 1")
+        if watch_state == "watched":
+            clauses.append("COALESCE(wh.completed, 0) = 1")
+        elif watch_state == "unwatched":
+            clauses.append("COALESCE(wh.completed, 0) = 0")
+        elif watch_state == "in_progress":
+            clauses.append("wh.position_sec > 5 AND COALESCE(wh.completed, 0) = 0")
+        if actor.strip():
+            like_actor = f"%{actor.strip()}%"
+            clauses.append("(m.actors_json LIKE ? OR m.director LIKE ?)")
+            params.extend([like_actor, like_actor])
         if query.strip():
             like = f"%{query.strip()}%"
             clauses.append("(m.title LIKE ? OR m.original_title LIKE ? OR m.actors_json LIKE ? OR m.director LIKE ? OR m.folder_path LIKE ?)")
             params.extend([like, like, like, like, like])
 
         where_sql = "WHERE " + " AND ".join(clauses)
-        order_sql = "ORDER BY wh.last_watched_at DESC, m.movie_id DESC" if only_watched else "ORDER BY m.updated_at DESC, m.rating DESC, m.movie_id DESC"
+        if only_watched:
+            order_sql = "ORDER BY wh.last_watched_at DESC, m.movie_id DESC"
+        elif sort_by == "user_rating":
+            order_sql = "ORDER BY m.user_rating DESC, m.rating DESC, m.movie_id DESC"
+        elif sort_by == "rating":
+            order_sql = "ORDER BY m.rating DESC, m.user_rating DESC, m.movie_id DESC"
+        elif sort_by == "year":
+            order_sql = "ORDER BY m.year DESC, m.rating DESC, m.movie_id DESC"
+        elif sort_by == "title":
+            order_sql = "ORDER BY m.title COLLATE NOCASE ASC, m.movie_id DESC"
+        else:
+            order_sql = "ORDER BY m.updated_at DESC, m.rating DESC, m.movie_id DESC"
         clean_limit = max(1, min(limit, 120))
         clean_offset = max(0, offset)
 
@@ -613,6 +646,18 @@ class MovieStore:
                 if clean_offset == 0
                 else []
             )
+            liked_count = (
+                conn.execute(
+                    f"""
+                    SELECT COUNT(*)
+                    FROM movies m
+                    JOIN movie_libraries ml ON ml.library_id = m.library_id
+                    WHERE COALESCE(m.liked, 0) = 1{jav_guard}
+                    """
+                ).fetchone()[0]
+                if clean_offset == 0
+                else 0
+            )
 
         genres_set: set[str] = set()
         for gr in genre_rows:
@@ -642,6 +687,7 @@ class MovieStore:
             "years": [r["year"] for r in year_rows] if clean_offset == 0 else [],
             "category_counts": category_counts if clean_offset == 0 else {},
             "total_all": total_all if clean_offset == 0 else 0,
+            "liked_count": int(liked_count or 0) if clean_offset == 0 else 0,
         }
 
     def get_movie(self, movie_id: int) -> dict[str, Any] | None:
@@ -1237,3 +1283,287 @@ class MovieStore:
                 self._mediainfo_cache.clear()
             self._mediainfo_cache[cache_key] = info
         return info
+
+    def set_user_marks(
+        self,
+        movie_id: int,
+        *,
+        liked: bool | None = None,
+        watched: bool | None = None,
+        user_rating: float | None = None,
+    ) -> dict[str, Any] | None:
+        """Update user preference marks: liked, manual watched flag, and personal rating (0-10)."""
+        now = _utc_now()
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM movies WHERE movie_id = ?", (movie_id,)).fetchone()
+            if not row:
+                return None
+
+            sets: list[str] = []
+            vals: list[Any] = []
+            if liked is not None:
+                sets.append("liked = ?")
+                vals.append(1 if liked else 0)
+            if user_rating is not None:
+                clean_score = round(max(0.0, min(10.0, float(user_rating))), 1)
+                sets.append("user_rating = ?")
+                vals.append(clean_score)
+            if sets:
+                sets.append("updated_at = ?")
+                vals.append(now)
+                vals.append(movie_id)
+                conn.execute(f"UPDATE movies SET {', '.join(sets)} WHERE movie_id = ?", tuple(vals))
+
+            if watched is not None:
+                wh = conn.execute("SELECT * FROM watch_history WHERE movie_id = ?", (movie_id,)).fetchone()
+                if wh:
+                    conn.execute(
+                        "UPDATE watch_history SET completed = ?, last_watched_at = ? WHERE movie_id = ?",
+                        (1 if watched else 0, now if watched else wh["last_watched_at"], movie_id),
+                    )
+                elif watched:
+                    vpath = str(row["primary_video_path"] or "")
+                    conn.execute(
+                        """
+                        INSERT INTO watch_history (movie_id, video_path, position_sec, duration_sec, completed, last_watched_at)
+                        VALUES (?, ?, 0, 0, 1, ?)
+                        """,
+                        (movie_id, vpath, now),
+                    )
+        return self.get_movie(movie_id)
+
+    def clear_scrape_metadata(self, movie_id: int, *, clear_artwork: bool = True) -> dict[str, Any] | None:
+        """Remove wrongly scraped NFO/artwork metadata and restore original file-based title/info."""
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT m.*, ml.root_path AS lib_root FROM movies m JOIN movie_libraries ml ON ml.library_id = m.library_id WHERE m.movie_id = ?",
+                (movie_id,),
+            ).fetchone()
+            if not row:
+                return None
+
+            raw_folder = Path(str(row["folder_path"] or ""))
+            lib_root = Path(str(row["lib_root"] or "")).resolve()
+            primary_vp = Path(str(row["primary_video_path"] or ""))
+            is_root_file = raw_folder.is_file() or (primary_vp.name != "" and raw_folder == primary_vp)
+            folder = raw_folder.parent if is_root_file else raw_folder
+            p_stem = primary_vp.stem if primary_vp.name else raw_folder.stem
+
+            # Remove NFO files safely
+            nfo_candidates: list[Path] = []
+            if row["nfo_path"]:
+                nfo_candidates.append(Path(row["nfo_path"]))
+            if folder.is_dir():
+                if p_stem:
+                    nfo_candidates.append(folder / f"{p_stem}.nfo")
+                if not is_root_file:
+                    nfo_candidates.extend([folder / "movie.nfo", folder / "tvshow.nfo"])
+
+            for np in nfo_candidates:
+                try:
+                    rp = np.resolve()
+                    if np.is_file() and (lib_root in rp.parents or rp.parent == lib_root):
+                        np.unlink()
+                except OSError:
+                    pass
+
+            if clear_artwork:
+                art_candidates: list[Path] = []
+                for col in ("poster_path", "fanart_path"):
+                    if row[col]:
+                        art_candidates.append(Path(row[col]))
+                if folder.is_dir():
+                    if p_stem:
+                        for suffix_tag in ("poster", "fanart"):
+                            for ext in (".jpg", ".jpeg", ".png", ".webp"):
+                                art_candidates.append(folder / f"{p_stem}-{suffix_tag}{ext}")
+                        art_candidates.append(folder / f"{p_stem}.jpg")
+                    if not is_root_file:
+                        for cname in (*POSTER_NAMES, *FANART_NAMES):
+                            art_candidates.append(folder / cname)
+                for ap in art_candidates:
+                    try:
+                        rp = ap.resolve()
+                        if ap.is_file() and (lib_root in rp.parents or rp.parent == lib_root):
+                            ap.unlink()
+                    except OSError:
+                        pass
+
+                # Also clear cached ffmpeg video-frame poster so it can rebuild cleanly if desired
+                if row["primary_video_path"]:
+                    vkey = hashlib.sha1(str(row["primary_video_path"]).encode("utf-8")).hexdigest()
+                    cached_poster = self.thumbs_dir / f"{vkey}.jpg"
+                    if cached_poster.is_file():
+                        try:
+                            cached_poster.unlink()
+                        except OSError:
+                            pass
+
+            if is_root_file:
+                raw_title = raw_folder.stem or primary_vp.stem or str(movie_id)
+                raw_year = re.search(r"\((\d{4})\)", raw_folder.stem).group(1) if re.search(r"\((\d{4})\)", raw_folder.stem) else ""
+            else:
+                raw_title = re.sub(r"\(\d{4}\)$", "", raw_folder.name).strip() or primary_vp.stem or raw_folder.name
+                raw_year = re.search(r"\((\d{4})\)", raw_folder.name).group(1) if re.search(r"\((\d{4})\)", raw_folder.name) else ""
+
+            now = _utc_now()
+            conn.execute(
+                """
+                UPDATE movies SET
+                    title = ?, original_title = '', year = ?, rating = 0, runtime_min = 0,
+                    plot = '', genres_json = '[]', director = '', actors_json = '[]',
+                    poster_path = '', fanart_path = '', nfo_path = '', category_override = '',
+                    updated_at = ?
+                WHERE movie_id = ?
+                """,
+                (raw_title, raw_year, now, movie_id),
+            )
+        return self.get_movie(movie_id)
+
+    def _actor_avatar_path(self, name: str) -> Path:
+        key = hashlib.sha1(name.strip().encode("utf-8")).hexdigest()[:16]
+        return self.actors_dir / f"{key}.jpg"
+
+    def get_actor_avatar_file(self, name: str) -> Path | None:
+        clean = name.strip()
+        if not clean:
+            return None
+        p = self._actor_avatar_path(clean)
+        return p if p.is_file() and p.stat().st_size > 100 else None
+
+    def _load_actors_cache(self) -> dict[str, dict[str, Any]]:
+        if not self.actors_cache_file.is_file():
+            return {}
+        try:
+            raw = json.loads(self.actors_cache_file.read_text(encoding="utf-8"))
+            return raw if isinstance(raw, dict) else {}
+        except Exception:
+            return {}
+
+    def _save_actors_cache(self, cache: dict[str, dict[str, Any]]) -> None:
+        tmp = self.actors_cache_file.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(self.actors_cache_file)
+
+    def get_actor_profile(
+        self,
+        name: str,
+        *,
+        exclude_jav: bool = False,
+        tmdb_client: Any = None,
+        proxy: str | None = None,
+    ) -> dict[str, Any]:
+        """Return actor/director bio, cached portrait URL, and grouped works across visible movies."""
+        clean_name = name.strip()
+        if not clean_name:
+            return {
+                "name": "",
+                "original_name": "",
+                "biography": "",
+                "birthday": "",
+                "place_of_birth": "",
+                "has_avatar": False,
+                "avatar_url": "",
+                "total_works": 0,
+                "avg_rating": 0.0,
+                "genres": [],
+                "acted_movies": [],
+                "directed_movies": [],
+            }
+
+        jav_guard = " AND LOWER(COALESCE(NULLIF(m.category_override, ''), ml.category)) != 'jav'" if exclude_jav else ""
+        like_pat = f"%{clean_name}%"
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT m.*, ml.category AS lib_category, wh.video_path AS watch_video_path, wh.position_sec, wh.duration_sec, wh.completed, wh.last_watched_at
+                FROM movies m
+                JOIN movie_libraries ml ON ml.library_id = m.library_id
+                LEFT JOIN watch_history wh ON wh.movie_id = m.movie_id
+                WHERE (m.actors_json LIKE ? OR m.director LIKE ?){jav_guard}
+                ORDER BY m.year DESC, m.rating DESC, m.movie_id DESC
+                """,
+                (like_pat, like_pat),
+            ).fetchall()
+
+        acted: list[dict[str, Any]] = []
+        directed: list[dict[str, Any]] = []
+        seen_ids: set[int] = set()
+        genre_counts: dict[str, int] = {}
+        ratings: list[float] = []
+        low_target = clean_name.lower()
+
+        for r in rows:
+            item = self._row_to_movie(r)
+            in_actors = any(a.strip().lower() == low_target for a in item["actors"])
+            in_dirs = any(d.strip().lower() == low_target for d in re.split(r"[,/]", item["director"] or "") if d.strip())
+            if not in_actors and not in_dirs:
+                continue
+            if in_actors:
+                acted.append(item)
+            if in_dirs:
+                directed.append(item)
+            if item["movie_id"] not in seen_ids:
+                seen_ids.add(item["movie_id"])
+                if item["rating"] > 0:
+                    ratings.append(float(item["rating"]))
+                for g in item["genres"]:
+                    genre_counts[g] = genre_counts.get(g, 0) + 1
+
+        with self._lock:
+            cache = self._load_actors_cache()
+            meta = dict(cache.get(clean_name) or {})
+
+        avatar_file = self._actor_avatar_path(clean_name)
+        if not meta.get("fetched") and tmdb_client is not None:
+            try:
+                info = tmdb_client.search_person(clean_name)
+                if info:
+                    meta = {
+                        "fetched": True,
+                        "original_name": info.get("original_name") or "",
+                        "biography": info.get("biography") or "",
+                        "birthday": info.get("birthday") or "",
+                        "place_of_birth": info.get("place_of_birth") or "",
+                    }
+                    purl = str(info.get("profile_url") or "")
+                    if purl and not avatar_file.is_file():
+                        try:
+                            import httpx  # noqa: PLC0415
+
+                            for px in ((proxy, None) if proxy else (None,)):
+                                try:
+                                    with httpx.Client(timeout=6.0, proxy=px, follow_redirects=True) as cli:
+                                        resp = cli.get(purl)
+                                        if resp.status_code == 200 and len(resp.content) > 200:
+                                            avatar_file.write_bytes(resp.content)
+                                            break
+                                except Exception:
+                                    continue
+                        except Exception:
+                            pass
+                else:
+                    meta = {"fetched": True, "original_name": "", "biography": "", "birthday": "", "place_of_birth": ""}
+                with self._lock:
+                    cache = self._load_actors_cache()
+                    cache[clean_name] = meta
+                    self._save_actors_cache(cache)
+            except Exception as exc:
+                logger.debug("Actor lookup failed for %s: %s", clean_name, exc)
+
+        has_avatar = avatar_file.is_file() and avatar_file.stat().st_size > 100
+        top_genres = [k for k, _ in sorted(genre_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:6]]
+        return {
+            "name": clean_name,
+            "original_name": str(meta.get("original_name") or ""),
+            "biography": str(meta.get("biography") or ""),
+            "birthday": str(meta.get("birthday") or ""),
+            "place_of_birth": str(meta.get("place_of_birth") or ""),
+            "has_avatar": has_avatar,
+            "avatar_url": f"/api/v1/movies/actor/avatar?name={quote(clean_name)}" if has_avatar else "",
+            "total_works": len(seen_ids),
+            "avg_rating": round(sum(ratings) / len(ratings), 1) if ratings else 0.0,
+            "genres": top_genres,
+            "acted_movies": acted,
+            "directed_movies": directed,
+        }

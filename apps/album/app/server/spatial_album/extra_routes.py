@@ -12,6 +12,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFi
 from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
+from media_clients.tmdb import TmdbClient
 from spatial_album.movies import MovieStore
 from spatial_album.nodes import NodeManager, build_worker_bundle_bytes
 from spatial_album.scraper_and_subs import (
@@ -49,6 +50,16 @@ class MovieScrapeReq(BaseModel):
 
 class MovieCategoryReq(BaseModel):
     category: str
+
+
+class MovieMarksReq(BaseModel):
+    liked: bool | None = None
+    watched: bool | None = None
+    user_rating: float | None = None
+
+
+class MovieClearScrapeReq(BaseModel):
+    clear_artwork: bool = True
 
 
 class MovieLibUpdateReq(BaseModel):
@@ -276,7 +287,11 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
         genre: str = "",
         year: str = "",
         query: str = "",
+        actor: str = "",
         only_watched: bool = False,
+        only_liked: bool = False,
+        watch_state: str = "all",
+        sort_by: str = "recent",
         offset: int = Query(default=0, ge=0),
         limit: int = Query(default=40, ge=1, le=120),
     ) -> dict[str, Any]:
@@ -287,11 +302,38 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
             genre=genre,
             year=year,
             query=query,
+            actor=actor,
             only_watched=only_watched,
+            only_liked=only_liked,
+            watch_state=watch_state,
+            sort_by=sort_by,
             exclude_jav=_hide_jav(),
             offset=offset,
             limit=limit,
         )
+
+    @app.get("/api/v1/movies/actor")
+    def get_actor_profile(name: str) -> dict[str, Any]:
+        clean = name.strip()
+        if not clean:
+            raise HTTPException(status_code=400, detail="演员名称不能为空")
+        cfg = ScraperConfig.from_settings(store.get_settings())
+        tmdb_cli = TmdbClient(cfg.tmdb_api_key, proxy=cfg.http_proxy or None) if cfg.tmdb_api_key else None
+        return {
+            "actor": movie_store.get_actor_profile(
+                clean,
+                exclude_jav=_hide_jav(),
+                tmdb_client=tmdb_cli,
+                proxy=cfg.http_proxy or None,
+            )
+        }
+
+    @app.get("/api/v1/movies/actor/avatar")
+    def get_actor_avatar(name: str) -> Response:
+        p = movie_store.get_actor_avatar_file(name)
+        if p and p.is_file():
+            return FileResponse(p, headers={"Cache-Control": "public, max-age=3600"})
+        raise HTTPException(status_code=404, detail="暂无演员头像")
 
     @app.get("/api/v1/movies/ignored")
     def list_ignored_movies() -> dict[str, Any]:
@@ -483,6 +525,28 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
             updated = movie_store.set_movie_category(movie_id, req.category)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not updated:
+            raise HTTPException(status_code=404, detail="影片不存在")
+        return {"ok": True, "movie": updated}
+
+    @app.patch("/api/v1/movies/{movie_id}/marks")
+    def set_movie_marks(movie_id: int, req: MovieMarksReq) -> dict[str, Any]:
+        _get_visible_movie(movie_id)
+        updated = movie_store.set_user_marks(
+            movie_id,
+            liked=req.liked,
+            watched=req.watched,
+            user_rating=req.user_rating,
+        )
+        if not updated:
+            raise HTTPException(status_code=404, detail="影片不存在")
+        return {"ok": True, "movie": updated}
+
+    @app.post("/api/v1/movies/{movie_id}/clear-scrape")
+    def clear_movie_scrape(movie_id: int, req: MovieClearScrapeReq | None = None) -> dict[str, Any]:
+        _get_visible_movie(movie_id)
+        clear_artwork = True if req is None else bool(req.clear_artwork)
+        updated = movie_store.clear_scrape_metadata(movie_id, clear_artwork=clear_artwork)
         if not updated:
             raise HTTPException(status_code=404, detail="影片不存在")
         return {"ok": True, "movie": updated}

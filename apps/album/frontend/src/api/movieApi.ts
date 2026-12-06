@@ -1,4 +1,4 @@
-import type { MovieLibrary, MovieMediaInfo } from '../types';
+import type { ActorProfile, MovieLibrary, MovieMediaInfo } from '../types';
 import { apiRequest, postJson } from './http';
 
 /** Movie wall, scraping, watch history, subtitles, and persistent watch queue. */
@@ -70,6 +70,24 @@ export const movieApi = {
 
   setMovieCategory: (movieId: number, category: string) =>
     postJson<{ ok: boolean; movie: any }>(`/api/v1/movies/${movieId}/category`, { category }),
+
+  setMovieMarks: (
+    movieId: number,
+    payload: { liked?: boolean; watched?: boolean; user_rating?: number }
+  ) =>
+    apiRequest<{ ok: boolean; movie: any }>(`/api/v1/movies/${movieId}/marks`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  clearScrapeMetadata: (movieId: number, clearArtwork: boolean = true) =>
+    postJson<{ ok: boolean; movie: any }>(`/api/v1/movies/${movieId}/clear-scrape`, {
+      clear_artwork: clearArtwork,
+    }),
+
+  getActorProfile: (name: string) =>
+    apiRequest<{ actor: ActorProfile }>(`/api/v1/movies/actor?name=${encodeURIComponent(name)}`),
 
   deleteMovie: (movieId: number, deleteFiles: boolean = false) =>
     apiRequest<{ deleted: boolean; movie_id: number; deleted_files: boolean }>(

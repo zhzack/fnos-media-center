@@ -149,3 +149,89 @@ def test_category_counts_and_mediainfo_with_hide_jav(tmp_path: Path):
         assert filtered["total_all"] == 1
         assert filtered["category_counts"] == {"movie": 1}
         assert client.get(f"/api/v1/movies/{jav_id}/mediainfo").status_code == 404
+
+
+def test_user_marks_rating_actor_profile_and_clear_scrape(tmp_path: Path):
+    mov_dir = tmp_path / "movies"
+    f_wrong = mov_dir / "RawClip_2025"
+    f_wrong.mkdir(parents=True)
+    video_file = f_wrong / "RawClip_2025.mp4"
+    video_file.write_bytes(b"\x00" * 128)
+    nfo_file = f_wrong / "movie.nfo"
+    nfo_file.write_text(
+        "<movie><title>Wrong Match Movie</title><year>2020</year><rating>8.5</rating>"
+        "<director>Christopher Nolan</director>"
+        "<actor><name>Robert Downey Jr.</name></actor>"
+        "<genre>Sci-Fi</genre></movie>",
+        encoding="utf-8",
+    )
+    poster_file = f_wrong / "poster.jpg"
+    Image.new("RGB", (300, 450), (100, 20, 20)).save(poster_file, format="JPEG")
+
+    f_second = mov_dir / "Iron Man"
+    f_second.mkdir(parents=True)
+    (f_second / "Iron Man.mp4").write_bytes(b"\x00" * 128)
+    (f_second / "movie.nfo").write_text(
+        "<movie><title>Iron Man</title><year>2008</year><rating>8.4</rating>"
+        "<actor><name>Robert Downey Jr.</name></actor>"
+        "<genre>Action</genre></movie>",
+        encoding="utf-8",
+    )
+
+    store = AlbumStore(tmp_path / "data")
+    app = create_album_app(store, auto_scan_on_startup=False)
+    mstore: MovieStore = app.state.movie_store
+    mstore.add_library("Movies", str(mov_dir), "movie")
+    mstore.rescan()
+
+    with TestClient(app) as client:
+        all_res = client.get("/api/v1/movies").json()
+        assert all_res["liked_count"] == 0
+        wrong_m = next(m for m in all_res["movies"] if m["title"] == "Wrong Match Movie")
+        mid = wrong_m["movie_id"]
+
+        # 1. Actor profile aggregation (acted + directed)
+        actor_res = client.get("/api/v1/movies/actor", params={"name": "Robert Downey Jr."})
+        assert actor_res.status_code == 200
+        prof = actor_res.json()["actor"]
+        assert prof["total_works"] == 2
+        assert len(prof["acted_movies"]) == 2
+        assert prof["avg_rating"] == 8.4
+
+        dir_res = client.get("/api/v1/movies/actor", params={"name": "Christopher Nolan"}).json()["actor"]
+        assert len(dir_res["directed_movies"]) == 1
+
+        # 2. Like, Watched & Personal Rating marks
+        mark_res = client.patch(
+            f"/api/v1/movies/{mid}/marks",
+            json={"liked": True, "watched": True, "user_rating": 9.5},
+        )
+        assert mark_res.status_code == 200
+        updated = mark_res.json()["movie"]
+        assert updated["liked"] is True
+        assert updated["watched"] is True
+        assert updated["watch"]["completed"] is True
+        assert updated["user_rating"] == 9.5
+
+        liked_list = client.get("/api/v1/movies", params={"only_liked": "true"}).json()
+        assert liked_list["liked_count"] == 1
+        assert [m["movie_id"] for m in liked_list["movies"]] == [mid]
+        assert len(client.get("/api/v1/movies", params={"watch_state": "watched"}).json()["movies"]) == 1
+        assert len(client.get("/api/v1/movies", params={"watch_state": "unwatched"}).json()["movies"]) == 1
+
+        # 3. Clear wrong scrape metadata -> restores original file/folder info & keeps user marks + video
+        clr_res = client.post(f"/api/v1/movies/{mid}/clear-scrape", json={"clear_artwork": True})
+        assert clr_res.status_code == 200
+        restored = clr_res.json()["movie"]
+        assert restored["title"] == "RawClip_2025"
+        assert restored["has_nfo"] is False
+        assert restored["actors"] == []
+        assert restored["plot"] == ""
+        assert restored["rating"] == 0.0
+        # User marks & video files preserved!
+        assert restored["liked"] is True
+        assert restored["watched"] is True
+        assert restored["user_rating"] == 9.5
+        assert video_file.is_file()
+        assert not nfo_file.exists()
+        assert not poster_file.exists()

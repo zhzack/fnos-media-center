@@ -202,6 +202,9 @@ CREATE TABLE IF NOT EXISTS movies (
     primary_video_path TEXT NOT NULL DEFAULT '',
     file_size INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL,
+    category_override TEXT NOT NULL DEFAULT '',
+    liked INTEGER NOT NULL DEFAULT 0,
+    user_rating REAL NOT NULL DEFAULT 0,
     FOREIGN KEY (library_id) REFERENCES movie_libraries(library_id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS watch_history (
@@ -337,7 +340,15 @@ def _post_album(conn: sqlite3.Connection) -> None:
 
 
 def _post_movies(conn: sqlite3.Connection) -> None:
-    _add_missing(conn, "movies", [("category_override", "TEXT NOT NULL DEFAULT ''")])
+    _add_missing(
+        conn,
+        "movies",
+        [
+            ("category_override", "TEXT NOT NULL DEFAULT ''"),
+            ("liked", "INTEGER NOT NULL DEFAULT 0"),
+            ("user_rating", "REAL NOT NULL DEFAULT 0"),
+        ],
+    )
 
 
 POST: dict[str, Callable[[sqlite3.Connection], None]] = {

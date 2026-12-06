@@ -7,9 +7,11 @@ const props = defineProps<{
   libraryId: string;
   category: string;
   onlyWatched: boolean;
+  onlyLiked: boolean;
   libraries: MovieLibrary[];
   categoryCounts: Record<string, number>;
   totalAll: number;
+  likedCount: number;
   playlistCount: number;
   hideJav?: boolean;
 }>();
@@ -19,6 +21,7 @@ const emit = defineEmits<{
   (e: 'update:category', val: string): void;
   (e: 'select-all'): void;
   (e: 'toggle-watched'): void;
+  (e: 'toggle-liked'): void;
   (e: 'filter-change'): void;
   (e: 'open-playlist'): void;
   (e: 'open-libraries'): void;
@@ -92,11 +95,19 @@ function libIcon(cat?: string): string {
     <div class="sb-section">
       <button
         class="sb-item"
-        :class="{ active: libraryId === 'all' && category === '' && !onlyWatched }"
+        :class="{ active: libraryId === 'all' && category === '' && !onlyWatched && !onlyLiked }"
         @click="emit('select-all')"
       >
         <span class="sb-label">🏠 全部影视</span>
         <span class="sb-count">{{ totalAll }}</span>
+      </button>
+      <button
+        class="sb-item"
+        :class="{ active: onlyLiked }"
+        @click="emit('toggle-liked')"
+      >
+        <span class="sb-label">❤️ 喜欢 / 收藏</span>
+        <span class="sb-count">{{ likedCount }}</span>
       </button>
       <button
         class="sb-item"

@@ -28,6 +28,8 @@ const emit = defineEmits<{
   (e: 'manual-match', movie: MovieItem): void;
   (e: 'organize-jav', movie: MovieItem): void;
   (e: 'set-category', movie: MovieItem, category: string): void;
+  (e: 'set-marks', movie: MovieItem, payload: { liked?: boolean; watched?: boolean; user_rating?: number }): void;
+  (e: 'clear-scrape', movie: MovieItem): void;
   (e: 'delete-movie', movie: MovieItem, deleteFiles: boolean): void;
   (e: 'show-actor', actor: string): void;
   (e: 'clear-actor'): void;
@@ -44,7 +46,11 @@ const fanartHovered = ref(false);
 const fanartAutoPlay = ref(true);
 const mediaInfo = ref<MovieMediaInfo | null>(null);
 const moreMenuOpen = ref(false);
+const ratingOpen = ref(false);
 let fanartTimer: number | null = null;
+
+const isWatched = computed(() => Boolean(props.movie.watched || props.movie.watch?.completed));
+const ratingScores = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
 function stopFanartTimer() {
   if (fanartTimer !== null) {
@@ -175,7 +181,7 @@ onBeforeUnmount(stopFanartTimer);
 </script>
 
 <template>
-  <div class="mdp-shell" @click="moreMenuOpen = false">
+  <div class="mdp-shell" @click="moreMenuOpen = false; ratingOpen = false">
     <!-- 全宽横版背景海报舞台（类似飞牛影视全屏页头 + 多张轮播） -->
     <section
       class="mdp-hero"
@@ -263,6 +269,57 @@ onBeforeUnmount(stopFanartTimer);
 
           <button
             class="mdp-circle-btn"
+            :class="{ liked: movie.liked }"
+            :title="movie.liked ? '取消喜欢' : '标记喜欢 / 收藏'"
+            @click="emit('set-marks', movie, { liked: !movie.liked })"
+          >
+            {{ movie.liked ? '❤️' : '🤍' }}
+          </button>
+
+          <button
+            class="mdp-circle-btn"
+            :class="{ watched: isWatched }"
+            :title="isWatched ? '已观看（点击取消）' : '标记为已观看'"
+            @click="emit('set-marks', movie, { watched: !isWatched })"
+          >
+            {{ isWatched ? '✅' : '👁️' }}
+          </button>
+
+          <!-- 个人打分弹出选择器 -->
+          <div class="mdp-more-wrap" @click.stop>
+            <button
+              class="mdp-pill-btn"
+              :class="{ scored: (movie.user_rating || 0) > 0 }"
+              title="点击为本片个人打分（1-10分）"
+              @click="ratingOpen = !ratingOpen; moreMenuOpen = false"
+            >
+              {{ (movie.user_rating || 0) > 0 ? `⭐ 我的 ${movie.user_rating} 分` : '☆ 个人评分' }}
+            </button>
+            <div v-if="ratingOpen" class="mdp-rating-popover">
+              <div class="mdp-menu-title">给「{{ movie.title }}」打分（1 - 10）</div>
+              <div class="mdp-score-grid">
+                <button
+                  v-for="s in ratingScores"
+                  :key="s"
+                  class="mdp-score-btn"
+                  :class="{ active: movie.user_rating === s }"
+                  @click="emit('set-marks', movie, { user_rating: s }); ratingOpen = false"
+                >
+                  {{ s }}
+                </button>
+              </div>
+              <button
+                v-if="(movie.user_rating || 0) > 0"
+                class="mdp-menu-item"
+                @click="emit('set-marks', movie, { user_rating: 0 }); ratingOpen = false"
+              >
+                清除个人评分
+              </button>
+            </div>
+          </div>
+
+          <button
+            class="mdp-circle-btn"
             title="把所有分集加入待播清单并连播"
             @click="emit('play-whole-movie', movie)"
           >
@@ -295,13 +352,13 @@ onBeforeUnmount(stopFanartTimer);
             {{ organizingId === movie.movie_id ? '⏳ 整理中' : '📦 JAV 整理' }}
           </button>
 
-          <!-- 更多操作菜单（分类切换与移出/删除） -->
+          <!-- 更多操作菜单（分类切换、清理错误刮削与移出/删除） -->
           <div class="mdp-more-wrap" @click.stop>
             <button
               class="mdp-circle-btn"
               :class="{ active: moreMenuOpen }"
-              title="更多操作：分类与移除"
-              @click="moreMenuOpen = !moreMenuOpen"
+              title="更多操作：分类、清理刮削信息与移除"
+              @click="moreMenuOpen = !moreMenuOpen; ratingOpen = false"
             >
               •••
             </button>
@@ -317,6 +374,13 @@ onBeforeUnmount(stopFanartTimer);
                 <option v-if="!hideJav" value="jav">🔞 JAV</option>
               </select>
               <div class="mdp-menu-divider"></div>
+              <button
+                class="mdp-menu-item"
+                title="删除错配的 NFO/海报并恢复视频原始文件名"
+                @click="moreMenuOpen = false; emit('clear-scrape', movie)"
+              >
+                🩹 清理刮削信息，还原原始名
+              </button>
               <button class="mdp-menu-item" @click="moreMenuOpen = false; emit('delete-movie', movie, false)">
                 🧹 仅移出影视墙（保留文件）
               </button>
@@ -354,8 +418,8 @@ onBeforeUnmount(stopFanartTimer);
             :key="`${person.role}:${person.name}`"
             class="mdp-cast-card"
             :class="{ active: activeActor === person.name }"
-            :title="`查看 ${person.name} 的全部站内作品`"
-            @click="!person.isDirector ? emit('show-actor', person.name) : undefined"
+            :title="`打开 ${person.name} 的演员主页与作品分组`"
+            @click="emit('show-actor', person.name)"
           >
             <div
               class="mdp-cast-avatar"
@@ -449,6 +513,13 @@ onBeforeUnmount(stopFanartTimer);
             </div>
           </div>
           <div class="mdp-file-danger">
+            <button
+              class="btn-sm"
+              title="删除误匹配的 NFO 与海报，恢复为视频原始文件名信息"
+              @click="emit('clear-scrape', movie)"
+            >
+              🩹 清理误刮削
+            </button>
             <button class="btn-sm" title="保留硬盘文件，重扫不再自动扫回" @click="emit('delete-movie', movie, false)">
               🧹 移出影视墙
             </button>
@@ -725,6 +796,16 @@ onBeforeUnmount(stopFanartTimer);
   color: #fff;
 }
 
+.mdp-circle-btn.liked {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: rgba(239, 68, 68, 0.55);
+}
+
+.mdp-circle-btn.watched {
+  background: rgba(16, 185, 129, 0.2);
+  border-color: rgba(16, 185, 129, 0.55);
+}
+
 .mdp-pill-btn {
   padding: 7px 14px;
   border-radius: 999px;
@@ -734,6 +815,12 @@ onBeforeUnmount(stopFanartTimer);
   font-size: 12.5px;
 }
 
+.mdp-pill-btn.scored {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #fff;
+}
+
 .mdp-pill-btn:hover {
   border-color: var(--accent);
   color: #fff;
@@ -741,6 +828,45 @@ onBeforeUnmount(stopFanartTimer);
 
 .mdp-more-wrap {
   position: relative;
+}
+
+.mdp-rating-popover {
+  position: absolute;
+  top: 44px;
+  left: 0;
+  z-index: 32;
+  width: 240px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #131b2b;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mdp-score-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+
+.mdp-score-btn {
+  padding: 6px 0;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: rgba(30, 41, 59, 0.8);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  color: #cbd5e1;
+}
+
+.mdp-score-btn:hover,
+.mdp-score-btn.active {
+  background: rgba(56, 189, 248, 0.28);
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #fff;
 }
 
 .mdp-more-menu {

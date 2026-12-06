@@ -119,6 +119,38 @@ class TmdbClient:
             return data["results"][0]
         return None
 
+    def search_person(self, name: str) -> dict[str, Any] | None:
+        """Look up a TMDB person profile (biography, original name, portrait URL)."""
+        q = (name or "").strip()
+        if not self.api_key or not q:
+            return None
+        for lang in ("zh-CN", "en-US"):
+            url = f"https://api.themoviedb.org/3/search/person?api_key={self.api_key}&query={quote(q)}&language={lang}"
+            data = self._fetch_json(url)
+            results = (data or {}).get("results") or []
+            if not results:
+                continue
+            top = results[0]
+            pid = top.get("id")
+            detail = (
+                self._fetch_json(f"https://api.themoviedb.org/3/person/{pid}?api_key={self.api_key}&language={lang}")
+                if pid
+                else None
+            ) or {}
+            profile_p = detail.get("profile_path") or top.get("profile_path")
+            aka = [str(x).strip() for x in (detail.get("also_known_as") or []) if str(x).strip()]
+            orig = str(top.get("original_name") or detail.get("name") or (aka[0] if aka else "")).strip()
+            return {
+                "person_id": pid,
+                "name": str(detail.get("name") or top.get("name") or q).strip(),
+                "original_name": orig,
+                "biography": str(detail.get("biography") or "").strip(),
+                "birthday": str(detail.get("birthday") or "").strip(),
+                "place_of_birth": str(detail.get("place_of_birth") or "").strip(),
+                "profile_url": f"{TMDB_IMAGE_BASE_POSTER}{profile_p}" if profile_p else "",
+            }
+        return None
+
     def get_details(
         self,
         item_id: int | str,

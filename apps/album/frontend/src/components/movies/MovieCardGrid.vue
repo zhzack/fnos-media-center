@@ -16,6 +16,9 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'open-movie', movie: MovieItem): void;
+  (e: 'open-actor', actor: string): void;
+  (e: 'toggle-like', movie: MovieItem): void;
+  (e: 'toggle-watched', movie: MovieItem): void;
   (e: 'auto-scrape', movie: MovieItem): void;
   (e: 'enqueue', movie: MovieItem): void;
   (e: 'organize-jav', movie: MovieItem): void;
@@ -44,6 +47,7 @@ const libraryLabelMap = computed(() => {
 type MovieSection = {
   key: string;
   title: string;
+  actorName?: string;
   movies: MovieItem[];
 };
 
@@ -61,10 +65,10 @@ const sections = computed<MovieSection[]>(() => {
   }
 
   const buckets = new Map<string, MovieSection>();
-  const pushTo = (key: string, title: string, m: MovieItem) => {
+  const pushTo = (key: string, title: string, m: MovieItem, actorName?: string) => {
     let sec = buckets.get(key);
     if (!sec) {
-      sec = { key, title, movies: [] };
+      sec = { key, title, actorName, movies: [] };
       buckets.set(key, sec);
     }
     sec.movies.push(m);
@@ -72,7 +76,14 @@ const sections = computed<MovieSection[]>(() => {
 
   for (const m of props.movies) {
     const cat = m.category || 'movie';
-    if (mode === 'category') {
+    if (mode === 'actor') {
+      const actors = m.actors && m.actors.length ? m.actors : [];
+      if (!actors.length) {
+        pushTo('a:unknown', '👤 暂无演员信息', m);
+      } else {
+        for (const a of actors.slice(0, 5)) pushTo(`a:${a}`, `👤 ${a}`, m, a);
+      }
+    } else if (mode === 'category') {
       pushTo(cat, categoryLabel(cat), m);
     } else if (mode === 'genre') {
       const gs = m.genres && m.genres.length ? m.genres : ['未分类'];
@@ -114,13 +125,23 @@ const sections = computed<MovieSection[]>(() => {
           <strong>{{ sec.title }}</strong>
           <span class="pill">{{ sec.movies.length }} 部</span>
         </button>
-        <button
-          class="btn-sm"
-          title="按此分组从第一部开始连播"
-          @click="emit('play-group', sec.movies)"
-        >
-          ▶ 连播本组
-        </button>
+        <div style="display: flex; gap: 6px; align-items: center;">
+          <button
+            v-if="sec.actorName"
+            class="btn-sm"
+            title="进入演员专题页"
+            @click="emit('open-actor', sec.actorName)"
+          >
+            👤 人物主页
+          </button>
+          <button
+            class="btn-sm"
+            title="按此分组从第一部开始连播"
+            @click="emit('play-group', sec.movies)"
+          >
+            ▶ 连播本组
+          </button>
+        </div>
       </div>
 
       <div v-if="!collapsedGroups.has(sec.key)" class="poster-grid">
@@ -135,15 +156,32 @@ const sections = computed<MovieSection[]>(() => {
             <div class="badges-tl">
               <span class="tag">{{ categoryLabel(m.category) }}</span>
               <span v-if="m.rating > 0" class="tag" style="background: rgba(245,158,11,0.9); color: var(--ui-bg);">★ {{ m.rating }}</span>
+              <span v-if="m.user_rating && m.user_rating > 0" class="tag" style="background: rgba(56,189,248,0.92); color: var(--ui-bg);">我 {{ m.user_rating }}</span>
               <span v-if="m.episode_count > 1" class="tag">{{ m.episode_count }}集</span>
             </div>
             <div class="badges-tr">
+              <span v-if="m.liked" class="tag" style="background: rgba(239,68,68,0.92); color: #fff;">♥</span>
+              <span v-if="m.watched || m.watch?.completed" class="tag" style="background: rgba(16,185,129,0.9); color: #fff;">✓</span>
               <span v-if="!m.has_nfo" class="tag" style="background: rgba(245,158,11,0.92); color: var(--ui-bg);">待刮削</span>
               <span v-if="m.year" class="tag">{{ m.year }}</span>
             </div>
 
-            <!-- 悬停浮现卡片操作，避免底部常驻 5 个按钮挤占标题/类型 -->
+            <!-- 悬停浮现卡片操作 -->
             <div class="poster-hover-actions" @click.stop>
+              <button
+                class="card-mini-btn"
+                :title="m.liked ? '取消喜欢' : '标记喜欢'"
+                @click="emit('toggle-like', m)"
+              >
+                {{ m.liked ? '❤️' : '🤍' }}
+              </button>
+              <button
+                class="card-mini-btn"
+                :title="m.watched || m.watch?.completed ? '标记未看' : '标记已看'"
+                @click="emit('toggle-watched', m)"
+              >
+                {{ m.watched || m.watch?.completed ? '✅' : '👁️' }}
+              </button>
               <button
                 class="card-mini-btn"
                 :disabled="scrapingId === m.movie_id"

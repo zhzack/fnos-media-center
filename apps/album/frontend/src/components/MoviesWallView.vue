@@ -7,6 +7,7 @@ import { useToast } from '../composables/useToast';
 import type { MovieCandidate, MovieItem, MovieLibrary, PlaylistItem } from '../types';
 import ProVideoPlayer from './ProVideoPlayer.vue';
 import ContinueWatchingStrip from './movies/ContinueWatchingStrip.vue';
+import MovieActorPage from './movies/MovieActorPage.vue';
 import MovieCardGrid from './movies/MovieCardGrid.vue';
 import MovieDetailPage from './movies/MovieDetailPage.vue';
 import MovieLibraryModal from './movies/MovieLibraryModal.vue';
@@ -31,7 +32,10 @@ const genres = ref<string[]>([]);
 const years = ref<string[]>([]);
 const categoryCounts = ref<Record<string, number>>({});
 const totalAll = ref(0);
+const likedCount = ref(0);
 const browseScrollY = ref(0);
+const activeActorPage = ref('');
+const actorReturnMovie = ref<MovieItem | null>(null);
 
 const HIDDEN_HISTORY_KEY = 'spatial_album_hidden_history';
 const HISTORY_CATEGORY_KEY = 'spatial_album_history_category';
@@ -74,10 +78,13 @@ const groupBy = ref<string>((() => {
   }
 })());
 const scrapeStatus = ref('all');
+const watchState = ref('all');
+const sortBy = ref('recent');
 const genre = ref('');
 const year = ref('');
 const query = ref('');
 const onlyWatched = ref(false);
+const onlyLiked = ref(false);
 
 const offset = ref(0);
 const hasMore = ref(false);
@@ -313,10 +320,13 @@ async function loadMovies(reset = false) {
       library_id: libraryId.value,
       category: category.value,
       scrape_status: scrapeStatus.value,
+      watch_state: watchState.value,
+      sort_by: sortBy.value,
       genre: genre.value,
       year: year.value,
       query: query.value,
       only_watched: String(onlyWatched.value),
+      only_liked: String(onlyLiked.value),
       offset: String(offset.value),
       limit: groupBy.value !== 'none' && offset.value === 0 ? '120' : '40',
     });
@@ -328,6 +338,7 @@ async function loadMovies(reset = false) {
       years.value = res.years || [];
       categoryCounts.value = res.category_counts || {};
       totalAll.value = res.total_all ?? res.total ?? 0;
+      likedCount.value = res.liked_count ?? 0;
     } else {
       movies.value.push(...list);
     }
@@ -850,6 +861,11 @@ function onPlaylistKeyDown(ev: KeyboardEvent) {
       void closeMovie();
       return;
     }
+    if (activeActorPage.value) {
+      ev.preventDefault();
+      backFromActorPage();
+      return;
+    }
   }
 
   if (!isPlaying.value || (!activeMovie.value && !activeQueuePhoto.value)) return;
@@ -1069,10 +1085,54 @@ function stopProgressTicker() {
 }
 
 function selectAllSidebar() {
+  activeActorPage.value = '';
+  actorReturnMovie.value = null;
   libraryId.value = 'all';
   category.value = '';
   onlyWatched.value = false;
+  onlyLiked.value = false;
+  watchState.value = 'all';
   void loadMovies(true);
+}
+
+function toggleOnlyLiked() {
+  activeActorPage.value = '';
+  actorReturnMovie.value = null;
+  onlyLiked.value = !onlyLiked.value;
+  if (onlyLiked.value) onlyWatched.value = false;
+  void loadMovies(true);
+}
+
+function toggleOnlyWatched() {
+  activeActorPage.value = '';
+  actorReturnMovie.value = null;
+  onlyWatched.value = !onlyWatched.value;
+  if (onlyWatched.value) onlyLiked.value = false;
+  void loadMovies(true);
+}
+
+function openActorPage(actorName: string, fromMovie: MovieItem | null = null) {
+  const clean = actorName.trim();
+  if (!clean) return;
+  actorReturnMovie.value = fromMovie;
+  if (activeMovie.value) {
+    stopProgressTicker();
+    activeMovie.value = null;
+    isPlaying.value = false;
+  }
+  activeActorPage.value = clean;
+  void nextTick(() => window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior }));
+}
+
+function backFromActorPage() {
+  activeActorPage.value = '';
+  const ret = actorReturnMovie.value;
+  actorReturnMovie.value = null;
+  if (ret) {
+    openMovie(ret, false);
+    return;
+  }
+  void nextTick(() => window.scrollTo({ top: browseScrollY.value, behavior: 'instant' as ScrollBehavior }));
 }
 
 async function closeMovie() {
@@ -1185,6 +1245,52 @@ async function handleSetMovieCategory(m: MovieItem, newCat: string) {
   }
 }
 
+async function handleSetMarks(
+  m: MovieItem,
+  payload: { liked?: boolean; watched?: boolean; user_rating?: number }
+) {
+  try {
+    const prevLiked = Boolean(m.liked);
+    const res = await movieApi.setMovieMarks(m.movie_id, payload);
+    if (res.movie) {
+      applyUpdatedMovieToLists(res.movie);
+      if (payload.liked !== undefined && payload.liked !== prevLiked) {
+        likedCount.value = Math.max(0, likedCount.value + (payload.liked ? 1 : -1));
+        if (onlyLiked.value && !payload.liked) {
+          movies.value = movies.value.filter((x) => x.movie_id !== m.movie_id);
+        }
+      }
+    }
+    if (payload.liked !== undefined) {
+      showToast(payload.liked ? '❤️ 已加入喜欢 / 收藏' : '已取消喜欢', 'ok', 1800);
+    } else if (payload.watched !== undefined) {
+      showToast(payload.watched ? '✅ 已标记为已观看' : '已取消已观看标记', 'ok', 1800);
+    } else if (payload.user_rating !== undefined) {
+      showToast(
+        payload.user_rating > 0 ? `⭐ 已评分：${payload.user_rating} 分` : '已清除个人评分',
+        'ok',
+        1800
+      );
+    }
+  } catch (err: any) {
+    showToast('更新标记失败: ' + err.message, 'error');
+  }
+}
+
+async function handleClearScrape(m: MovieItem) {
+  const ok = confirm(
+    `确认清理「${m.title}」已刮削的错误信息？\n将会删除 NFO 与错误海报并恢复为视频原始文件名信息（保留原视频、喜欢/评分与观看记录）。`
+  );
+  if (!ok) return;
+  try {
+    const res = await movieApi.clearScrapeMetadata(m.movie_id, true);
+    if (res.movie) applyUpdatedMovieToLists(res.movie);
+    showToast(`已清理误刮削信息，恢复原始片名「${res.movie?.title || ''}」`, 'ok', 3200);
+  } catch (err: any) {
+    showToast('清理刮削信息失败: ' + err.message, 'error');
+  }
+}
+
 async function handleDeleteMovie(m: MovieItem, deleteFiles: boolean) {
   const warnText = deleteFiles
     ? `⚠️ 危险操作：确认彻底删除「${m.title}」的硬盘目录与所有视频文件？\n路径：${m.folder_path}`
@@ -1237,91 +1343,111 @@ onUnmounted(() => {
 
 <template>
   <div class="pane">
-    <!-- 视图 1：左侧导航侧边栏 + 主筛选栏与海报墙 -->
+    <!-- 视图 1：左侧导航侧边栏 + 主筛选栏/海报墙 或 演员专题页 -->
     <div v-if="!activeMovie" class="mw-browse-layout">
       <MoviesSidebar
         v-model:library-id="libraryId"
         v-model:category="category"
         :only-watched="onlyWatched"
+        :only-liked="onlyLiked"
         :libraries="libraries"
         :category-counts="categoryCounts"
         :total-all="totalAll"
+        :liked-count="likedCount"
         :playlist-count="playlist.length"
         :hide-jav="appSettings.hide_jav"
         @select-all="selectAllSidebar"
-        @toggle-watched="onlyWatched = !onlyWatched; loadMovies(true)"
-        @filter-change="loadMovies(true)"
+        @toggle-liked="toggleOnlyLiked"
+        @toggle-watched="toggleOnlyWatched"
+        @filter-change="activeActorPage = ''; actorReturnMovie = null; loadMovies(true)"
         @open-playlist="showPlaylistModal = true"
         @open-libraries="showLibModal = true"
       />
 
       <div class="mw-browse-main">
-        <MoviesToolbar
-          v-model:category="category"
-          v-model:group-by="groupBy"
-          v-model:scrape-status="scrapeStatus"
-          v-model:library-id="libraryId"
-          v-model:genre="genre"
-          v-model:year="year"
-          v-model:query="query"
-          :only-watched="onlyWatched"
-          :scanning="scanning"
-          :libraries="libraries"
-          :genres="genres"
-          :years="years"
-          :playlist-count="playlist.length"
-          :hide-jav="appSettings.hide_jav"
-          :sidebar-active="true"
-          :total-count="movies.length"
-          @toggle-watched="onlyWatched = !onlyWatched; loadMovies(true)"
-          @search="loadMovies(true)"
-          @filter-change="loadMovies(true)"
-          @open-playlist="showPlaylistModal = true"
-          @enqueue-visible="enqueueAllVisible"
-          @play-visible="playAllVisible"
-          @batch-scrape="handleBatchScrapeUnscraped"
-          @batch-organize-jav="handleBatchOrganizeJav"
-          @rescan="handleRescan(true)"
-          @open-libraries="showLibModal = true"
-        />
-
-        <ContinueWatchingStrip
-          v-if="continueList.length && !onlyWatched && !query"
-          :continue-list="continueList"
-          :visible-history="visibleHistory"
-          :hidden-history-movies="hiddenHistoryMovies"
-          :history-categories="historyCategories"
-          v-model:history-expanded="historyExpanded"
-          v-model:history-category="historyCategory"
-          v-model:show-hidden-history="showHiddenHistory"
-          @open-movie="openMovie($event, true)"
-          @hide-history="hideHistory"
-          @restore-history="restoreHistory"
-        />
-
-        <MovieCardGrid
-          :movies="movies"
-          :libraries="libraries"
-          :group-by="groupBy"
-          :loading="loading"
-          :scraping-id="scrapingId"
-          :organizing-id="organizingId"
+        <MovieActorPage
+          v-if="activeActorPage"
+          :actor-name="activeActorPage"
           :poster-bump="posterBump"
-          :hide-jav="appSettings.hide_jav"
+          @back="backFromActorPage"
           @open-movie="openMovie($event, false)"
-          @auto-scrape="handleAutoScrape"
-          @enqueue="addMovieToQueue($event, 0)"
-          @organize-jav="handleOrganizeJav"
-          @manual-match="openManualMatch"
-          @delete-movie="handleDeleteMovie($event, false)"
           @play-group="playGroupMovies"
         />
 
-        <div ref="sentinelRef" class="sentinel" style="text-align: center; padding: 20px; color: var(--muted); font-size: 13px;">
-          <span v-if="loading">⏳ 正在自动加载更多影片...</span>
-          <span v-else-if="hasMore">向下滚动自动加载更多</span>
-          <span v-else-if="movies.length > 0">已展示全部 {{ movies.length }} 部影视</span>
-        </div>
+        <template v-else>
+          <MoviesToolbar
+            v-model:category="category"
+            v-model:group-by="groupBy"
+            v-model:scrape-status="scrapeStatus"
+            v-model:watch-state="watchState"
+            v-model:sort-by="sortBy"
+            v-model:library-id="libraryId"
+            v-model:genre="genre"
+            v-model:year="year"
+            v-model:query="query"
+            :only-watched="onlyWatched"
+            :only-liked="onlyLiked"
+            :scanning="scanning"
+            :libraries="libraries"
+            :genres="genres"
+            :years="years"
+            :playlist-count="playlist.length"
+            :hide-jav="appSettings.hide_jav"
+            :sidebar-active="true"
+            :total-count="movies.length"
+            @toggle-watched="toggleOnlyWatched"
+            @search="loadMovies(true)"
+            @filter-change="loadMovies(true)"
+            @open-playlist="showPlaylistModal = true"
+            @enqueue-visible="enqueueAllVisible"
+            @play-visible="playAllVisible"
+            @batch-scrape="handleBatchScrapeUnscraped"
+            @batch-organize-jav="handleBatchOrganizeJav"
+            @rescan="handleRescan(true)"
+            @open-libraries="showLibModal = true"
+          />
+
+          <ContinueWatchingStrip
+            v-if="continueList.length && !onlyWatched && !onlyLiked && !query"
+            :continue-list="continueList"
+            :visible-history="visibleHistory"
+            :hidden-history-movies="hiddenHistoryMovies"
+            :history-categories="historyCategories"
+            v-model:history-expanded="historyExpanded"
+            v-model:history-category="historyCategory"
+            v-model:show-hidden-history="showHiddenHistory"
+            @open-movie="openMovie($event, true)"
+            @hide-history="hideHistory"
+            @restore-history="restoreHistory"
+          />
+
+          <MovieCardGrid
+            :movies="movies"
+            :libraries="libraries"
+            :group-by="groupBy"
+            :loading="loading"
+            :scraping-id="scrapingId"
+            :organizing-id="organizingId"
+            :poster-bump="posterBump"
+            :hide-jav="appSettings.hide_jav"
+            @open-movie="openMovie($event, false)"
+            @open-actor="openActorPage($event, null)"
+            @toggle-like="handleSetMarks($event, { liked: !$event.liked })"
+            @toggle-watched="handleSetMarks($event, { watched: !($event.watched || $event.watch?.completed) })"
+            @auto-scrape="handleAutoScrape"
+            @enqueue="addMovieToQueue($event, 0)"
+            @organize-jav="handleOrganizeJav"
+            @manual-match="openManualMatch"
+            @delete-movie="handleDeleteMovie($event, false)"
+            @play-group="playGroupMovies"
+          />
+
+          <div ref="sentinelRef" class="sentinel" style="text-align: center; padding: 20px; color: var(--muted); font-size: 13px;">
+            <span v-if="loading">⏳ 正在自动加载更多影片...</span>
+            <span v-else-if="hasMore">向下滚动自动加载更多</span>
+            <span v-else-if="movies.length > 0">已展示全部 {{ movies.length }} 部影视</span>
+          </div>
+        </template>
       </div>
     </div>
 
@@ -1346,8 +1472,10 @@ onUnmounted(() => {
       @manual-match="openManualMatch"
       @organize-jav="handleOrganizeJav"
       @set-category="handleSetMovieCategory"
+      @set-marks="handleSetMarks"
+      @clear-scrape="handleClearScrape"
       @delete-movie="handleDeleteMovie"
-      @show-actor="showActorMovies"
+      @show-actor="openActorPage($event, activeMovie)"
       @clear-actor="activeActor = ''; actorMovies = []"
       @open-actor-movie="openMovie($event, false)"
       @remove-episode="handleRemoveEpisode"

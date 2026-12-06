@@ -7,11 +7,14 @@ const props = defineProps<{
   category: string;
   groupBy: string;
   scrapeStatus: string;
+  watchState: string;
+  sortBy: string;
   libraryId: string;
   genre: string;
   year: string;
   query: string;
   onlyWatched: boolean;
+  onlyLiked?: boolean;
   scanning: boolean;
   libraries: MovieLibrary[];
   genres: string[];
@@ -26,6 +29,8 @@ const emit = defineEmits<{
   (e: 'update:category', val: string): void;
   (e: 'update:groupBy', val: string): void;
   (e: 'update:scrapeStatus', val: string): void;
+  (e: 'update:watchState', val: string): void;
+  (e: 'update:sortBy', val: string): void;
   (e: 'update:libraryId', val: string): void;
   (e: 'update:genre', val: string): void;
   (e: 'update:year', val: string): void;
@@ -86,6 +91,7 @@ function toggleMultiCatMode() {
 }
 
 const currentHeading = computed(() => {
+  if (props.onlyLiked) return '❤️ 喜欢 / 收藏';
   if (props.onlyWatched) return '🕒 观看记录';
   if (props.libraryId && props.libraryId !== 'all') {
     const lib = visibleLibraries.value.find((l) => l.library_id === props.libraryId);
@@ -196,11 +202,35 @@ const currentHeading = computed(() => {
         </select>
 
         <select
+          :value="watchState"
+          title="按已观看状态筛选"
+          @change="emit('update:watchState', ($event.target as HTMLSelectElement).value); emit('filter-change')"
+        >
+          <option value="all">👁️ 观看状态</option>
+          <option value="watched">✓ 已观看</option>
+          <option value="in_progress">▶ 观看中</option>
+          <option value="unwatched">○ 未观看</option>
+        </select>
+
+        <select
+          :value="sortBy"
+          title="排序方式"
+          @change="emit('update:sortBy', ($event.target as HTMLSelectElement).value); emit('filter-change')"
+        >
+          <option value="recent">🕒 最近更新</option>
+          <option value="user_rating">⭐ 我的评分</option>
+          <option value="rating">🏆 站点评分</option>
+          <option value="year">📅 发行年份</option>
+          <option value="title">🔤 片名排序</option>
+        </select>
+
+        <select
           :value="groupBy"
-          title="按多个类别分组展示"
+          title="按多个类别或演员分组展示"
           @change="emit('update:groupBy', ($event.target as HTMLSelectElement).value)"
         >
           <option value="none">📑 平铺展示</option>
+          <option value="actor">👤 按演员分组</option>
           <option value="category">🎬 按类别分组</option>
           <option value="genre">🎭 按类型分组</option>
           <option value="category_genre">🧩 类别 × 类型</option>

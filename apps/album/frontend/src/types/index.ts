@@ -228,6 +228,9 @@ export interface MovieItem {
   videos: MovieVideoFile[];
   episode_count: number;
   file_size: number;
+  liked?: boolean;
+  user_rating?: number;
+  watched?: boolean;
   watch: {
     video_path: string;
     position_sec: number;
@@ -243,6 +246,21 @@ export interface SubtitleTrack {
   name?: string;
   path: string;
   ext: string;
+}
+
+export interface ActorProfile {
+  name: string;
+  original_name: string;
+  biography: string;
+  birthday: string;
+  place_of_birth: string;
+  has_avatar: boolean;
+  avatar_url: string;
+  total_works: number;
+  avg_rating: number;
+  genres: string[];
+  acted_movies: MovieItem[];
+  directed_movies: MovieItem[];
 }
 
 export interface MovieMediaInfo {
