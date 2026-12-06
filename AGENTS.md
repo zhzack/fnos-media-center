@@ -40,36 +40,41 @@
 ## 3. 验证（改完必跑，别凭感觉）
 
 ```bash
-# 后端：40 passed / 3 failed 是当前基线
+# 后端：40 passed / 3 skipped / 1 xfailed 是当前基线
 py -3.12 -m venv ../_venv-s3l          # 建在仓库外，避免污染工作区
-../_venv-s3l/Scripts/pip install -e ".[imaging,api,dev]" numpy pillow-heif plyfile \
+../_venv-s3l/Scripts/pip install -e ".[imaging,ply,api,dev]" \
     --index-url https://pypi.org/simple
-../_venv-s3l/Scripts/python -m pytest -q --ignore=tests/test_rdna4_gemm_patch.py
+../_venv-s3l/Scripts/python -m pytest -q
 
-# 前端：类型检查 + 构建
+# 前端：类型检查 + 构建（产物被 gitignore，不会污染工作区）
 cd fnos-apps/spatial_album/frontend && npm ci && npm run build
+
+# 文档链接
+python scripts/check_doc_links.py
 
 # 部署前只读检查（不改任何东西）
 python fnos-apps/spatial_album/scripts/deploy.py --check-only
 python scripts/deploy_studio3d.py --check
 ```
 
-**三条已知失败，不要当成自己改坏的：**
+**判断标准：新增失败才是回归。** 三种非失败状态：
 
-| 用例 | 原因 |
+| 状态 | 含义 |
 |---|---|
-| `test_gaussian_preview_and_viewer.py::test_generate_parallax_previews_cpu` | 缺 `plyfile` |
-| `test_gaussian_preview_and_viewer.py::test_anisotropic_gaussian_script_render_cpu` | 缺 `plyfile` |
-| `test_spatial_album_app.py::test_magic_byte_mismatch_decoding_and_zero_byte_guard` | 实现与测试断言冲突（`store.py` 的 `st.st_size <= 0: continue`），自 `742635c` 起一直红 |
+| `skipped`（3 条） | 需要 `torch` 的渲染用例 + `test_rdna4_gemm_patch.py` 整模块。torch 按平台安装，没装就跳过，不是坏 |
+| `xfailed`（1 条） | `test_magic_byte_mismatch_decoding_and_zero_byte_guard`：0 字节文件该不该入库，实现与测试断言冲突，**待产品决策**，见 `docs/13` |
+| `warnings`（1 条） | `starlette.testclient` 的 httpx 弃用提示，上游问题 |
 
-`tests/test_rdna4_gemm_patch.py` 顶层 `import torch`，未装 torch 时整个文件收集失败，所以默认 `--ignore`。
-**判断标准：新增失败才是回归。**
+CI 在 `.github/workflows/ci.yml`，三个作业：pytest（py3.11 + 3.12）、前端构建、文档链接与换行符。
 
-## 4. 依赖声明是残缺的（别信 `pyproject.toml`）
+## 4. 依赖声明
 
-`[project].dependencies` 是空列表，`imaging/api/dev` 三个 extras 也不完整。
-实际被 import 但**未声明**的：`numpy`（`gaussian_preview.py` 顶层）、`plyfile`、`pillow-heif`、`torch`（仅测试）。
-只跑 `pip install -e ".[imaging,api,dev]"` 会在**收集阶段**失败，容易被误判成代码坏了。
+`[project].dependencies` 现在有 `numpy`（`gaussian_preview.py` 是模块级 import，不是可选能力）。
+extras：`imaging`（pillow + pillow-heif）、`ply`（plyfile）、`api`、`dev`。
+
+**`torch` 刻意不声明**——wheel 随 CPU / CUDA / ROCm / MPS 而变，写死会让 pip 拉一个跑不起来的版本，
+由使用方按平台自行安装；缺失时相关用例 skip。`media-organizer` 的依赖在它自己的 `requirements.txt`。
+`requirements.lock.txt` 是本地 Windows/py3.12 的快照，CI 不读它。
 
 ## 5. 改代码时遵守的约定
 

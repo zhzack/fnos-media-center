@@ -55,3 +55,13 @@
 - 编号接在 `14` 之后；一次性诊断用 `YYYY-MM` 后缀（如 `10-architecture-audit-2026-12.md`）。
 - 结论必须带 `文件:行号`，无法验证的写「假设」，不要写成事实。
 - 加进本索引，并标注状态——**没有索引的文档等于不存在**。
+- 提交前跑 `python scripts/check_doc_links.py`（CI 也会跑），断链会直接让流水线失败。
+
+## 7. 自动化
+
+| 位置 | 作用 |
+|---|---|
+| `.github/workflows/ci.yml` | pytest（py3.11 + 3.12）、前端类型检查与构建、文档链接与换行符 |
+| `scripts/check_doc_links.py` | 检查 Markdown 相对链接（跳过代码块与 http 链接） |
+| `scripts/deploy_studio3d.py --check` | 8765 源码同步的只读比对 |
+| `fnos-apps/spatial_album/scripts/deploy.py --check-only` | 8810 模块枚举与远端导入自检 |

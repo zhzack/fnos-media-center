@@ -106,23 +106,26 @@ spatial-lab api --host 127.0.0.1 --port 8765
 ```bash
 # 1) 环境：Python 3.12（生产 NAS 是 3.11.2），Node 20+
 py -3.12 -m venv ../_venv-s3l                      # 建在仓库外，避免污染工作区
-../_venv-s3l/Scripts/pip install -e ".[imaging,api,dev]" numpy pillow-heif plyfile \
+../_venv-s3l/Scripts/pip install -e ".[imaging,ply,api,dev]" \
     --index-url https://pypi.org/simple
 
-# 2) 后端测试（基线：40 passed / 3 failed）
-../_venv-s3l/Scripts/python -m pytest -q --ignore=tests/test_rdna4_gemm_patch.py
+# 2) 后端测试（基线：40 passed / 3 skipped / 1 xfailed）
+../_venv-s3l/Scripts/python -m pytest -q
 
-# 3) 前端类型检查与构建（产物写入 app/server/spatial_album/static/）
+# 3) 前端类型检查与构建（产物写入 app/server/spatial_album/static/，已 gitignore）
 cd fnos-apps/spatial_album/frontend && npm ci && npm run build
 
-# 4) 部署前只读检查（不改任何东西）
+# 4) 文档链接
+python scripts/check_doc_links.py
+
+# 5) 部署前只读检查（不改任何东西）
 python fnos-apps/spatial_album/scripts/deploy.py --check-only   # 相册 8810
 python scripts/deploy_studio3d.py --check                       # 3D 工作台 8765
 ```
 
-**三条已知失败不是你的改动造成的**（缺 `plyfile` × 2、实现与测试断言冲突 × 1），
-明细见 [`AGENTS.md`](AGENTS.md) §3。`tests/test_rdna4_gemm_patch.py` 顶层 `import torch`，
-未装 torch 时整个文件收集失败，所以默认忽略。
+**`skipped` 与 `xfailed` 都不是你的改动造成的**：3 条 skip 需要 `torch`（按平台自行安装），
+1 条 xfail 是「0 字节文件该不该入库」的待决策冲突。明细见 [`AGENTS.md`](AGENTS.md) §3，
+CI 配置见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)。
 
 部署与回滚见 [`docs/14-deploy-runbook.md`](docs/14-deploy-runbook.md)。
 
