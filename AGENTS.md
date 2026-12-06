@@ -61,9 +61,12 @@ python scripts/deploy_studio3d.py --check
 
 | 状态 | 含义 |
 |---|---|
-| `skipped`（3 条） | 需要 `torch` 的渲染用例 + `test_rdna4_gemm_patch.py` 整模块。torch 按平台安装，没装就跳过，不是坏 |
+| `skipped`（3 或 4 条） | 3 条需要 `torch`（渲染用例 + `test_rdna4_gemm_patch.py` 整模块），torch 按平台安装，没装就跳过；第 4 条是 UI 服务用例，**没有前端构建产物时跳过**（先 `npm run build` 就会跑） |
 | `xfailed`（1 条） | `test_magic_byte_mismatch_decoding_and_zero_byte_guard`：0 字节文件该不该入库，实现与测试断言冲突，**待产品决策**，见 `docs/13` |
 | `warnings`（1 条） | `starlette.testclient` 的 httpx 弃用提示，上游问题 |
+
+所以两种合法基线：有构建产物 `40 passed / 3 skipped / 1 xfailed`，无构建产物 `39 passed / 4 skipped / 1 xfailed`。
+CI 会先构建再跑测试，走的是前者。
 
 CI 在 `.github/workflows/ci.yml`，三个作业：pytest（py3.11 + 3.12）、前端构建、文档链接与换行符。
 

@@ -23,6 +23,14 @@ from spatial_lab.api_app import create_api_app  # noqa: E402
 from spatial_lab.job_manager import JobManager  # noqa: E402
 from spatial_lab.methods import MethodSpec  # noqa: E402
 
+# 构建产物已移出版本控制，全新检出时 static/ 里只有手写的 splat_viewer.html。
+# 需要真实 index.html 的用例在缺产物时跳过，而不是报一个看起来像代码坏了的错。
+_ALBUM_STATIC = ALBUM_SERVER_DIR / "spatial_album" / "static"
+requires_built_ui = pytest.mark.skipif(
+    not (_ALBUM_STATIC / "index.html").is_file(),
+    reason="需要前端构建产物：先跑 `cd fnos-apps/spatial_album/frontend && npm run build`",
+)
+
 
 def _make_jpg(path: Path, color: tuple[int, int, int] = (120, 170, 210)) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -901,6 +909,7 @@ def test_pre_crop_upload_source_exif_scaling_and_preview_endpoint(tmp_path: Path
             assert orig_im.size == (400, 300)
 
 
+@requires_built_ui
 def test_album_splat_viewer_route_and_inline_ply_serving(tmp_path: Path) -> None:
     """Verify spatial_album serves built-in WebGL2 3DGS viewer and caches .ply artifact streams inline."""
     lib_dir = tmp_path / "nas_3d"

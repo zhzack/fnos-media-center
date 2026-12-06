@@ -41,6 +41,18 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[imaging,ply,api,dev]"
 
+      # 构建产物已移出版本控制。有一条用例验证「构建出的 index.html 能被正确服务」，
+      # 没有产物时它会 skip —— 那等于这条契约没人验，所以这里先构建再跑测试。
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: fnos-apps/spatial_album/frontend/package-lock.json
+
+      - name: 构建前端（供 UI 服务用例使用）
+        working-directory: fnos-apps/spatial_album/frontend
+        run: npm ci --no-audit --no-fund && npm run build
+
       - name: 跑测试
         run: pytest -q
 
