@@ -5,6 +5,7 @@
     python scripts/deploy.py                 # 默认 patch 版本号 +1，然后部署并重启
     python scripts/deploy.py --bump minor
     python scripts/deploy.py --bump none     # 不改版本号，只重新部署
+    python scripts/deploy.py --check-only    # 只读：枚举模块、比对远端、试导入
     python scripts/deploy.py --no-restart
     python scripts/deploy.py --install-autostart   # 顺带安装/更新开机自启单元
 
@@ -29,7 +30,6 @@ import urllib.request
 from pathlib import Path
 
 APP_DIR = Path(__file__).resolve().parents[1]              # fnos-apps/spatial_album
-LAB_ROOT = APP_DIR.parents[1]                              # spatial-3d-lab
 FRONTEND = APP_DIR / "frontend"
 SERVER_DIR = APP_DIR / "app" / "server" / "spatial_album"
 STATIC_DIR = SERVER_DIR / "static"
@@ -37,7 +37,6 @@ VERSION_FILE = APP_DIR / "VERSION"
 MANIFEST = APP_DIR / "manifest"
 APP_PY = SERVER_DIR / "app.py"
 PKG_JSON = FRONTEND / "package.json"
-NAS_CONFIG = LAB_ROOT / "outputs" / "catalog" / "nas_config.json"
 AUTOSTART_DIR = APP_DIR / "scripts" / "autostart"
 
 APP_ID = "spatial_album"
@@ -49,17 +48,11 @@ REMOTE_DATA = "/vol1/@appdata/spatial_album"
 APPCENTER_CLI = "/usr/trim/bin/appcenter-cli"
 DOCKER_IMAGE = "alpine:3.19"
 
-SERVER_PY = [
-    "__init__.py",
-    "app.py",
-    "extra_routes.py",
-    "movies.py",
-    "nodes.py",
-    "scraper_and_subs.py",
-    "store.py",
-    "tasks_mgr.py",
-    "thumbs.py",
-]
+# 仓库根标记：同时具备这些条目才认为是 spatial-3d-lab 根目录。
+# 用「向上查找」代替 `APP_DIR.parents[1]`，因为后者把目录层数当成契约：
+# 一旦包从 fnos-apps/spatial_album 移到 apps/album（多一层或少一层），
+# parents[1] 会静默指向错误位置，表现为「部署成功但 nas_config 读不到」。
+_LAB_MARKERS = ("pyproject.toml", "fnos-apps")
 
 
 # ---------------------------------------------------------------- 基础工具
@@ -71,6 +64,28 @@ def log(step: str, msg: str) -> None:
 def fail(msg: str, code: int = 1) -> "NoReturn":  # type: ignore[valid-type]
     print(f"\n✘ {msg}", file=sys.stderr, flush=True)
     sys.exit(code)
+
+
+def lab_root() -> Path:
+    """定位仓库根：优先环境变量，否则从本文件向上找标记目录。
+
+    找不到就报错，不再靠层数猜——猜错的代价是静默读到错误配置。
+    """
+    env = os.environ.get("SPATIAL_LAB_ROOT")
+    if env:
+        cand = Path(env).expanduser().resolve()
+        if all((cand / m).exists() for m in _LAB_MARKERS):
+            return cand
+        fail(f"SPATIAL_LAB_ROOT 不是仓库根（缺 {', '.join(_LAB_MARKERS)}）：{cand}")
+
+    for cand in (APP_DIR, *APP_DIR.parents):
+        if all((cand / m).exists() for m in _LAB_MARKERS):
+            return cand
+    fail(f"无法从 {APP_DIR} 向上定位仓库根（需同时存在 {', '.join(_LAB_MARKERS)}）")
+
+
+def nas_config_path() -> Path:
+    return lab_root() / "outputs" / "catalog" / "nas_config.json"
 
 
 def run(cmd: list[str], *, capture: bool = True, check: bool = True, cwd: Path | None = None) -> str:
@@ -89,9 +104,10 @@ def run(cmd: list[str], *, capture: bool = True, check: bool = True, cwd: Path |
 
 
 def nas() -> tuple[str, str, int]:
-    if not NAS_CONFIG.is_file():
-        fail(f"缺少 NAS 配置：{NAS_CONFIG}")
-    data = json.loads(NAS_CONFIG.read_text(encoding="utf-8"))
+    cfg = nas_config_path()
+    if not cfg.is_file():
+        fail(f"缺少 NAS 配置：{cfg}")
+    data = json.loads(cfg.read_text(encoding="utf-8"))
     user = data.get("ssh_user")
     host = data.get("ssh_host")
     if not user or not host:
@@ -229,18 +245,33 @@ def collect_assets() -> tuple[list[Path], list[str]]:
 
 # ---------------------------------------------------------------- 上传
 
-def upload(keep: list[Path]) -> None:
+def local_modules() -> list[Path]:
+    """枚举待发布的后端模块（替代原 SERVER_PY 白名单）。
+
+    白名单最坏的情况不是报错，而是「少传一个文件却显示成功」：新增模块忘了登记，
+    上传日志一切正常，远端仍是旧文件，症状是「代码明明改了，线上没变」。
+    改为按目录枚举：目录里有什么就传什么，传完再和远端做集合比对。
+    """
+    mods = sorted(p for p in SERVER_DIR.glob("*.py") if p.is_file())
+    if not mods:
+        fail(f"后端模块目录为空：{SERVER_DIR}")
+    empty = [p.name for p in mods if p.stat().st_size == 0]
+    if empty:
+        fail(f"存在空模块，拒绝发布：{', '.join(empty)}")
+    return mods
+
+
+def upload(keep: list[Path], mods: list[Path]) -> None:
     log("upload", f"静态资源 {len(keep) + 1} 个 → {REMOTE_STATIC}")
     targets = [STATIC_DIR / "index.html", *keep]
     for p in targets:
         scp_down_up([p], "/tmp/")
 
-    py_files = [SERVER_DIR / n for n in SERVER_PY if (SERVER_DIR / n).is_file()]
-    log("upload", f"后端 {len(py_files)} 个 .py → {REMOTE_SERVER}")
-    for p in py_files:
+    log("upload", f"后端 {len(mods)} 个 .py → {REMOTE_SERVER}（目录枚举）")
+    for p in mods:
         scp_down_up([p], "/tmp/")
 
-    names_py = " ".join(p.name for p in py_files)
+    names_py = " ".join(p.name for p in mods)
     names_static = " ".join(p.name for p in targets)
     root_sh(
         f"set -e; "
@@ -255,6 +286,51 @@ def upload(keep: list[Path]) -> None:
         f"rm -f {names_static} {names_py} /tmp/index-*.js /tmp/index-*.css /tmp/es-*.js; "
         f"echo uploaded"
     )
+
+
+def remote_module_names() -> set[str]:
+    out = root_sh(f"cd {REMOTE_SERVER} && ls -1 *.py 2>/dev/null")
+    return {ln.strip() for ln in out.splitlines() if ln.strip().endswith(".py")}
+
+
+def compare_modules(mods: list[Path], *, strict: bool = True) -> None:
+    """比对本地与远端的模块集合。strict=False 时只报告差异（用于 --check-only）。"""
+    local = {p.name for p in mods}
+    remote = remote_module_names()
+    missing = sorted(local - remote)
+    extra = sorted(remote - local)
+    step = "verify" if strict else "check"
+
+    if missing:
+        msg = f"远端缺少模块：{missing}（本地 {len(local)} / 远端 {len(remote)}）"
+        if strict:
+            fail(msg)
+        log(step, "待上传 —— " + msg)
+    if extra:
+        log(step, f"⚠ 远端存在本地没有的模块（不会自动删除，需人工确认）：{extra}")
+    if not missing:
+        log(step, f"模块集合一致：{len(local)} 个（本地 = 远端）")
+
+
+def verify_remote_import() -> None:
+    """在 NAS 上真实 import 一次：语法错、循环导入、漏传文件都会在这里暴露。
+
+    必须在重启之前做：此时旧进程仍在内存里跑旧代码，导入失败只会让本次部署中止，
+    不会把服务换成起不来的版本。
+    """
+    py = f"{REMOTE_DATA}/.venv/bin/python"
+    probe = (
+        f"cd {REMOTE_APP}/server && "
+        f"PYTHONPATH=. SPATIAL_ALBUM_DATA_DIR=$(mktemp -d) timeout 60 {py} "
+        f"-c 'import spatial_album.app' 2>&1 | tail -5"
+    )
+    out = root_sh(f"if [ ! -x {py} ]; then echo NO_VENV; exit 0; fi; {probe} && echo IMPORT_OK || echo IMPORT_FAIL")
+    if "NO_VENV" in out:
+        log("verify", f"⚠ 未找到 {py}，跳过远端导入自检")
+        return
+    if "IMPORT_OK" not in out:
+        fail(f"远端导入自检失败，已中止（未重启，旧进程仍在服务）：\n{out}")
+    log("verify", "远端 import spatial_album.app 通过")
 
 
 def cleanup_remote_assets(keep: list[Path]) -> list[str]:
@@ -353,10 +429,22 @@ def main() -> None:
                     help="版本号递增方式，默认 patch")
     ap.add_argument("--skip-build", action="store_true", help="跳过前端构建（只发布后端）")
     ap.add_argument("--no-restart", action="store_true", help="只上传不重启应用")
+    ap.add_argument("--check-only", action="store_true",
+                    help="只读检查：枚举模块、比对远端、试导入，不上传不重启")
     ap.add_argument("--install-autostart", action="store_true", help="同时安装/更新开机自启单元")
     args = ap.parse_args()
 
     started = time.time()
+    mods = local_modules()
+    log("check", f"仓库根 {lab_root()}")
+    log("check", f"后端模块 {len(mods)} 个：{', '.join(p.name for p in mods)}")
+
+    if args.check_only:
+        compare_modules(mods, strict=False)
+        verify_remote_import()
+        log("check", "只读检查完成：未上传、未改版本号、未重启")
+        return
+
     old = read_version()
     new = old if args.bump == "none" else bump_version(old, args.bump)
     log("version", f"{old} → {new}")
@@ -372,9 +460,12 @@ def main() -> None:
     if pruned:
         log("cleanup", f"本地清理历史产物 {len(pruned)} 个：{', '.join(pruned[:4])}"
                        + ("…" if len(pruned) > 4 else ""))
-    upload(keep)
+    upload(keep, mods)
+    compare_modules(mods)
     stale = cleanup_remote_assets(keep)
     log("cleanup", f"远端清理过期资源 {len(stale)} 个" if stale else "远端无过期资源")
+
+    verify_remote_import()
 
     if args.no_restart:
         log("restart", "已跳过（--no-restart）")
