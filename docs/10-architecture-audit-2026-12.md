@@ -157,7 +157,7 @@
 
 其余配置面较干净：`outputs/`（含 `nas_config.json`）、`models/`、`vendor/`、`*.db` 均已在 `.gitignore`；SSH 密码不入盘（`nas_photos.py:1203` 仅从入参或 `SPATIAL_LAB_NAS_PASSWORD` 读取）。
 
-> **补记（定稿后发现，比上述更严重）**：一个 TMDB API key 明文硬编码在 4 处——`store.py:484`、`scraper_and_subs.py:19`、`movie_downloader.py:41`、`scrape_movies.py:25`（`f090bb54…0468`），并已进入 3 次提交（`742635c`、`09a5cc2`、`1cc6d3c`）。它同时是「可提交文件里带凭据」的最坏形态：删掉工作区副本不能清除历史，需重置该 key。处置见 [`docs/11`](./11-refactor-plan.md) T1.8。
+> **补记（定稿后发现，比上述更严重）**：一个 TMDB API key 明文硬编码在 4 处——`store.py:484`、`scraper_and_subs.py:19`、`movie_downloader.py:41`、`scrape_movies.py:25`（`（已脱敏）`），并已进入 3 次提交（`742635c`、`09a5cc2`、`1cc6d3c`）。它同时是「可提交文件里带凭据」的最坏形态：删掉工作区副本不能清除历史，需重置该 key。处置见 [`docs/11`](./11-refactor-plan.md) T1.8。
 
 ### A10. 模块级可变全局 + 硬编码本地代理 —— 中
 

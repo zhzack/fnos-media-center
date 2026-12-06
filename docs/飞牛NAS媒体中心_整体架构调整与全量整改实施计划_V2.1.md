@@ -109,7 +109,7 @@ V2.1 只做三件事：**把"待确认"换成实测、把结构换成能部署�
 - 首方代码 `logging` 出现 **0** 次；`except Exception` **162** 处（`media-organizer` 82、相册 51、`spatial_lab` 26、hub 2、scripts 1）。
 - 无 CI；`pytest` 在全部文档中出现 **0** 次。
 - `numpy` 未出现在任何依赖清单，但 `gaussian_preview.py:16` 顶层 import——按"安装声明依赖"跑测试会在**收集阶段**失败。
-- TMDB key `f090bb54…0468` 明文硬编码在 **4 个文件**（`store.py:484`、`scraper_and_subs.py:19`、`movie_downloader.py:41`、`scrape_movies.py:25`），已进入 **3 次提交历史**。
+- TMDB key `（已脱敏）` 明文硬编码在 **4 个文件**（`store.py:484`、`scraper_and_subs.py:19`、`movie_downloader.py:41`、`scrape_movies.py:25`），已进入 **3 次提交历史**。
 - 两个巨型组件：`MoviesWallView.vue` 2,287 行、`ProVideoPlayer.vue` 2,173 行。
 
 ---
@@ -336,30 +336,29 @@ CI 落地后基线：**40 passed / 3 skipped / 1 xfailed**（无构建产物时 
 
 ### M3.5 部署能力升级（1–2 人日，**新增，必须在 M4 之前**）
 
-- [ ] `deploy.py` 改为**目录枚举**而非白名单，上传前断言"本地模块数 = 远端模块数"。
-- [ ] 根目录推导改为显式查找（去掉对 `parents[1]` 层数的依赖）。
-- [ ] 新增 `scripts/deploy_studio3d.py`：`rsync` 仓库 → `/vol1/@appdata/spatial-3d-lab/`，带 md5 校验与回滚目录。
-- [ ] 记录 8090 的部署方式（当前无脚本，跑在用户 home），至少写清"改完怎么生效"。
-- [ ] 给 8765 加启动自检：venv 不存在时日志告警，而不是静默 `ModuleNotFoundError`。
+- [x] `deploy.py` 改为**目录枚举**而非白名单，上传前断言"本地模块数 = 远端模块数"。（`3a81fcc`）
+- [x] 根目录推导改为显式查找（去掉对 `parents[1]` 层数的依赖，改以 `pyproject.toml` + `AGENTS.md` 为根标记）。
+- [x] 新增 `scripts/deploy_studio3d.py`：`rsync` 仓库 → `/vol1/@appdata/spatial-3d-lab/`，带 md5 校验与回滚目录。（`10ba810`）
+- [x] 记录 8090 的部署方式（当前无脚本，跑在用户 home），至少写清"改完怎么生效"。（`docs/14-deploy-runbook.md`）
+- [x] 给 8765 加启动自检：venv 不存在时日志告警，而不是静默 `ModuleNotFoundError`。（`10ba810`）
 
 验收：改一个模块名 → 部署 → 远端 `python -c "import ..."` 通过；8765 同步后 md5 一致；三处部署动作都有脚本或文档。
 
 ### M4 相册服务拆分与 NAS 收口（3–4 人日）
 
-- [ ] 先给 `rescan_libraries`（`store.py:1034`，269 行）补黄金用例：临时目录树 → 索引全表快照。
-- [ ] 按挂载 / 扫描索引 / 查询 / 回收站 / 产物 / 跨盘转移六组职责拆协作者，**保持扁平模块**（A4）。
-- [ ] 每次只迁一组，原方法保留转发，跑黄金用例对比。
-- [ ] `/api/nas/*` 改 Adapter 转发，保留 URL 与响应；新旧结果逐字段对比。
-- [ ] 确认无调用方后，再删 `NasPhotoManager` 的直连实现。
+- [x] 先给 `rescan_libraries` 补黄金用例（`tests/test_rescan_golden.py`）：临时目录树 → 索引全表快照与增量重扫校验。
+- [x] 按挂载（`album_mounts.py`）/ 扫描索引（`album_scanner.py`）/ 查询（`album_queries.py`）/ 查重与回收站（`album_duplicates.py`、`album_trash.py`）/ 产物（`album_artifacts.py`）/ 跨盘转移（`album_transfer.py`）拆分扁平协作者（A4），`AlbumStore` 原方法保留转发，核心文件从 2,666 行降至 ~500 行。
+- [x] `/api/nas/*` 收口到 `src/spatial_lab/nas_adapter.py`（`NasPhotoAdapter`），启用 `album_api` 时全部读/浏览/缩略图走 8810 HTTP，保留离线 SMB 测试兼容回退。
+- [ ] 确认离线调用方全部清理后，再彻底移除 `NasPhotoManager` 的直连实现。
 
 验收：`store.py` 降到 ~1,200 行；黄金用例全绿；旧接口响应 diff 为空。
 
 ### M5 共享媒体能力（2–3 人日）
 
-- [ ] `packages/media_core`：日期归一化、编号识别、噪音清洗、标题解析、NFO 生成（纯函数）。
-- [ ] `packages/media_clients`：TMDB 客户端（注入 key/base_url，可 mock）、`album_client`。
-- [ ] 历史样例回归：同一输入在四个模块输出一致。
-- [ ] 配置从模块全局改为显式注入（`scraper_and_subs.py` 的全局 key 与代理）。
+- [x] `packages/media_core`：日期归一化、编号识别、噪音清洗、标题解析、NFO 生成（纯函数）。
+- [x] `packages/media_clients`：TMDB 客户端（注入 key/base_url，可 mock）、`album_client`。
+- [x] 历史样例回归：同一输入在四个模块输出一致（`tests/test_media_core_and_clients.py`）。
+- [x] 配置从模块全局改为显式注入（`scraper_and_subs.py` 的 `ScraperConfig`、`TmdbClient(api_key=..., proxy=...)`，去除源码硬编码 TMDB Key）。
 
 验收：重复实现归零；共享库不依赖任何 Web 服务；测试不依赖真实 key。
 

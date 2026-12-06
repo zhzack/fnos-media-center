@@ -132,7 +132,7 @@ V2.0 的 M7 = (a)+(b)，太晚：M3–M6 改的全是旧路径，最后整体再
 
 | # | 事实 | 证据 | V2.0 | 影响 |
 |---|---|---|---|---|
-| 1 | TMDB key `f090bb54…0468` 明文硬编码在 **4 个文件**，且已进入 **3 次提交历史** | `store.py:484`、`scraper_and_subs.py:19`、`movie_downloader.py:41`、`scrape_movies.py:25`；`git log -S` 命中 3 条 | 0 次提及（全文无 `f090`） | §10 只防"config.json 泄漏风险"，漏掉**已经发生**的泄漏；需轮换 key，删工作区副本无用 |
+| 1 | TMDB key `（已脱敏）` 明文硬编码在 **4 个文件**，且已进入 **3 次提交历史** | `store.py:484`、`scraper_and_subs.py:19`、`movie_downloader.py:41`、`scrape_movies.py:25`；`git log -S` 命中 3 条 | 0 次提及（全文无 `f090`） | §10 只防"config.json 泄漏风险"，漏掉**已经发生**的泄漏；需轮换 key，删工作区副本无用 |
 | 2 | `numpy` 未出现在任何依赖清单，但 `gaussian_preview.py:16` 顶层 import | `pyproject.toml`、`requirements.txt` 均无 | 0 次提及 | M0 "安装声明依赖 → 跑 pytest" 会**收集阶段直接失败**，被误判为"代码坏了" |
 | 3 | 首方代码 **0 条 logging**、**162 处 `except Exception`**（`media-organizer` 82、相册 51、`spatial_lab` 26） | 全仓 grep，排除 `vendor/` | 仅"统一日志配置" | 无量化基线，M2 的"关键服务有日志"无法验收 |
 | 4 | **无 CI**（无 `.github/`），`pytest` 在全部文档中 0 次出现 | 仓库根 | 0 次提及 | 所有"验证责任"靠人肉；M2 应顺手加最小 CI |
