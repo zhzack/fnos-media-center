@@ -1,0 +1,6 @@
+# media-organizer 运行时依赖（8090 服务与全部 CLI 共用）
+# 此前该目录没有任何依赖声明，新机器上 `import requests` 就会失败。
+pillow>=10.0
+requests>=2.31
+beautifulsoup4>=4.12
+rich>=13.0

@@ -1,0 +1,40 @@
+# 本地开发环境依赖快照（非跨平台可解依赖图）
+#
+# 生成方式：
+#   py -3.12 -m venv <venv> && <venv>/Scripts/pip install -e ".[imaging,ply,api,dev]"
+#   <venv>/Scripts/pip freeze --exclude-editable | sort
+# 生成环境：Windows / CPython 3.12.6 / 2026-12-06
+#
+# 用途：复现「上次跑通测试时到底是哪一版」。CI 不读本文件，而是按 pyproject.toml
+# 的版本区间安装（见 .github/workflows/ci.yml），因为这里的 pin 含 Windows 专属包
+# （colorama），且 NAS 生产环境是 Linux + CPython 3.11（用 app/server/requirements.txt）。
+#
+# 未包含：torch（按平台安装，见 pyproject.toml 注释）。
+Pygments==2.21.0
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+certifi==2026.11.20
+click==8.5.1
+colorama==0.4.6
+fastapi==0.165.2
+h11==0.16.0
+httpcore==1.0.9
+httpx==0.29.0
+idna==3.21
+iniconfig==2.3.1
+numpy==2.5.5
+opentelemetry-api==1.46.1
+packaging==26.4
+pillow==13.0.0
+pillow_heif==1.9.0
+pluggy==1.7.0
+plyfile==1.1.5
+pydantic==2.14.4
+pydantic_core==2.50.5
+pytest==9.2.0
+python-multipart==0.0.34
+starlette==1.10.0
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+uvicorn==0.55.0
