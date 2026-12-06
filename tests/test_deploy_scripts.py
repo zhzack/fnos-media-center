@@ -123,7 +123,40 @@ def test_studio3d_payload_uses_posix_paths(deploy3d):
 def test_studio3d_unit_points_at_selfcheck_runner():
     unit = (REPO_ROOT / "scripts" / "studio3d" / "spatial-3d-lab.service").read_text(encoding="utf-8")
     assert "ExecStart=/vol1/@appdata/spatial-3d-lab/scripts/run_studio3d.sh" in unit
+    # 解释器不写死在 unit 里，由 runner 用 SPATIAL_LAB_PYTHON 解析——
+    # 写死会让"换个 venv"变成改 systemd 文件。
     assert "spatial_album/.venv/bin/python" not in unit
+
+
+def test_studio3d_runner_is_part_of_deploy_contract(deploy3d):
+    """runner 决定 PYTHONPATH，必须与代码一起部署，不能是"可选安装"。
+
+    2026-12-06：代码已经依赖 packages/，NAS 上那份 runner 还写着只有 src。
+    部署脚本只同步 src/packages/viewer，于是 md5 全对、重启"成功"、
+    服务起不来（ModuleNotFoundError: media_clients）。
+    """
+    names = [local.name for local, _ in deploy3d.UNIT_FILES]
+    assert "run_studio3d.sh" in names, "runner 必须进 UNIT_FILES，否则改了 PYTHONPATH 不会生效"
+    assert "spatial-3d-lab.service" in names
+
+
+def test_studio3d_stale_unit_files_reports_missing_remote(deploy3d, monkeypatch):
+    """远端读不到 md5（文件不存在 / 权限不足）时，必须判定为"过期"而不是"一致"。"""
+    monkeypatch.setattr(deploy3d, "root_sh", lambda *a, **k: "")
+    stale = deploy3d.stale_unit_files()
+    assert len(stale) == len(deploy3d.UNIT_FILES)
+    assert {name for name, _ in stale} == {p.name for p, _ in deploy3d.UNIT_FILES}
+
+
+def test_studio3d_runner_pythonpath_covers_packages():
+    """runner 的 PYTHONPATH 必须同时含 src 与 packages。
+
+    只含 src 时，`from media_clients.album_client import ...` 会 ModuleNotFoundError，
+    而自检脚本恰好会在这一步报"模块导入失败"，所以这条断言等价于"服务能起来"。
+    """
+    runner = (REPO_ROOT / "scripts" / "studio3d" / "run_studio3d.sh").read_text(encoding="utf-8")
+    assert "PKG_DIR" in runner, "runner 里没有 packages 目录变量"
+    assert 'PY_PATH="${SRC_DIR}:${PKG_DIR}"' in runner
 
 
 def test_runner_script_is_lf_and_has_shebang():

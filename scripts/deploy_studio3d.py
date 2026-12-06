@@ -45,6 +45,12 @@ UNIT_SRC = REPO_ROOT / "scripts" / "studio3d" / "spatial-3d-lab.service"
 REMOTE_RUNNER = f"{REMOTE_SCRIPTS}/run_studio3d.sh"
 UNIT_DEST = "/etc/systemd/system/spatial-3d-lab.service"
 
+# (本地源, 远端落点)。与 SYNC_DIRS 分开：这两个是"装进系统"的，不是"放进 appdata"的。
+UNIT_FILES = (
+    (RUNNER_SRC, REMOTE_RUNNER),
+    (UNIT_SRC, UNIT_DEST),
+)
+
 SERVICE = "spatial-3d-lab"
 PORT = 8765
 DOCKER_IMAGE = "alpine:3.19"
@@ -213,12 +219,26 @@ def verify(items: list[tuple[Path, str]]) -> None:
 # ---------------------------------------------------------------- 重启与健康
 
 def restart() -> None:
+    """重启并**等**它真的 active。
+
+    原来固定 `sleep 1` 就查状态，遇到启动稍慢的情况会读到 activating 而误判失败，
+    而那时服务其实正在起来——脚本报错、人去排查，排到最后发现是脚本太急。
+    systemd 的 Restart= 还会让失败的服务反复重启，误判会掩盖真实状态。
+    """
     log("restart", f"systemctl restart {SERVICE}")
-    out = root_sh(f"systemctl restart {SERVICE}; sleep 1; systemctl is-active {SERVICE}")
-    state = (out.splitlines() or [""])[-1].strip()
-    log("restart", f"is-active={state}")
-    if state != "active":
-        fail(f"服务未进入 active（{state}），查看：journalctl -u {SERVICE} -n 50 --no-pager")
+    root_sh(f"systemctl restart {SERVICE}")
+    deadline = time.time() + 20
+    state = "unknown"
+    while time.time() < deadline:
+        state = (root_sh(f"systemctl is-active {SERVICE}").splitlines() or [""])[-1].strip()
+        if state == "active":
+            log("restart", "is-active=active")
+            return
+        if state == "failed":
+            break
+        time.sleep(0.5)
+    root_sh(f"journalctl -u {SERVICE} -n 30 --no-pager | tail -30 >&2 || true")
+    fail(f"服务未进入 active（{state}），查看：journalctl -u {SERVICE} -n 50 --no-pager")
 
 
 def http_get(url: str, timeout: float = 6.0) -> tuple[int, bytes]:
@@ -283,10 +303,37 @@ def install_unit() -> None:
         f"install -m 0644 /tmp/{UNIT_SRC.name} {UNIT_DEST}; "
         f"rm -f /tmp/{RUNNER_SRC.name} /tmp/{UNIT_SRC.name}; "
         "systemctl daemon-reload; "
+        # 上一次失败留下的 failed 状态会让 Restart= 一直重试，清掉再启动
+        f"systemctl reset-failed {SERVICE} >/dev/null 2>&1 || true; "
         f"systemctl enable {SERVICE} >/dev/null 2>&1; "
         "echo installed"
     )
     log("unit", f"已安装 → {REMOTE_RUNNER}、{UNIT_DEST}")
+
+
+def stale_unit_files() -> list[tuple[str, str]]:
+    """返回与远端内容不一致的 (本地文件名, 远端路径)。
+
+    **为什么要把 runner 当代码而不是可选安装**：`run_studio3d.sh` 里的
+    `PYTHONPATH=src:packages` 决定了能不能 import 到共享包。M7a 之后代码
+    依赖 `packages/`，但 NAS 上那份 runner 还写着只有 `src`——部署时如果
+    只同步 `src`/`packages`/`viewer`，md5 全对、重启"成功"、服务起不来
+    （ModuleNotFoundError: media_clients）。2026-12-06 就是这么挂的。
+    """
+    script = "; ".join(f'md5sum "{remote}" 2>/dev/null' for _, remote in UNIT_FILES)
+    out = root_sh(f"{{ {script}; }} 2>/dev/null || true")
+    remote = {}
+    for line in out.splitlines():
+        parts = line.split(None, 1)
+        if len(parts) == 2:
+            remote[parts[1].strip()] = parts[0].strip()
+    stale: list[tuple[str, str]] = []
+    for local, remote_path in UNIT_FILES:
+        if not local.is_file():
+            fail(f"缺少文件：{local}")
+        if remote.get(remote_path) != md5_bytes(local.read_bytes()):
+            stale.append((local.name, remote_path))
+    return stale
 
 
 def latest_backup() -> str:
@@ -333,13 +380,26 @@ def main() -> None:
         for label, names in (("差异", changed), ("缺失", missing)):
             for name in names[:10]:
                 log("check", f"  {label}：{name}")
+        stale = stale_unit_files()
+        if stale:
+            log("check", f"启动脚本/单元不一致 {len(stale)} 个（正式部署会自动安装）：")
+            for name, remote in stale:
+                log("check", f"  {name} → {remote}")
+        else:
+            log("check", "启动脚本与单元一致")
         return
 
     ts = backup()
     upload(items)
     verify(items)
 
-    if args.install_unit:
+    # runner/unit 不一致时**默认**安装，不再要求 --install-unit。
+    # 它们决定 PYTHONPATH 与启动自检，和代码是一体的；漏装的表现是
+    # "部署全绿、服务起不来"，比多装一次的代价高得多。
+    stale = stale_unit_files()
+    if stale:
+        log("unit", f"检测到 {len(stale)} 个过期文件，自动安装")
+    if stale or args.install_unit:
         install_unit()
 
     if args.no_restart:

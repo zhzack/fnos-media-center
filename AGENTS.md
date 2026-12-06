@@ -44,7 +44,7 @@
 ## 3. 验证（改完必跑，别凭感觉）
 
 ```bash
-# 后端：83 passed / 3 skipped / 1 xfailed 是当前基线（本机 torch 或 Mac 可用时）
+# 后端：86 passed / 3 skipped / 1 xfailed 是当前基线（本机 torch 或 Mac 可用时）
 py -3.12 -m venv ../_venv-s3l          # 建在仓库外，避免污染工作区
 ../_venv-s3l/Scripts/pip install -e ".[imaging,ply,api,dev]" \
     --index-url https://pypi.org/simple
@@ -83,10 +83,10 @@ python scripts/deploy_studio3d.py --check
 
 | 构建产物 | 本地 torch / Mac | 结果 |
 |---|---|---|
-| 有 | 有 | `83 passed / 3 skipped / 1 xfailed`（本机常态） |
-| 有 | 无 | `82 passed / 4 skipped / 1 xfailed`（**CI 走这条**，CI 先构建再跑测试） |
-| 无 | 有 | `82 passed / 4 skipped / 1 xfailed` |
-| 无 | 无 | `81 passed / 5 skipped / 1 xfailed` |
+| 有 | 有 | `86 passed / 3 skipped / 1 xfailed`（本机常态） |
+| 有 | 无 | `85 passed / 4 skipped / 1 xfailed`（**CI 走这条**，CI 先构建再跑测试） |
+| 无 | 有 | `85 passed / 4 skipped / 1 xfailed` |
+| 无 | 无 | `84 passed / 5 skipped / 1 xfailed` |
 
 判断环境差异用 `SPATIAL_LAB_MAC_HOST=nonexistent.invalid pytest -q` 模拟"没有 Mac"。
 
