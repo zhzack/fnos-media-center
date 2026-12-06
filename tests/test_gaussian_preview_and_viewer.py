@@ -6,8 +6,13 @@ import threading
 import urllib.request
 from pathlib import Path
 
+import pytest
+
 from spatial_lab.gaussian_preview import generate_parallax_previews
 from spatial_lab.viewer_server import create_viewer_server, list_ply_models
+
+# torch 不写进依赖：wheel 随平台/加速器而变（CPU / CUDA / ROCm / MPS）。
+# 需要它的用例在函数内 importorskip，缺失时跳过而不是让整个套件变红。
 
 
 def _write_sample_3dgs_ply(path: Path) -> None:
@@ -41,6 +46,7 @@ def _write_sample_3dgs_ply(path: Path) -> None:
 
 
 def test_generate_parallax_previews_cpu(tmp_path: Path):
+    pytest.importorskip("torch", reason="需要 torch 才能渲染高斯视差预览")
     ply_path = tmp_path / "mini.ply"
     _write_sample_3dgs_ply(ply_path)
     out_dir = tmp_path / "out"
@@ -59,6 +65,7 @@ def test_generate_parallax_previews_cpu(tmp_path: Path):
 
 
 def test_anisotropic_gaussian_script_render_cpu(tmp_path: Path):
+    pytest.importorskip("torch", reason="需要 torch 才能渲染高斯相机脚本")
     from spatial_lab.gaussian_preview import CameraKeyframe, CameraScript, load_gaussians_from_ply, render_camera_script
 
     ply_path = tmp_path / "aniso.ply"

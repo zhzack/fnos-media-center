@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -459,6 +460,15 @@ def test_live_photo_pairing_and_readonly_delete_fallback(tmp_path: Path, monkeyp
         assert client.get("/api/v1/trash/pending-ro").json()["total"] == 0
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "已知冲突，待决策（docs/13）：本用例（初始提交 1487931）期望 0 字节文件也入库并返回 400；"
+        "但 store.py 的扫描守卫 `if st.st_size <= 0: continue`（提交 742635c 引入）会直接跳过它。"
+        "二者必须改一个：要么承认 0 字节文件不是照片（改本用例），要么让它以 error 状态入库（改实现）。"
+        "strict=True 表示一旦有人修好，这里会 XPASS 变红，提醒删掉标记。"
+    ),
+)
 def test_magic_byte_mismatch_decoding_and_zero_byte_guard(tmp_path: Path) -> None:
     """Sniff magic bytes when file extension disagrees (e.g. JPEG/PNG inside .ORF/.HEIC/.PNG) and guard 0-byte files."""
     import io

@@ -3,8 +3,10 @@
 import sys
 from pathlib import Path
 
-import torch
-import torch.nn.functional as F
+import pytest
+
+torch = pytest.importorskip("torch", reason="torch 未安装（按平台自行安装，见 pyproject.toml）")
+import torch.nn.functional as F  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from rdna4_gemm_patch import apply_rdna4_gemm_patch, remove_rdna4_gemm_patch  # noqa: E402
