@@ -67,15 +67,22 @@ python apps/album/scripts/deploy.py --bump none    # 不改版本号，只重新
 ## 3. 3D 工作台 8765：`deploy_studio3d.py`
 
 ```bash
-python scripts/deploy_studio3d.py --check          # 只读：本地/远端 md5 差异
+python scripts/deploy_studio3d.py --check          # 只读：本地/远端 md5 差异 + 启动脚本是否过期
 python scripts/deploy_studio3d.py                  # 备份 → 同步 → 校验 → 重启 → 健康检查
 python scripts/deploy_studio3d.py --no-restart     # 只同步
-python scripts/deploy_studio3d.py --install-unit   # 同时安装自检脚本与 systemd 单元
+python scripts/deploy_studio3d.py --install-unit   # 强制重装自检脚本与 systemd 单元（通常不需要）
 python scripts/deploy_studio3d.py --rollback       # 回到最近一次备份
 ```
 
-同步范围是 `apps/studio3d/src/spatial_lab/` 与 `viewer/`（目录里有什么传什么，跳过 `__pycache__`）。
-每次部署前把远端 `src/` 与 `viewer/` 复制到 `/vol1/@appdata/spatial-3d-lab/.deploy-backup/<时间戳>/`，
+同步范围是 `apps/studio3d/src/spatial_lab/`、`packages/media_core`、`packages/media_clients` 与
+`viewer/`（目录里有什么传什么，跳过 `__pycache__`）。**归档落点与仓库结构解耦**：仓库里在
+`apps/studio3d/` 下，解压到 NAS 后仍是 `src/` + `packages/` + `viewer/`——`run_studio3d.sh`
+的 `PYTHONPATH` 和 `api_app` 的 `project_root/viewer` 都按 NAS 布局找东西。
+
+`run_studio3d.sh` 与 unit 文件**默认参与部署**：`--check` 会比对它们的 md5，正式部署发现不一致
+就自动安装。它们不是"可选配置"——runner 决定 `PYTHONPATH`，和代码是一体的（见 §6 第 7 条）。
+
+每次部署前把远端 `src/`、`packages/`、`viewer/` 复制到 `/vol1/@appdata/spatial-3d-lab/.deploy-backup/<时间戳>/`，
 上传后逐文件比对 md5，最后请求首页并与本地 `viewer/index.html` 比对内容——**md5 一致只证明文件到了，
 首页比对才证明服务真的在跑这一版**。
 
@@ -85,7 +92,7 @@ python scripts/deploy_studio3d.py --rollback       # 回到最近一次备份
 
 | 情况 | 日志 | 退出码 |
 |---|---|---|
-| `apps/studio3d/src/spatial_lab` 不存在 | `FATAL 源码目录不存在…修复：deploy_studio3d.py` | 78 |
+| NAS 上 `${APP_ROOT}/src/spatial_lab` 不存在 | `FATAL 源码目录不存在…修复：deploy_studio3d.py` | 78 |
 | 解释器不存在/不可执行 | `FATAL 解释器不可执行…8765 借用相册应用的 venv` | 78 |
 | `import spatial_lab.api_app` 失败 | `FATAL 模块导入失败` + 原始 traceback | 78 |
 | `viewer/index.html` 缺失 | `WARN 缺少…首页会 404，API 仍可用` | 继续启动 |
@@ -155,7 +162,7 @@ ssh b1ue@192.168.68.146 'docker run --rm --privileged --pid=host -v /:/host alpi
   chroot /host /bin/sh -c "journalctl -u spatial-3d-lab -n 30 --no-pager"'
 ```
 
-## 6. 六个容易踩的坑
+## 6. 七个容易踩的坑
 
 1. **`manifest` 的 `appname` 不能改**：它决定数据目录 `/vol1/@appdata/spatial_album/`，改了等于换库。
 2. **8765 的源码是第三份副本**（仓库 → NAS appdata），不是 git 检出；只改仓库不同步，线上不变。
@@ -174,6 +181,26 @@ ssh b1ue@192.168.68.146 'docker run --rm --privileged --pid=host -v /:/host alpi
    - 部署失败时**先看 `info.log` 再决定回滚**，回滚会把已经正确的文件也退回去。
 
    遇到这种情况，`deploy.py` 的备份目录在 `/vol1/@appdata/spatial_album/deploy-backup-*/`，修复后直接重跑即可，不必先回滚。
+
+7. **8765 的"部署成功"可能是假的：runner 没同步。** 2026-12-06 M7a 部署时，代码传上去了、25 个文件 md5 全对、重启没报错，服务却起不来：
+
+   ```text
+   ModuleNotFoundError: No module named 'media_clients'
+   PYTHONPATH=/vol1/@appdata/spatial-3d-lab/src
+   ```
+
+   根因是 NAS 上那份 `run_studio3d.sh` 还是老版本，`PYTHONPATH` 只有 `src`；而 M4 之后代码要 import `packages/` 下的共享包。当时部署脚本只同步 `src`/`packages`/`viewer`，runner 要 `--install-unit` 才装。
+
+   **已修**：runner 与 unit 纳入默认部署（`stale_unit_files()` 比对 md5，不一致就装），`--check` 也会报。`restart()` 同时改成轮询等 `active`——原来固定 `sleep 1`，服务稍慢就读到 `activating` 并误判失败。
+
+   排查这类问题的入口是 runner 自己的日志，它会把 `PYTHONPATH` 打出来：
+
+   ```bash
+   ssh b1ue@192.168.68.146 'docker run --rm --privileged --pid=host -v /:/host alpine:3.19 \
+     chroot /host journalctl -u spatial-3d-lab -n 40 --no-pager'
+   ```
+
+   `exit 78` = 自检判定配置错误（源码缺失 / 解释器不可用 / 导入失败），不是崩溃。
 
 ## 7. 本次改造与验证记录（T0-06）
 
