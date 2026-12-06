@@ -6,6 +6,12 @@
 
 ## 1. 架构分工
 
+> ⚠️ **下面这张图是设计意图，不是当前的运行时事实。**
+> 实测（2026-12-06）发现两处偏差：① 8765 **并不在** Win/Mac 上跑，它就在这台 NAS 上；
+> ② 「不再直接挂载或操作 NAS SMB 文件」**尚未成立**——`src/spatial_lab/nas_photos.py`
+> 仍在 SMB 直读与 SSH 拉库，`api_app.py` 仍对外暴露 11 个 `/api/nas/*`。
+> 真实拓扑见 §1.1，收口计划见 V2.1 的 M4。
+
 ```text
 +--------------------------------------------+       HTTP REST API (:8810)        +-------------------------------------+
 |   飞牛 NAS (fnOS) — 「空间相册」App (.fpk)  | <==================================> |   spatial-3d-lab 工作台 (Win / Mac)  |
@@ -19,9 +25,52 @@
 +--------------------------------------------+                                      +-------------------------------------+
 ```
 
+## 1.1 运行时拓扑（2026-12-06 实测）
+
+四个进程、一台机器（hostname `grey`，192.168.68.146），没有"工作站"这一层：
+
+| 服务 | 端口 | 代码位置（NAS） | 启动方式 | 解释器 |
+|---|---:|---|---|---|
+| 空间相册 | 8810 | `/vol1/@appcenter/spatial_album/server/spatial_album` | `cmd/main` → `-m spatial_album.app` | `/vol1/@appdata/spatial_album/.venv/bin/python`（3.11.2） |
+| 综合运维 hub | 8899 | `/vol1/@appcenter/fnos_hub` | `fnos-apps-autostart` | 同上 |
+| Media Hub | 8090 | `/vol1/1000/tools/media-organizer` | `fnos-media-hub.service` | `/usr/bin/python3` |
+| 3D 工作台 | 8765 | `/vol1/@appdata/spatial-3d-lab/src/spatial_lab` | `spatial-3d-lab.service` → `run_studio3d.sh` | **借用相册的 venv** |
+
+三个隐藏耦合，改之前必须知道：
+
+1. **8765 的源码是第三份副本**（仓库 → NAS appdata），不是 git 检出，靠 `scripts/deploy_studio3d.py` 同步。
+2. **8765 与 8899 共用相册的 venv**。相册卸载/重装会清掉 `@appdata/spatial_album`，两个服务一起起不来。
+3. **8090 跑在用户 home**（`/vol1/1000/...`），不受应用中心备份覆盖，也没有部署脚本。
+
+### 数据归属：一个库，四个所有者
+
+`/vol1/@appdata/spatial_album/album_app.db`（WAL 模式，约 20 MB）被四个类共用，
+每张表的 `CREATE TABLE` 分散在各自的 `_init_db` 里：
+
+| 所有者 | 表 | 说明 |
+|---|---|---|
+| `store.py`（AlbumStore） | `meta` `libraries` `albums` `photos` `album_photos` `artifacts` `ro_pending_deletes` `mounts` | 相册域 |
+| `movies.py` | `movie_libraries` `movies` `watch_history` `playlist_items` | 影视域 |
+| `nodes.py` | `compute_nodes` `node_tokens` | 算力节点 |
+| `tasks_mgr.py` | `app_tasks` | 后台任务 |
+
+已知越界：`store.py:1076` 的 `rescan_libraries` 直接 `SELECT ... FROM movie_libraries`——
+相册域读影视域的表。schema 集中化与去越界是 V2.1 的 M3。
+
+### 照片访问的两条并行路径
+
+| 路径 | 入口 | 事实来源 | 状态 |
+|---|---|---|---|
+| A（文档认可） | `src/spatial_lab/album_client.py` → `:8810/api/v1/*` | 相册索引 | 零测试覆盖，M4 前先补契约测试 |
+| B（仍在用） | `src/spatial_lab/nas_photos.py` → SMB 直读 / 飞牛 `photo.db` / SSH | NAS 文件系统 | 1,422 行，`/api/nas/*` 11 个端点仍在服务 |
+
+`viewer/index.html` 有 8 处 `fetch('/api/nas/...')` 撑起飞牛相册面板，所以 B 不能直接删；
+M4 的做法是**保留 URL、替换实现**（Adapter），新旧结果逐字段对比后再下线直连代码。
+
+
 ---
 
-## 2. 飞牛「空间相册」App 核心能力（v1.1.0）
+## 2. 飞牛「空间相册」App 核心能力（当前版本见 `VERSION`，实测 1.4.14）
 
 1. **自动折叠同名 RAW 与苹果 Live Photo 实况识别播放**
    - 当同一目录存在同文件名主图（`.JPG`/`.PNG`/`.HEIC`/`.WEBP`）和 RAW 文件（`.ORF`/`.DNG`/`.ARW`/`.CR2`/`.CR3`/`.NEF`/`.RAF`/`.RW2`）时，主图会标记 `+RAW`，同名 RAW 在默认视图自动隐藏，避免同一张照片在列表里出现两次；

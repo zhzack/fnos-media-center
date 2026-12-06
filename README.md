@@ -5,21 +5,26 @@
 ## 仓库目录结构
 
 ```text
-fnos-media-center/
+spatial-3d-lab/
 ├── fnos-apps/
 │   ├── spatial_album/                      # 🎞️ 飞牛媒体中心主 App (:8810 · FastAPI + Vue 3)
 │   │   ├── app/server/spatial_album/       #   相册图库、影视墙、多源刮削器、字幕转码、后台任务中心、算力节点管理
-│   │   └── frontend/                       #   Vue 3 + TypeScript + Vite 前端源码
+│   │   ├── frontend/                       #   Vue 3 + TypeScript + Vite 前端源码
+│   │   └── scripts/                        #   deploy.py（一键部署）+ autostart
 │   └── fnos_hub/                           # 🛠️ 飞牛综合运维与 Clash 控制中枢 App (:8899 · .fpk)
 ├── services/
 │   └── media-organizer/                    # 🧲 Media Hub 搜片检索下载器 & 影视/JAV 批处理 CLI (:8090)
 ├── src/spatial_lab/                        # 🧊 Spatial 3D Lab 核心库与 CLI（SHARP/Brush/VGGT/PLY）
 ├── platforms/                              # 跨平台本地推理脚本（Windows ROCm / macOS M4 MPS）
-├── viewer/                                 # WebGL2 3DGS 点云与视差预览器
-├── scripts/                                # COLMAP & GPU 辅助脚本
-├── docs/                                   # 技术文档与 6 套 3D 重建方案手册
-└── tests/                                  # 单元测试
+├── viewer/                                 # WebGL2 3DGS 点云与视差预览器（8765 的首页）
+├── scripts/                                # deploy_studio3d.py、studio3d/（启动自检）、COLMAP & GPU 辅助脚本
+├── docs/                                   # 技术文档（索引见 docs/README.md）
+├── tests/                                  # 单元测试
+└── AGENTS.md                               # 在本仓库工作前必读：铁律、验证命令、约定
 ```
+
+> 三个服务的端口、代码位置、部署与回滚方式见 [`docs/14-deploy-runbook.md`](docs/14-deploy-runbook.md)；
+> 文档从哪读起见 [`docs/README.md`](docs/README.md)。
 
 ## 核心特性
 
@@ -59,6 +64,10 @@ pip install -e ".[imaging,dev]"
 spatial-lab check
 ```
 
+> 依赖清单是残缺的：`numpy`、`plyfile`、`pillow-heif`（以及仅测试用的 `torch`）被代码 import
+> 但没写进 `pyproject.toml`。装完 extras 仍报 `ModuleNotFoundError` 时，单独补装即可，
+> 不要以为是代码坏了。详见 [`AGENTS.md`](AGENTS.md) §4。
+
 ### 2. 初始化一个采集场景目录
 
 ```bash
@@ -91,6 +100,31 @@ spatial-lab api --host 127.0.0.1 --port 8765
 # 浏览器打开 http://127.0.0.1:8765/ 上传图片选择生成形式并查看 3D 效果
 # 接口文档 Swagger UI: http://127.0.0.1:8765/docs（详见 docs/07-http-api-guide.md）
 ```
+
+## 本地开发与验证
+
+```bash
+# 1) 环境：Python 3.12（生产 NAS 是 3.11.2），Node 20+
+py -3.12 -m venv ../_venv-s3l                      # 建在仓库外，避免污染工作区
+../_venv-s3l/Scripts/pip install -e ".[imaging,api,dev]" numpy pillow-heif plyfile \
+    --index-url https://pypi.org/simple
+
+# 2) 后端测试（基线：40 passed / 3 failed）
+../_venv-s3l/Scripts/python -m pytest -q --ignore=tests/test_rdna4_gemm_patch.py
+
+# 3) 前端类型检查与构建（产物写入 app/server/spatial_album/static/）
+cd fnos-apps/spatial_album/frontend && npm ci && npm run build
+
+# 4) 部署前只读检查（不改任何东西）
+python fnos-apps/spatial_album/scripts/deploy.py --check-only   # 相册 8810
+python scripts/deploy_studio3d.py --check                       # 3D 工作台 8765
+```
+
+**三条已知失败不是你的改动造成的**（缺 `plyfile` × 2、实现与测试断言冲突 × 1），
+明细见 [`AGENTS.md`](AGENTS.md) §3。`tests/test_rdna4_gemm_patch.py` 顶层 `import torch`，
+未装 torch 时整个文件收集失败，所以默认忽略。
+
+部署与回滚见 [`docs/14-deploy-runbook.md`](docs/14-deploy-runbook.md)。
 
 ## 上手推荐顺序（按你的硬件分工）
 

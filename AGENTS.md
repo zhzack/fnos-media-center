@@ -1,0 +1,108 @@
+# AGENTS.md · 在本仓库工作前先读这一页
+
+本仓库是**飞牛 NAS（fnOS）媒体中心**，外加一个 3D 重建工作台。四个服务同机运行，
+其中三个由本仓库的代码驱动，各自有独立的部署路径与重启方式。
+
+先读 [`docs/README.md`](docs/README.md) 找文档，再读 [`docs/14-deploy-runbook.md`](docs/14-deploy-runbook.md) 了解怎么让改动生效。
+架构现状与已知问题见 [`docs/10-architecture-audit-2026-12.md`](docs/10-architecture-audit-2026-12.md)，
+整改计划见 [`docs/飞牛NAS媒体中心_整体架构调整与全量整改实施计划_V2.1.md`](docs/飞牛NAS媒体中心_整体架构调整与全量整改实施计划_V2.1.md)。
+
+## 1. 四个服务（同一台 NAS，hostname `grey`）
+
+| 服务 | 端口 | 代码 | 进程/单元 | 重启 |
+|---|---:|---|---|---|
+| 空间相册（主产品） | 8810 | `fnos-apps/spatial_album/` | `cmd/main` → `-m spatial_album.app` | `appcenter-cli stop/start spatial_album` |
+| 综合运维外壳（Portal） | 8899 | `fnos-apps/fnos_hub/` | `fnos-apps-autostart` | `systemctl restart` |
+| Media Hub 搜片下载 | 8090 | `services/media-organizer/` | `fnos-media-hub.service` | `systemctl restart fnos-media-hub` |
+| 3D 工作台 | 8765 | `src/spatial_lab/` + `viewer/` | `run_studio3d.sh` → `-m spatial_lab.api_app` | `systemctl restart spatial-3d-lab` |
+
+`fnos_hub` 不是"外壳"而已：它的 `PROXY_TARGETS` 已把 album/media/3d 反代到 8810/8090/8765，
+`/p/album|media|3d` 就是统一入口。**不要再新建一个 Portal 应用**。
+
+## 2. 铁律（改之前先确认，改错了会丢数据或部署失败）
+
+1. **`fnos-apps/spatial_album/manifest` 的 `appname = spatial_album` 不能改。**
+   它决定数据目录 `/vol1/@appdata/spatial_album/`，里面有 23,984 张照片索引与 202 部影片。
+   改 app id = 换数据目录 = 丢库。
+2. **相册包内结构不能重排。** `manifest` / `cmd/main` / `app/server/spatial_album/` / `config/`
+   是飞牛平台约定，`cmd/main` 用 `PYTHONPATH=$APP_ROOT/server` 启动，并从包内
+   `app/server/requirements.txt` 建 venv。只允许整包搬迁，不允许改成 `api/domain/repositories`。
+3. **`outputs/` 必须留在仓库根。** `deploy.py` 从 `lab_root()/outputs/catalog/nas_config.json`
+   读 SSH 地址；`catalog.py`、`job_manager.py` 也往这里写。
+4. **`viewer/` 必须留在仓库根。** 8765 从 `SPATIAL_LAB_ROOT/viewer/index.html` 提供首页。
+5. **不要手改版本号。** `VERSION`、`manifest`、`app.py`（两处）、`package.json` 由
+   `deploy.py` 的 `sync_version()` 统一写入，手改会被下次部署覆盖。
+6. **不要 `cp` 数据库。** 库在 WAL 模式，直接拷贝会丢最近写入。用
+   `sqlite3 ... ".backup"`（见 `docs/14` §6）。
+7. **8765 借用相册的 venv**（`/vol1/@appdata/spatial_album/.venv`）。相册卸载/重装会带走它，
+   8765 随即起不来——`run_studio3d.sh` 会把这句话写进日志。
+
+## 3. 验证（改完必跑，别凭感觉）
+
+```bash
+# 后端：40 passed / 3 failed 是当前基线
+py -3.12 -m venv ../_venv-s3l          # 建在仓库外，避免污染工作区
+../_venv-s3l/Scripts/pip install -e ".[imaging,api,dev]" numpy pillow-heif plyfile \
+    --index-url https://pypi.org/simple
+../_venv-s3l/Scripts/python -m pytest -q --ignore=tests/test_rdna4_gemm_patch.py
+
+# 前端：类型检查 + 构建
+cd fnos-apps/spatial_album/frontend && npm ci && npm run build
+
+# 部署前只读检查（不改任何东西）
+python fnos-apps/spatial_album/scripts/deploy.py --check-only
+python scripts/deploy_studio3d.py --check
+```
+
+**三条已知失败，不要当成自己改坏的：**
+
+| 用例 | 原因 |
+|---|---|
+| `test_gaussian_preview_and_viewer.py::test_generate_parallax_previews_cpu` | 缺 `plyfile` |
+| `test_gaussian_preview_and_viewer.py::test_anisotropic_gaussian_script_render_cpu` | 缺 `plyfile` |
+| `test_spatial_album_app.py::test_magic_byte_mismatch_decoding_and_zero_byte_guard` | 实现与测试断言冲突（`store.py` 的 `st.st_size <= 0: continue`），自 `742635c` 起一直红 |
+
+`tests/test_rdna4_gemm_patch.py` 顶层 `import torch`，未装 torch 时整个文件收集失败，所以默认 `--ignore`。
+**判断标准：新增失败才是回归。**
+
+## 4. 依赖声明是残缺的（别信 `pyproject.toml`）
+
+`[project].dependencies` 是空列表，`imaging/api/dev` 三个 extras 也不完整。
+实际被 import 但**未声明**的：`numpy`（`gaussian_preview.py` 顶层）、`plyfile`、`pillow-heif`、`torch`（仅测试）。
+只跑 `pip install -e ".[imaging,api,dev]"` 会在**收集阶段**失败，容易被误判成代码坏了。
+
+## 5. 改代码时遵守的约定
+
+- **保持扁平模块。** 相册后端是 `app/server/spatial_album/*.py` 平铺，`deploy.py` 按目录枚举
+  `*.py` 上传；新增模块直接放进去就会被发布，**不需要登记**（旧的白名单 `SERVER_PY` 已删除）。
+- **不要新增直连 NAS 的代码。** `src/spatial_lab/nas_photos.py` 的 SMB/SSH 直读是待收口的旧路径
+  （计划 M4 改为适配层）。新功能走相册 HTTP API（`src/spatial_lab/album_client.py`）。
+- **schema 目前没有单一所有者。** 4 个类共用 `album_app.db`，各自在自己的 `_init_db` 里建表
+  （`store.py` 8 张 / `movies.py` 4 张 / `nodes.py` 2 张 / `tasks_mgr.py` 1 张）。
+  加表可以沿用现状，但**不要在 `store.py` 里读写影视域的表**（`store.py:1076` 是既有违规，别扩大）。
+- **日志现状是 0 条 `logging`、162 处 `except Exception`。** 新增代码不要继续吞异常；
+  统一日志是计划里的独立批次，别顺手大改。
+- **不要硬编码密钥。** `scraper_and_subs.py:19` 等处仍有明文 TMDB key（已进历史），
+  新代码一律走 `configure_scraper()` / `DEFAULT_SETTINGS` 注入。
+- **前端**：`fnos-apps/spatial_album/frontend/`，Vue 3 + TS + Vite。构建产物写入
+  `app/server/spatial_album/static/`，`index.html` 由后端实时读取（已加 `no-store`）。
+  `MoviesWallView.vue`（2,287 行）与 `ProVideoPlayer.vue`（2,173 行）是已知巨型组件，
+  改它们之前先想清楚边界，别在里面继续堆逻辑。
+
+## 6. 改完必须同步的文档
+
+| 改了什么 | 必须更新 |
+|---|---|
+| 部署方式、端口、启动命令、单元文件 | `docs/14-deploy-runbook.md` |
+| 相册 HTTP API 的路径/参数/响应 | `docs/09-fnos-album-app-and-api.md` §3 |
+| NAS 直连路径、产物映射、历史库 | `docs/08-nas-photos-and-history.md` |
+| 3D 方案、CLI 命令 | `docs/01`–`docs/07` 对应篇 |
+| 架构决策、边界调整 | 追加到 `docs/10` 或计划文档，不要只写在提交信息里 |
+
+## 7. 提交
+
+- 一个提交只改一个边界；结构搬迁与逻辑改动**分开提交**，否则 `git diff -M` 看不出是搬家还是改逻辑。
+- 提交信息用中文，首行 `type(scope): 摘要`，正文写"为什么"和"怎么验证的"。
+- 不提交构建产物之外的大文件：`models/`、`outputs/`、`vendor/`、`datasets/` 已在 `.gitignore`。
+- `*.sh` / `*.service` / `cmd/main` 由 `.gitattributes` 钉为 LF。**CRLF 会让 shebang 变成
+  `#!/bin/sh\r`，报错是 `bad interpreter`**，别去改这条规则。
