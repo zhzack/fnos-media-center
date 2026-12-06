@@ -24,6 +24,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from typing import NoReturn
 import time
 import urllib.error
 import urllib.request
@@ -61,7 +62,7 @@ def log(step: str, msg: str) -> None:
     print(f"[{step}] {msg}", flush=True)
 
 
-def fail(msg: str, code: int = 1) -> "NoReturn":  # type: ignore[valid-type]
+def fail(msg: str, code: int = 1) -> NoReturn:
     print(f"\n✘ {msg}", file=sys.stderr, flush=True)
     sys.exit(code)
 
