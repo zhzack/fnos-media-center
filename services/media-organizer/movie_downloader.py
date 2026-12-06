@@ -37,8 +37,8 @@ except ImportError:
     console = None
     HAS_RICH = False
 
-# TMDB 官方 API Key
-DEFAULT_TMDB_API_KEY = "f090bb54758cabf231fb605d3e3e0468"
+# TMDB API Key 只从环境变量读，仓库里不留默认值（密钥曾以明文进过提交历史）。
+TMDB_KEY_ENV = "TMDB_API_KEY"
 
 # 全球优质通用 Tracker 列表 (适用于电影、剧集、动漫)
 DEFAULT_MOVIE_TRACKERS = [
@@ -168,12 +168,18 @@ class MovieMetadataFetcher:
 
     @staticmethod
     def get_movie_info(query: str, session: requests.Session) -> Optional[Dict[str, Any]]:
+        api_key = os.environ.get(TMDB_KEY_ENV, "").strip()
+        if not api_key:
+            # 没有 key 不该把整个检索流程拖死：磁力搜索本身不依赖 TMDB，
+            # 只是拿不到中英双语检索词。提示清楚比抛异常好。
+            print_msg(f"未配置 {TMDB_KEY_ENV}，跳过 TMDB 识别（export {TMDB_KEY_ENV}=... 后可用）", "yellow")
+            return None
         clean_q = query.strip()
         # 去除多余括号及后缀
         clean_q = re.sub(r'[\(\[\{（【].*?[\)\]\}）】]', '', clean_q).strip()
         url = "https://api.themoviedb.org/3/search/movie"
         params = {
-            "api_key": DEFAULT_TMDB_API_KEY,
+            "api_key": api_key,
             "query": clean_q,
             "language": "zh-CN"
         }
