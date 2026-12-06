@@ -1,0 +1,18 @@
+[Unit]
+Description=Start self-hosted fnOS apps via appcenter-cli (spatial_album 8810, fnos_hub 8899)
+After=trim_main.service network-online.target
+Wants=network-online.target
+ConditionPathExists=/usr/trim/bin/appcenter-cli
+ConditionPathExists=/usr/local/sbin/fnos-apps-autostart
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/fnos-apps-autostart
+TimeoutStartSec=180
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=fnos-apps-autostart
+
+[Install]
+WantedBy=multi-user.target

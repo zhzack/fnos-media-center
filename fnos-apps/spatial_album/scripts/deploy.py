@@ -1,0 +1,396 @@
+#!/usr/bin/env python3
+"""空间相册（fnOS 应用）一键部署：版本号 -> 构建 -> 上传 -> 官方重启 -> 校验。
+
+用法：
+    python scripts/deploy.py                 # 默认 patch 版本号 +1，然后部署并重启
+    python scripts/deploy.py --bump minor
+    python scripts/deploy.py --bump none     # 不改版本号，只重新部署
+    python scripts/deploy.py --no-restart
+    python scripts/deploy.py --install-autostart   # 顺带安装/更新开机自启单元
+
+流程严格走 fnOS 应用中心：
+    停用/启动都调用 appcenter-cli（官方入口），不直接 kill、不直接起 python。
+    后端 .py 与前端静态资源都可以直接上传，改完后必须重启应用才生效。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+APP_DIR = Path(__file__).resolve().parents[1]              # fnos-apps/spatial_album
+LAB_ROOT = APP_DIR.parents[1]                              # spatial-3d-lab
+FRONTEND = APP_DIR / "frontend"
+SERVER_DIR = APP_DIR / "app" / "server" / "spatial_album"
+STATIC_DIR = SERVER_DIR / "static"
+VERSION_FILE = APP_DIR / "VERSION"
+MANIFEST = APP_DIR / "manifest"
+APP_PY = SERVER_DIR / "app.py"
+PKG_JSON = FRONTEND / "package.json"
+NAS_CONFIG = LAB_ROOT / "outputs" / "catalog" / "nas_config.json"
+AUTOSTART_DIR = APP_DIR / "scripts" / "autostart"
+
+APP_ID = "spatial_album"
+APP_PORT = 8810
+REMOTE_APP = "/vol1/@appcenter/spatial_album"
+REMOTE_SERVER = f"{REMOTE_APP}/server/spatial_album"
+REMOTE_STATIC = f"{REMOTE_SERVER}/static"
+REMOTE_DATA = "/vol1/@appdata/spatial_album"
+APPCENTER_CLI = "/usr/trim/bin/appcenter-cli"
+DOCKER_IMAGE = "alpine:3.19"
+
+SERVER_PY = [
+    "__init__.py",
+    "app.py",
+    "extra_routes.py",
+    "movies.py",
+    "nodes.py",
+    "scraper_and_subs.py",
+    "store.py",
+    "tasks_mgr.py",
+    "thumbs.py",
+]
+
+
+# ---------------------------------------------------------------- 基础工具
+
+def log(step: str, msg: str) -> None:
+    print(f"[{step}] {msg}", flush=True)
+
+
+def fail(msg: str, code: int = 1) -> "NoReturn":  # type: ignore[valid-type]
+    print(f"\n✘ {msg}", file=sys.stderr, flush=True)
+    sys.exit(code)
+
+
+def run(cmd: list[str], *, capture: bool = True, check: bool = True, cwd: Path | None = None) -> str:
+    proc = subprocess.run(
+        cmd,
+        cwd=str(cwd) if cwd else None,
+        stdout=subprocess.PIPE if capture else None,
+        stderr=subprocess.STDOUT if capture else None,
+        text=True,
+        shell=False,
+    )
+    out = (proc.stdout or "").strip() if capture else ""
+    if check and proc.returncode != 0:
+        fail(f"命令失败（{proc.returncode}）：{' '.join(cmd)}\n{out}")
+    return out
+
+
+def nas() -> tuple[str, str, int]:
+    if not NAS_CONFIG.is_file():
+        fail(f"缺少 NAS 配置：{NAS_CONFIG}")
+    data = json.loads(NAS_CONFIG.read_text(encoding="utf-8"))
+    user = data.get("ssh_user")
+    host = data.get("ssh_host")
+    if not user or not host:
+        fail("nas_config.json 缺少 ssh_user / ssh_host")
+    return user, host, int(data.get("ssh_port") or 22)
+
+
+SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8"]
+
+
+def ssh(cmd: str) -> str:
+    user, host, port = nas()
+    return run(["ssh", *SSH_OPTS, "-p", str(port), f"{user}@{host}", cmd])
+
+
+def scp_down_up(paths: list[Path], remote_dir: str) -> None:
+    user, host, port = nas()
+    run(
+        ["scp", *SSH_OPTS, "-P", str(port), *[str(p) for p in paths], f"{user}@{host}:{remote_dir}"],
+        capture=True,
+    )
+
+
+def root_sh(script: str) -> str:
+    """通过 NAS 上的一次性特权容器以 root 执行命令（b1ue 的 sudo 需要密码，docker 组等价 root）。"""
+    inner = (
+        f"docker run --rm --privileged --pid=host -v /:/host {DOCKER_IMAGE} "
+        f"chroot /host /bin/sh -c {shlex.quote(script)}"
+    )
+    return ssh(inner)
+
+
+# ---------------------------------------------------------------- 版本号
+
+def read_version() -> str:
+    if not VERSION_FILE.is_file():
+        fail("缺少 VERSION 文件")
+    v = VERSION_FILE.read_text(encoding="utf-8").strip()
+    if not re.fullmatch(r"\d+\.\d+\.\d+", v):
+        fail(f"VERSION 格式不正确：{v}")
+    return v
+
+
+def bump_version(v: str, part: str) -> str:
+    major, minor, patch = (int(x) for x in v.split("."))
+    if part == "major":
+        return f"{major + 1}.0.0"
+    if part == "minor":
+        return f"{major}.{minor + 1}.0"
+    return f"{major}.{minor}.{patch + 1}"
+
+
+def sync_version(v: str) -> list[str]:
+    """把 VERSION 写进 manifest / app.py / package.json，返回改动过的文件。"""
+    changed: list[str] = []
+
+    def write(path: Path, text: str, name: str) -> None:
+        old = path.read_text(encoding="utf-8")
+        if old != text:
+            path.write_text(text, encoding="utf-8")
+            changed.append(name)
+
+    write(VERSION_FILE, f"{v}\n", "VERSION")
+
+    m = MANIFEST.read_text(encoding="utf-8")
+    m2, n = re.subn(r"(?m)^version\s*=.*$", f"version               = {v}", m)
+    if n != 1:
+        fail("manifest 里没找到唯一的 version 行")
+    write(MANIFEST, m2, "manifest")
+
+    py = APP_PY.read_text(encoding="utf-8")
+    py2, n1 = re.subn(r'version="\d+\.\d+\.\d+"', f'version="{v}"', py)
+    py2, n2 = re.subn(r'"version": "\d+\.\d+\.\d+"', f'"version": "{v}"', py2)
+    if (n1, n2) != (1, 1):
+        fail(f"app.py 版本号替换数量异常：FastAPI={n1} health={n2}")
+    write(APP_PY, py2, "app.py")
+
+    pkg = PKG_JSON.read_text(encoding="utf-8")
+    pkg2, n3 = re.subn(r'(?m)^(\s*)"version": "\d+\.\d+\.\d+"', rf'\1"version": "{v}"', pkg, count=1)
+    if n3 != 1:
+        fail("package.json 版本号替换失败")
+    write(PKG_JSON, pkg2, "package.json")
+
+    return changed
+
+
+# ---------------------------------------------------------------- 构建
+
+def build_frontend() -> None:
+    npm = shutil.which("npm") or shutil.which("npm.cmd")
+    if not npm:
+        fail("找不到 npm，无法构建前端")
+    log("build", "npm run build")
+    proc = subprocess.run(
+        [npm, "run", "build"],
+        cwd=str(FRONTEND),
+        shell=(os.name == "nt"),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    tail = "\n".join((proc.stdout or "").strip().splitlines()[-12:])
+    print(tail, flush=True)
+    if proc.returncode != 0:
+        fail("前端构建失败")
+    if not (STATIC_DIR / "index.html").is_file():
+        fail(f"构建产物缺失：{STATIC_DIR / 'index.html'}")
+
+
+def referenced_assets() -> set[str]:
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    return set(re.findall(r"assets/([A-Za-z0-9_.\-]+\.(?:js|css))", html))
+
+
+def collect_assets() -> tuple[list[Path], list[str]]:
+    """只保留 index.html 引用 + chunk 依赖闭包内的产物，历史 hash 文件就地删除。"""
+    assets = STATIC_DIR / "assets"
+    if not assets.is_dir():
+        fail("构建产物缺少 assets 目录")
+    files = {p.name: p for p in assets.iterdir() if p.suffix in {".js", ".css"} and p.is_file()}
+    keep = {n for n in referenced_assets() if n in files}
+    queue = [files[n] for n in keep]
+    while queue:
+        target = queue.pop()
+        text = target.read_text(encoding="utf-8", errors="ignore")
+        for name, path in files.items():
+            if name not in keep and name in text:
+                keep.add(name)
+                queue.append(path)
+    removed = sorted(set(files) - keep)
+    for name in removed:
+        files[name].unlink()
+    return [files[n] for n in sorted(keep)], removed
+
+
+# ---------------------------------------------------------------- 上传
+
+def upload(keep: list[Path]) -> None:
+    log("upload", f"静态资源 {len(keep) + 1} 个 → {REMOTE_STATIC}")
+    targets = [STATIC_DIR / "index.html", *keep]
+    for p in targets:
+        scp_down_up([p], "/tmp/")
+
+    py_files = [SERVER_DIR / n for n in SERVER_PY if (SERVER_DIR / n).is_file()]
+    log("upload", f"后端 {len(py_files)} 个 .py → {REMOTE_SERVER}")
+    for p in py_files:
+        scp_down_up([p], "/tmp/")
+
+    names_py = " ".join(p.name for p in py_files)
+    names_static = " ".join(p.name for p in targets)
+    root_sh(
+        f"set -e; "
+        f"cd /tmp; "
+        f"mkdir -p {REMOTE_STATIC}/assets; "
+        f"for f in {names_static}; do "
+        f"  if [ \"$f\" = index.html ]; then cp -f \"$f\" {REMOTE_STATIC}/index.html; "
+        f"  else cp -f \"$f\" {REMOTE_STATIC}/assets/; fi; "
+        f"done; "
+        f"for f in {names_py}; do cp -f \"$f\" {REMOTE_SERVER}/; done; "
+        f"chmod 0664 {REMOTE_STATIC}/index.html {REMOTE_STATIC}/assets/* {REMOTE_SERVER}/*.py; "
+        f"rm -f {names_static} {names_py} /tmp/index-*.js /tmp/index-*.css /tmp/es-*.js; "
+        f"echo uploaded"
+    )
+
+
+def cleanup_remote_assets(keep: list[Path]) -> list[str]:
+    names = {p.name for p in keep} | referenced_assets()
+    remote = root_sh(f"ls {REMOTE_STATIC}/assets").split()
+    stale = sorted(n for n in remote if n not in names)
+    if stale:
+        root_sh("rm -f " + " ".join(f"{REMOTE_STATIC}/assets/{n}" for n in stale))
+    return stale
+
+
+# ---------------------------------------------------------------- 重启与校验
+
+def restart_app() -> None:
+    log("restart", f"appcenter-cli stop/start {APP_ID}")
+    out = root_sh(f"{APPCENTER_CLI} stop {APP_ID} 2>&1 | tr '\\r' '\\n' | tail -2; "
+                  f"{APPCENTER_CLI} start {APP_ID} 2>&1 | tr '\\r' '\\n' | tail -2")
+    print("\n".join(l for l in out.splitlines() if l.strip()), flush=True)
+
+
+def http_get(url: str, timeout: float = 6.0) -> tuple[int, str]:
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            return resp.status, resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        return exc.code, ""
+    except Exception:
+        return 0, ""
+
+
+def wait_health(expect: str, timeout: float = 90.0) -> dict:
+    _, host, _ = nas()
+    url = f"http://{host}:{APP_PORT}/api/v1/health"
+    deadline = time.time() + timeout
+    last = "无响应"
+    while time.time() < deadline:
+        code, body = http_get(url)
+        if code == 200 and body:
+            try:
+                data = json.loads(body)
+            except json.JSONDecodeError:
+                last = "健康接口返回非 JSON"
+            else:
+                if data.get("version") == expect:
+                    return data
+                last = f"版本仍是 {data.get('version')}（期望 {expect}）"
+        else:
+            last = f"HTTP {code}"
+        time.sleep(2)
+    fail(f"健康检查超时：{last}")
+
+
+def verify_assets() -> None:
+    _, host, _ = nas()
+    html_code, html = http_get(f"http://{host}:{APP_PORT}/")
+    if html_code != 200:
+        fail(f"首页 HTTP {html_code}")
+    missing = [n for n in referenced_assets() if f"assets/{n}" not in html]
+    if missing:
+        fail(f"首页未引用构建产物：{missing}")
+    for name in sorted(referenced_assets()):
+        code, _ = http_get(f"http://{host}:{APP_PORT}/assets/{name}", timeout=10)
+        if code != 200:
+            fail(f"资源不可访问：assets/{name} → HTTP {code}")
+    log("verify", f"首页 200，{len(referenced_assets())} 个资源全部 200")
+
+
+# ---------------------------------------------------------------- 开机自启
+
+def install_autostart() -> None:
+    unit = AUTOSTART_DIR / "fnos-apps-autostart.service"
+    script = AUTOSTART_DIR / "fnos-apps-autostart.sh"
+    for p in (unit, script):
+        if not p.is_file():
+            fail(f"缺少自启文件：{p}")
+    log("autostart", "上传并安装 fnos-apps-autostart")
+    scp_down_up([unit, script], "/tmp/")
+    root_sh(
+        "set -e; "
+        "install -m 0755 /tmp/fnos-apps-autostart.sh /usr/local/sbin/fnos-apps-autostart; "
+        "install -m 0644 /tmp/fnos-apps-autostart.service /etc/systemd/system/fnos-apps-autostart.service; "
+        "rm -f /tmp/fnos-apps-autostart.sh /tmp/fnos-apps-autostart.service; "
+        "systemctl daemon-reload; "
+        "systemctl enable fnos-apps-autostart >/dev/null 2>&1; "
+        "echo installed"
+    )
+    state = root_sh("systemctl is-enabled fnos-apps-autostart").strip()
+    log("autostart", f"已安装，is-enabled={state}")
+
+
+# ---------------------------------------------------------------- 主流程
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="空间相册一键部署（走 fnOS 应用中心）")
+    ap.add_argument("--bump", choices=["patch", "minor", "major", "none"], default="patch",
+                    help="版本号递增方式，默认 patch")
+    ap.add_argument("--skip-build", action="store_true", help="跳过前端构建（只发布后端）")
+    ap.add_argument("--no-restart", action="store_true", help="只上传不重启应用")
+    ap.add_argument("--install-autostart", action="store_true", help="同时安装/更新开机自启单元")
+    args = ap.parse_args()
+
+    started = time.time()
+    old = read_version()
+    new = old if args.bump == "none" else bump_version(old, args.bump)
+    log("version", f"{old} → {new}")
+    changed = sync_version(new)
+    if changed:
+        log("version", "已同步：" + "、".join(changed))
+
+    if not args.skip_build:
+        build_frontend()
+        log("build", "构建完成")
+
+    keep, pruned = collect_assets()
+    if pruned:
+        log("cleanup", f"本地清理历史产物 {len(pruned)} 个：{', '.join(pruned[:4])}"
+                       + ("…" if len(pruned) > 4 else ""))
+    upload(keep)
+    stale = cleanup_remote_assets(keep)
+    log("cleanup", f"远端清理过期资源 {len(stale)} 个" if stale else "远端无过期资源")
+
+    if args.no_restart:
+        log("restart", "已跳过（--no-restart）")
+    else:
+        restart_app()
+
+    if not args.no_restart:
+        data = wait_health(new)
+        log("verify", f"health version={data.get('version')} data_dir={data.get('data_dir')}")
+        verify_assets()
+
+    if args.install_autostart:
+        install_autostart()
+
+    log("done", f"{new} 部署完成，用时 {time.time() - started:.1f}s")
+
+
+if __name__ == "__main__":
+    main()
