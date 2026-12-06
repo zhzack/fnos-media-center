@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 import hashlib
 import html as html_lib
 import json
@@ -673,12 +674,107 @@ def _search_douban(q: str, year: str = "", *, config: ScraperConfig | None = Non
     return out
 
 
+def _norm_compare(text: str) -> str:
+    return re.sub(r"[\W_]+", "", str(text or "").lower())
+
+
+def score_scrape_candidate(
+    cand: dict[str, Any],
+    query_variants: list[str],
+    *,
+    target_year: str = "",
+    media_hint: str = "",
+    episode_count: int = 1,
+) -> float:
+    """Rank scrape candidates by title similarity, media-type alignment, year proximity, and source quality."""
+    c_title = str(cand.get("title") or "").strip()
+    c_orig = str(cand.get("original_title") or "").strip()
+    norm_cands = [_norm_compare(x) for x in (c_title, c_orig) if _norm_compare(x)]
+
+    best_title_score = 0.0
+    for q in query_variants:
+        nq = _norm_compare(q)
+        if not nq:
+            continue
+        for nc in norm_cands:
+            if nq == nc:
+                best_title_score = max(best_title_score, 65.0)
+            elif len(nq) >= 2 and (nq in nc or nc in nq):
+                ratio = min(len(nq), len(nc)) / max(len(nq), len(nc))
+                best_title_score = max(best_title_score, 32.0 + 24.0 * ratio)
+            else:
+                sm = SequenceMatcher(None, nq, nc).ratio()
+                best_title_score = max(best_title_score, 36.0 * sm)
+
+    score = best_title_score
+    hint = media_hint.strip().lower()
+    mtype = str(cand.get("media_type") or "").strip().lower()
+    src = str(cand.get("source") or "").strip().lower()
+    want_tv = hint in ("series", "tv") or episode_count > 1
+    want_movie = hint == "movie" and episode_count <= 1
+
+    if want_tv:
+        if mtype in ("tv", "series", "anime"):
+            score += 22.0
+        elif mtype == "movie":
+            score -= 22.0
+    elif want_movie:
+        if mtype == "movie":
+            score += 20.0
+        elif mtype == "tv":
+            score -= 20.0
+
+    if hint == "anime":
+        if mtype in ("anime", "tv"):
+            score += 10.0
+        if src in ("bangumi", "jikan"):
+            score += 12.0
+
+    cy = str(cand.get("year") or "").strip()[:4]
+    ty = str(target_year or "").strip()[:4]
+    if cy.isdigit() and ty.isdigit():
+        diff = abs(int(cy) - int(ty))
+        if diff == 0:
+            score += 20.0
+        elif diff == 1:
+            score += 10.0
+        elif diff >= 3:
+            score -= 12.0
+
+    source_bonus = {
+        "javinfo.dev": 16.0,
+        "r18.dev": 15.0,
+        "dmm": 13.0,
+        "tmdb": 12.0,
+        "bangumi": 10.0,
+        "douban": 7.0,
+        "tvmaze": 6.0,
+        "jikan": 5.0,
+        "itunes": 4.0,
+    }.get(src, 0.0)
+    score += source_bonus
+
+    if cand.get("poster_url"):
+        score += 5.0
+    if cand.get("fanart_url"):
+        score += 3.0
+    if cand.get("overview"):
+        score += 3.0
+    if float(cand.get("rating") or 0) > 0:
+        score += 2.0
+    if cand.get("actors"):
+        score += 2.0
+    return round(score, 2)
+
+
 def search_network_candidates(
     query: str,
     year: str = "",
     source: str = "auto",
     media_hint: str = "",
     *,
+    year_hint: str = "",
+    episode_count: int = 1,
     config: ScraperConfig | None = None,
 ) -> list[dict[str, Any]]:
     """Search TMDB, Bangumi, TVMaze, Jikan, iTunes, Douban, R18.dev, and DMM in parallel."""
@@ -689,8 +785,9 @@ def search_network_candidates(
 
     clean_q, detected_year, inferred_kind = _clean_search_query(raw_q)
     # Only enforce strict year filtering if user explicitly specified `year`;
-    # folder-detected year is used solely to boost ranking so results are never dropped.
+    # folder-detected or existing year_hint boosts candidate ranking without dropping hits.
     explicit_year = year.strip()
+    target_year = explicit_year or detected_year or year_hint.strip()
     hint = media_hint.strip().lower() or inferred_kind
     jav_parsed = None if cfg.hide_jav else parse_jav_code(raw_q)
 
@@ -709,6 +806,7 @@ def search_network_candidates(
     q_variants = _split_query_variants(clean_q, raw_q)
     primary_q = q_variants[0]
     alt_q = q_variants[1] if len(q_variants) > 1 else ""
+    extra_q = q_variants[2] if len(q_variants) > 2 else ""
 
     tasks: list[tuple[str, Any]] = []
     # Always use TMDB multi so movies in TV folders or TV shows in movie folders are both found
@@ -718,6 +816,8 @@ def search_network_candidates(
         tasks.append(("tmdb", lambda: _search_tmdb(primary_q, explicit_year, tmdb_ep, config=cfg)))
         if alt_q:
             tasks.append(("tmdb_alt", lambda: _search_tmdb(alt_q, explicit_year, "multi", config=cfg)))
+        if extra_q:
+            tasks.append(("tmdb_extra", lambda: _search_tmdb(extra_q, explicit_year, "multi", config=cfg)))
     elif source == "bangumi":
         tasks.append(("bangumi", lambda: _search_bangumi(primary_q, explicit_year, config=cfg)))
         if alt_q:
@@ -734,15 +834,19 @@ def search_network_candidates(
         tasks.append(("tmdb", lambda: _search_tmdb(primary_q, explicit_year, "multi", config=cfg)))
         if alt_q and alt_q != primary_q:
             tasks.append(("tmdb_alt", lambda: _search_tmdb(alt_q, explicit_year, "multi", config=cfg)))
+        if extra_q and extra_q not in (primary_q, alt_q):
+            tasks.append(("tmdb_extra", lambda: _search_tmdb(extra_q, explicit_year, "multi", config=cfg)))
         tasks.append(("bangumi", lambda: _search_bangumi(primary_q, explicit_year, config=cfg)))
+        if alt_q and alt_q != primary_q:
+            tasks.append(("bangumi_alt", lambda: _search_bangumi(alt_q, explicit_year, config=cfg)))
         tasks.append(("tvmaze", lambda: _search_tvmaze(primary_q, explicit_year, config=cfg)))
         tasks.append(("douban", lambda: _search_douban(primary_q, explicit_year, config=cfg)))
         tasks.append(("itunes", lambda: _search_itunes(primary_q, explicit_year, config=cfg)))
-        if hint in ("anime", "series", "tv"):
-            tasks.append(("jikan", lambda: _search_jikan(primary_q, explicit_year, config=cfg)))
+        if hint in ("anime", "series", "tv") or episode_count > 1:
+            tasks.append(("jikan", lambda: _search_jikan(alt_q or primary_q, explicit_year, config=cfg)))
 
     candidates: list[dict[str, Any]] = []
-    with ThreadPoolExecutor(max_workers=min(7, max(1, len(tasks)))) as pool:
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(tasks)))) as pool:
         futs = [(name, pool.submit(fn)) for name, fn in tasks]
         for tname, fut in futs:
             try:
@@ -758,19 +862,36 @@ def search_network_candidates(
             for t in _search_tmdb(dbe["title"], explicit_year, config=cfg):
                 candidates.insert(0, t)
 
-    # Deduplicate same source+id and gently boost items matching detected_year
-    seen: set[tuple[str, str]] = set()
+    # Deduplicate same source+id+media_type
+    seen: set[tuple[str, str, str]] = set()
     unique: list[dict[str, Any]] = []
     for c in candidates:
-        key = (str(c.get("source")), str(c.get("source_id")))
+        key = (str(c.get("source")), str(c.get("source_id")), str(c.get("media_type") or ""))
         if key in seen:
             continue
         seen.add(key)
         unique.append(c)
 
-    if detected_year and not explicit_year:
-        unique.sort(key=lambda c: 0 if c.get("year") == detected_year else 1)
-    logger.info("Scrape search query=%r source=%s hint=%s -> %d candidates", raw_q, source, hint, len(unique[:24]))
+    unique.sort(
+        key=lambda c: score_scrape_candidate(
+            c,
+            q_variants,
+            target_year=target_year,
+            media_hint=hint,
+            episode_count=episode_count,
+        ),
+        reverse=True,
+    )
+    logger.info(
+        "Scrape search query=%r clean=%r year=%s hint=%s eps=%d -> %d candidates (top=%r)",
+        raw_q,
+        clean_q,
+        target_year,
+        hint,
+        episode_count,
+        len(unique[:24]),
+        unique[0].get("title") if unique else "",
+    )
     return unique[:24]
 
 
@@ -805,28 +926,109 @@ def apply_candidate_to_folder(
     candidate: dict[str, Any],
     is_root_file: bool = False,
     *,
+    previous_nfo: str = "",
     config: ScraperConfig | None = None,
 ) -> dict[str, Any]:
-    """Download poster/fanart, write standard movie.nfo (or <stem>.nfo), and return saved metadata."""
+    """Download poster/fanart, purge stale NFO/artwork sidecars, write fresh metadata, and return saved fields."""
     cfg = _resolve_config(config)
     meta = _enrich_candidate(candidate, config=cfg)
     folder.mkdir(parents=True, exist_ok=True)
     stem = primary_video.stem
 
+    has_season_subdirs = False
+    if not is_root_file and folder.is_dir():
+        has_season_subdirs = any(
+            entry.is_dir() and re.match(r"^(?:season[\s._-]*\d+|s\d{1,2}|第\s*\d+\s*季|specials?)$", entry.name.strip(), re.I)
+            for entry in folder.iterdir()
+        )
+    use_tvshow_nfo = not is_root_file and (has_season_subdirs or (folder / "tvshow.nfo").is_file() and meta.get("media_type") == "tv")
+
     poster_file = folder / (f"{stem}-poster.jpg" if is_root_file else "poster.jpg")
     fanart_file = folder / (f"{stem}-fanart.jpg" if is_root_file else "fanart.jpg")
-    nfo_file = folder / (f"{stem}.nfo" if is_root_file else "movie.nfo")
+    nfo_file = folder / (f"{stem}.nfo" if is_root_file else ("tvshow.nfo" if use_tvshow_nfo else "movie.nfo"))
+
+    # Remove stale competing sidecars BEFORE writing the new scrape result so old posters/NFOs never override or linger
+    keep_paths: set[Path] = set()
+    try:
+        keep_paths.add(nfo_file.resolve())
+    except OSError:
+        keep_paths.add(nfo_file)
+
+    if is_root_file:
+        for stale in (
+            folder / f"{stem}.nfo",
+            Path(previous_nfo) if previous_nfo else None,
+            *(folder / f"{stem}-{tag}{ext}" for tag in ("poster", "fanart") for ext in (".jpg", ".jpeg", ".png", ".webp")),
+            folder / f"{stem}.jpg",
+        ):
+            if stale and stale.is_file():
+                try:
+                    if stale.resolve() not in keep_paths and stale.resolve() not in {poster_file.resolve(), fanart_file.resolve()}:
+                        stale.unlink()
+                except OSError:
+                    pass
+    else:
+        stale_nfo_names = {"movie.nfo", "tvshow.nfo", f"{stem}.nfo"}
+        if previous_nfo:
+            stale_nfo_names.add(Path(previous_nfo).name)
+        for entry in list(folder.iterdir()):
+            if not entry.is_file():
+                continue
+            low = entry.name.lower()
+            try:
+                rp = entry.resolve()
+            except OSError:
+                rp = entry
+            if low.endswith(".nfo") and (entry.name in stale_nfo_names or rp != nfo_file.resolve()):
+                if rp != nfo_file.resolve():
+                    try:
+                        entry.unlink()
+                    except OSError:
+                        pass
+                continue
+            if low.endswith((".jpg", ".jpeg", ".png", ".webp")):
+                is_old_art = (
+                    low in {"poster.jpg", "poster.jpeg", "poster.png", "poster.webp", "folder.jpg", "cover.jpg",
+                            "fanart.jpg", "fanart.jpeg", "fanart.png", "fanart.webp", "backdrop.jpg", "backdrop.png",
+                            "landscape.jpg", "landscape.png"}
+                    or low.startswith(("fanart-", "landscape-", "backdrop-", "banner-", "thumb-", "season"))
+                    or low.endswith(("-poster.jpg", "-poster.png", "-fanart.jpg", "-fanart.png"))
+                    or entry.name == f"{stem}.jpg"
+                )
+                if is_old_art and rp not in {poster_file.resolve(), fanart_file.resolve()}:
+                    try:
+                        entry.unlink()
+                    except OSError:
+                        pass
 
     poster_url = str(meta.get("poster_url") or "")
     fanart_url = str(meta.get("fanart_url") or "")
-    poster_ok = _http_download(poster_url, poster_file, config=cfg)
+    poster_ok = _http_download(poster_url, poster_file, config=cfg) if poster_url else False
+    if not poster_ok and poster_file.is_file():
+        try:
+            poster_file.unlink()
+        except OSError:
+            pass
+
     if fanart_url and fanart_url == poster_url and poster_ok and poster_file.is_file():
         fanart_bytes = poster_file.read_bytes()
         if not fanart_file.is_file() or fanart_file.read_bytes() != fanart_bytes:
             fanart_file.write_bytes(fanart_bytes)
         fanart_ok = True
-    else:
+    elif fanart_url:
         fanart_ok = _http_download(fanart_url, fanart_file, config=cfg)
+        if not fanart_ok and fanart_file.is_file():
+            try:
+                fanart_file.unlink()
+            except OSError:
+                pass
+    else:
+        fanart_ok = False
+        if fanart_file.is_file():
+            try:
+                fanart_file.unlink()
+            except OSError:
+                pass
 
     # For wide JAV covers downloaded as both poster & fanart, crop right 2:3 front cover to poster.jpg
     if meta.get("media_type") == "jav" and poster_ok:
@@ -843,28 +1045,10 @@ def apply_candidate_to_folder(
         except Exception:
             pass
 
-    # Clean up redundant identical copies (e.g. legacy landscape.jpg / <CODE>-fanart.jpg) in folder mode
-    if not is_root_file and fanart_file.is_file():
-        f_sha = hashlib.sha1(fanart_file.read_bytes()).digest()
-        p_sha = hashlib.sha1(poster_file.read_bytes()).digest() if poster_file.is_file() else b""
-        for entry in list(folder.iterdir()):
-            if not entry.is_file() or entry.resolve() in {poster_file.resolve(), fanart_file.resolve()}:
-                continue
-            low = entry.name.lower()
-            if not low.endswith((".jpg", ".jpeg", ".png", ".webp")):
-                continue
-            if low in {"landscape.jpg", "backdrop.jpg", "folder.jpg", "cover.jpg"} or low.endswith(("-fanart.jpg", "-poster.jpg")):
-                try:
-                    e_sha = hashlib.sha1(entry.read_bytes()).digest()
-                    if e_sha == f_sha or (p_sha and e_sha == p_sha):
-                        entry.unlink()
-                except OSError:
-                    pass
-
     xml_bytes = build_movie_nfo_bytes(
         meta,
-        poster_name=poster_file.name,
-        fanart_name=fanart_file.name,
+        poster_name=poster_file.name if poster_file.is_file() else "",
+        fanart_name=fanart_file.name if fanart_file.is_file() else "",
         stem_fallback=stem,
         include_extended=False,
     )
@@ -877,8 +1061,7 @@ def apply_candidate_to_folder(
             if s_num is None or not s_url:
                 continue
             sp_file = folder / (f"season{int(s_num):02d}-poster.jpg" if int(s_num) > 0 else "season-specials-poster.jpg")
-            if not sp_file.is_file():
-                _http_download(s_url, sp_file, config=cfg)
+            _http_download(s_url, sp_file, config=cfg)
 
     logger.info(
         "Applied scrape metadata title=%r source=%s nfo=%s poster=%s fanart=%s",

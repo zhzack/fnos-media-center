@@ -323,7 +323,7 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
         )
 
     @app.get("/api/v1/movies/actor")
-    def get_actor_profile(name: str) -> dict[str, Any]:
+    def get_actor_profile(name: str, include_remote: bool = True) -> dict[str, Any]:
         clean = name.strip()
         if not clean:
             raise HTTPException(status_code=400, detail="演员名称不能为空")
@@ -333,6 +333,7 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
             "actor": movie_store.get_actor_profile(
                 clean,
                 exclude_jav=_hide_jav(),
+                include_remote=include_remote,
                 tmdb_client=tmdb_cli,
                 proxy=cfg.http_proxy or None,
             )
@@ -500,13 +501,17 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
         source: str = "auto",
     ) -> dict[str, Any]:
         movie = _get_visible_movie(movie_id)
+        folder, video_path, is_root_file = _resolve_movie_folder_and_video(movie_id, 0)
+        raw_hint = video_path.stem if is_root_file else folder.name
         scraper_cfg = ScraperConfig.from_settings(store.get_settings())
-        q = query.strip() or movie.get("title") or movie.get("folder_name") or ""
+        q = query.strip() or movie.get("title") or raw_hint or ""
         items = search_network_candidates(
             q,
             year=year.strip(),
             source=source,
             media_hint=movie.get("category") or "",
+            year_hint="" if movie.get("has_nfo") else (movie.get("year") or ""),
+            episode_count=int(movie.get("episode_count") or 1),
             config=scraper_cfg,
         )
         return {"query": q, "source": source, "items": items}
@@ -514,24 +519,46 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
     @app.post("/api/v1/movies/{movie_id}/scrape")
     def scrape_single_movie(movie_id: int, req: MovieScrapeReq) -> dict[str, Any]:
         movie = _get_visible_movie(movie_id)
+        raw_row = movie_store.get_raw_movie_row(movie_id)
+        prev_nfo = str(raw_row["nfo_path"] or "") if raw_row else ""
         folder, video_path, is_root_file = _resolve_movie_folder_and_video(movie_id, 0)
+        raw_hint = video_path.stem if is_root_file else folder.name
         scraper_cfg = ScraperConfig.from_settings(store.get_settings())
 
         candidate = req.candidate
         if req.mode != "apply" or not candidate:
-            q = req.query.strip() or movie.get("title") or movie.get("folder_name") or ""
+            # Prefer clean original folder/filename when item wasn't scraped yet or when re-auto-scraping
+            q = req.query.strip() or (raw_hint if movie.get("has_nfo") and raw_hint else (movie.get("title") or raw_hint))
             cands = search_network_candidates(
                 q,
                 year=req.year.strip(),
                 source=req.source,
                 media_hint=movie.get("category") or "",
+                year_hint="" if movie.get("has_nfo") else (movie.get("year") or ""),
+                episode_count=int(movie.get("episode_count") or 1),
                 config=scraper_cfg,
             )
+            if not cands and movie.get("title") and q != movie.get("title"):
+                cands = search_network_candidates(
+                    str(movie.get("title")),
+                    year=req.year.strip(),
+                    source=req.source,
+                    media_hint=movie.get("category") or "",
+                    episode_count=int(movie.get("episode_count") or 1),
+                    config=scraper_cfg,
+                )
             if not cands:
                 raise HTTPException(status_code=404, detail=f"未从网络匹配到「{q}」的刮削结果，可尝试手动搜索更精确的关键词或番号")
             candidate = cands[0]
 
-        meta = apply_candidate_to_folder(folder, video_path, candidate, is_root_file=is_root_file, config=scraper_cfg)
+        meta = apply_candidate_to_folder(
+            folder,
+            video_path,
+            candidate,
+            is_root_file=is_root_file,
+            previous_nfo=prev_nfo,
+            config=scraper_cfg,
+        )
         updated = movie_store.update_movie_metadata(movie_id, meta)
         return {"ok": True, "movie": updated}
 
@@ -700,18 +727,32 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
                 q = movie.get("title") or ""
                 ctx.update(processed=idx, total=tot, step=f"({idx + 1}/{tot}) 正在联网刮削 {q}...")
                 try:
+                    folder, vp, is_root = _resolve_movie_folder_and_video(mid, 0)
+                    raw_row = movie_store.get_raw_movie_row(mid)
+                    prev_nfo = str(raw_row["nfo_path"] or "") if raw_row else ""
                     cands = search_network_candidates(
                         q,
                         source="auto",
                         media_hint=movie.get("category") or "",
+                        year_hint=movie.get("year") or "",
+                        episode_count=int(movie.get("episode_count") or 1),
                         config=scraper_cfg,
                     )
+                    if not cands:
+                        raw_hint = vp.stem if is_root else folder.name
+                        if raw_hint and raw_hint != q:
+                            cands = search_network_candidates(
+                                raw_hint,
+                                source="auto",
+                                media_hint=movie.get("category") or "",
+                                episode_count=int(movie.get("episode_count") or 1),
+                                config=scraper_cfg,
+                            )
                     if not cands:
                         missed.append(q)
                         ctx.log(f"❌ 未匹配: {q}")
                         continue
-                    folder, vp, is_root = _resolve_movie_folder_and_video(mid, 0)
-                    meta = apply_candidate_to_folder(folder, vp, cands[0], is_root_file=is_root, config=scraper_cfg)
+                    meta = apply_candidate_to_folder(folder, vp, cands[0], is_root_file=is_root, previous_nfo=prev_nfo, config=scraper_cfg)
                     movie_store.update_movie_metadata(mid, meta)
                     ok_cnt += 1
                     ctx.log(f"✅ {q} -> {meta.get('title')} ({cands[0].get('source')})")

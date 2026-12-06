@@ -177,6 +177,76 @@ class TmdbClient:
             }
         return None
 
+    def get_person_credits(self, person_id: int | str, *, limit: int = 36) -> list[dict[str, Any]]:
+        """Fetch combined movie/TV credits for a TMDB person, deduplicated and ranked by popularity."""
+        if not self.api_key or not person_id:
+            return []
+        url = (
+            f"https://api.themoviedb.org/3/person/{person_id}/combined_credits"
+            f"?api_key={self.api_key}&language=zh-CN"
+        )
+        data = self._fetch_json(url)
+        if not isinstance(data, dict):
+            return []
+
+        exclude_genres = {10767, 10763, 10764}  # Talk, News, Reality TV noise
+        merged: dict[tuple[str, int], dict[str, Any]] = {}
+
+        def _ingest(items: list[dict[str, Any]], is_director: bool) -> None:
+            for item in items:
+                mtype = str(item.get("media_type") or "")
+                tid = item.get("id")
+                if mtype not in ("movie", "tv") or not tid:
+                    continue
+                if is_director and str(item.get("job") or "") != "Director":
+                    continue
+                gids = set(item.get("genre_ids") or [])
+                if gids & exclude_genres and float(item.get("vote_count") or 0) < 30:
+                    continue
+                title = str(item.get("title") or item.get("name") or "").strip()
+                if not title:
+                    continue
+                rdate = str(item.get("release_date") or item.get("first_air_date") or "")
+                yr = rdate[:4] if len(rdate) >= 4 else ""
+                pp = item.get("poster_path")
+                key = (mtype, int(tid))
+                role_label = "导演" if is_director else "演员"
+                char_name = str(item.get("character") or "").strip()
+                if key in merged:
+                    if role_label not in merged[key]["roles"]:
+                        merged[key]["roles"].append(role_label)
+                    continue
+                merged[key] = {
+                    "tmdb_id": int(tid),
+                    "media_type": mtype,
+                    "title": title,
+                    "original_title": str(item.get("original_title") or item.get("original_name") or "").strip(),
+                    "year": yr,
+                    "rating": round(float(item.get("vote_average") or 0), 1),
+                    "vote_count": int(item.get("vote_count") or 0),
+                    "popularity": float(item.get("popularity") or 0),
+                    "poster_url": f"{TMDB_IMAGE_BASE_POSTER}{pp}" if pp else "",
+                    "roles": [role_label],
+                    "character": char_name,
+                    "overview": str(item.get("overview") or "").strip(),
+                }
+
+        _ingest(data.get("cast") or [], False)
+        _ingest(data.get("crew") or [], True)
+
+        ordered = sorted(
+            merged.values(),
+            key=lambda x: (
+                1 if x["poster_url"] else 0,
+                x["vote_count"] >= 20,
+                round(x["popularity"], 1),
+                x["rating"],
+                x["year"],
+            ),
+            reverse=True,
+        )
+        return ordered[:limit]
+
     def get_details(
         self,
         item_id: int | str,

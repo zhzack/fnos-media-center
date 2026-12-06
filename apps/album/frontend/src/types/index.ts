@@ -264,8 +264,26 @@ export interface SubtitleTrack {
   ext: string;
 }
 
+export interface ActorRemoteWork {
+  tmdb_id: number;
+  media_type: 'movie' | 'tv';
+  title: string;
+  original_title: string;
+  year: string;
+  rating: number;
+  vote_count?: number;
+  popularity?: number;
+  poster_url: string;
+  roles?: string[];
+  character?: string;
+  overview: string;
+  in_library: boolean;
+  local_movie_id?: number | null;
+}
+
 export interface ActorProfile {
   name: string;
+  person_id?: number | null;
   original_name: string;
   biography: string;
   birthday: string;
@@ -277,6 +295,7 @@ export interface ActorProfile {
   genres: string[];
   acted_movies: MovieItem[];
   directed_movies: MovieItem[];
+  remote_works?: ActorRemoteWork[];
 }
 
 export interface MovieMediaInfo {

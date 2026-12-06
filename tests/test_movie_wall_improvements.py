@@ -387,3 +387,130 @@ def test_tv_season_aggregation_tech_filters_and_hide_jav_country_facet(tmp_path:
         f_dec = client.get("/api/v1/movies?decade=2000s").json()
         assert [m["title"] for m in f_dec["movies"]] == ["花田少年史"]
 
+
+def test_rescrape_purges_stale_data_precision_scoring_and_actor_remote_works(tmp_path: Path):
+    from media_core.titles import clean_release_title, split_query_variants
+    from spatial_album import scraper_and_subs
+
+    # 1. Bracketed year [2024] & technical tags + bilingual query splitting
+    cq, yr, kind = clean_release_title("[SubGroup] 攻壳机动队 Ghost in the Shell [2002][S01][1080p][HEVC].mkv")
+    assert yr == "2002"
+    assert kind == "tv"
+    variants = split_query_variants(cq, "Ghost in the Shell")
+    assert "攻壳机动队" in variants
+    assert "Ghost in the Shell" in variants
+
+    # 2. Candidate precision scoring prefers TV candidate matching year & media_hint
+    movie_cand = {"source": "tmdb", "source_id": 1, "media_type": "movie", "title": "攻壳机动队", "year": "1995", "rating": 8.0}
+    tv_cand = {"source": "tmdb", "source_id": 2, "media_type": "tv", "title": "攻壳机动队", "year": "2002", "rating": 9.1, "poster_url": "http://x/p.jpg"}
+    s_movie = scraper_and_subs.score_scrape_candidate(movie_cand, variants, target_year="2002", media_hint="series", episode_count=12)
+    s_tv = scraper_and_subs.score_scrape_candidate(tv_cand, variants, target_year="2002", media_hint="series", episode_count=12)
+    assert s_tv > s_movie
+
+    # 3. Re-scrape / manual apply removes stale NFO and competing sidecar posters cleanly
+    lib = tmp_path / "shows"
+    folder = lib / "OldWrongShow"
+    s1 = folder / "Season 1"
+    s1.mkdir(parents=True)
+    vp = s1 / "Show.S01E01.mp4"
+    vp.write_bytes(b"\x00" * 64)
+    (folder / "tvshow.nfo").write_text("<tvshow><title>Wrong Show</title><year>1999</year></tvshow>", encoding="utf-8")
+    (folder / "Show.S01E01.nfo").write_text("<movie><title>Wrong Legacy</title></movie>", encoding="utf-8")
+    Image.new("RGB", (200, 300), (255, 0, 0)).save(folder / "Show.S01E01-poster.jpg", format="JPEG")
+    Image.new("RGB", (600, 340), (255, 0, 0)).save(folder / "landscape.jpg", format="JPEG")
+    Image.new("RGB", (200, 300), (255, 0, 0)).save(folder / "season01-poster.jpg", format="JPEG")
+
+    store = AlbumStore(tmp_path / "data")
+    app = create_album_app(store, auto_scan_on_startup=False)
+    mstore: MovieStore = app.state.movie_store
+    mstore.add_library("剧集", str(lib), "series")
+    mstore.rescan()
+
+    # Apply new candidate WITHOUT fanart_url -> stale landscape.jpg and Show.S01E01-poster.jpg must be purged!
+    meta = scraper_and_subs.apply_candidate_to_folder(
+        folder,
+        vp,
+        {
+            "source": "douban",
+            "source_id": "test-999",
+            "media_type": "tv",
+            "title": "攻壳机动队 SAC",
+            "original_title": "Ghost in the Shell: SAC",
+            "year": "2002",
+            "rating": 9.1,
+            "overview": "Fresh clean overview",
+            "directors": ["神山健治"],
+            "actors": ["田中敦子"],
+            "genres": ["科幻"],
+            "poster_url": "",
+            "fanart_url": "",
+        },
+        is_root_file=False,
+    )
+    mid = mstore.list_movies()["movies"][0]["movie_id"]
+    updated = mstore.update_movie_metadata(mid, meta)
+    assert updated["title"] == "攻壳机动队 SAC"
+    assert updated["year"] == "2002"
+    assert updated["poster_path"] if "poster_path" in updated else True
+    assert not (folder / "Show.S01E01.nfo").exists()
+    assert not (folder / "Show.S01E01-poster.jpg").exists()
+    assert not (folder / "landscape.jpg").exists()
+    assert not (folder / "season01-poster.jpg").exists()
+    assert (folder / "tvshow.nfo").is_file()
+
+    # Subsequent rescan must read the new NFO, NOT stale data
+    mstore.rescan()
+    after_rescan = mstore.get_movie(mid)
+    assert after_rescan["title"] == "攻壳机动队 SAC"
+
+    # 4. Actor profile returns remote_works & marks in_library vs downloadable
+    class _FakeTmdb:
+        def search_person(self, name: str):
+            return {
+                "person_id": 777,
+                "name": name,
+                "original_name": "Atsuko Tanaka",
+                "biography": "Bio",
+                "birthday": "",
+                "place_of_birth": "Japan",
+                "profile_url": "",
+            }
+
+        def get_person_credits(self, pid: int, *, limit: int = 36):
+            return [
+                {
+                    "tmdb_id": 1001,
+                    "media_type": "tv",
+                    "title": "攻壳机动队 SAC",
+                    "original_title": "Ghost in the Shell: SAC",
+                    "year": "2002",
+                    "rating": 9.1,
+                    "poster_url": "http://x/inlib.jpg",
+                    "roles": ["演员"],
+                    "character": "Motoko",
+                    "overview": "",
+                },
+                {
+                    "tmdb_id": 1002,
+                    "media_type": "movie",
+                    "title": "攻壳机动队：无罪",
+                    "original_title": "Innocence",
+                    "year": "2004",
+                    "rating": 8.0,
+                    "poster_url": "http://x/dl.jpg",
+                    "roles": ["演员"],
+                    "character": "Motoko",
+                    "overview": "",
+                },
+            ]
+
+    prof = mstore.get_actor_profile("田中敦子", exclude_jav=True, tmdb_client=_FakeTmdb())
+    assert prof["person_id"] == 777
+    assert len(prof["remote_works"]) == 2
+    by_tid = {w["tmdb_id"]: w for w in prof["remote_works"]}
+    assert by_tid[1001]["in_library"] is True
+    assert by_tid[1001]["local_movie_id"] == mid
+    assert by_tid[1002]["in_library"] is False
+    assert by_tid[1002]["local_movie_id"] is None
+
+

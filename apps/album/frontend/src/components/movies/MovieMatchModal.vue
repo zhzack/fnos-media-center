@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import type { MovieCandidate, MovieItem } from '../../types';
 
-defineProps<{
+const props = defineProps<{
   visible: boolean;
   target: MovieItem | null;
   query: string;
@@ -21,6 +22,22 @@ const emit = defineEmits<{
   (e: 'search'): void;
   (e: 'apply', cand: MovieCandidate): void;
 }>();
+
+const rawSourceHint = computed(() => {
+  const m = props.target;
+  if (!m) return '';
+  const vp = m.videos?.[0]?.name || '';
+  const folderName = (m.folder_path || '').replace(/\\/g, '/').split('/').pop() || '';
+  const raw = (vp && vp.replace(/\.[^.]+$/, '')) || folderName;
+  return raw.replace(/^(?:www\.)?[A-Za-z0-9.-]+@/, '').trim();
+});
+
+function searchWithOriginalName() {
+  if (!rawSourceHint.value) return;
+  emit('update:query', rawSourceHint.value);
+  emit('update:year', '');
+  setTimeout(() => emit('search'), 0);
+}
 </script>
 
 <template>
@@ -68,8 +85,19 @@ const emit = defineEmits<{
         </button>
       </div>
 
-      <div style="font-size: 12px; color: var(--muted);">
-        当前路径：{{ target.folder_path }}
+      <div style="font-size: 12px; color: var(--muted); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+        <span>当前路径：{{ target.folder_path }}</span>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <button
+            v-if="rawSourceHint && rawSourceHint !== query"
+            class="btn-sm"
+            title="当原有 NFO 刮削错误时，用原始目录/文件名重新搜索"
+            @click="searchWithOriginalName"
+          >
+            📂 用原文件名重搜 ({{ rawSourceHint }})
+          </button>
+          <span v-if="target.has_nfo" style="color: #fbbf24;">重新应用后将自动清理旧 NFO 与旧海报</span>
+        </div>
       </div>
 
       <div style="display: flex; flex-direction: column; gap: 10px; overflow-y: auto; max-height: 58vh; padding-right: 4px;">

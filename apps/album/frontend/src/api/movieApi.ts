@@ -89,6 +89,9 @@ export const movieApi = {
   cleanMovieFilenames: (movieId: number) =>
     postJson<{ ok: boolean; renamed_count: number; movie: any }>(`/api/v1/movies/${movieId}/clean-filenames`, {}),
 
+  getMovie: (movieId: number) =>
+    apiRequest<{ movie: any }>(`/api/v1/movies/${movieId}`),
+
   getActorProfile: (name: string) =>
     apiRequest<{ actor: ActorProfile }>(`/api/v1/movies/actor?name=${encodeURIComponent(name)}`),
 

@@ -125,23 +125,30 @@ def is_mac_junk(filename: str) -> bool:
 def clean_release_title(raw: str) -> tuple[str, str, str]:
     """Strip release tags and extract `(clean_title, year, inferred_kind)`."""
     text = strip_ad_prefix(raw.strip())
+    stem_part, ext_part = os.path.splitext(text)
+    if ext_part.lower() in VIDEO_EXTENSIONS and stem_part.strip():
+        text = stem_part.strip()
     inferred_kind = ""
     if JAV_CODE_RE.search(text):
         inferred_kind = "jav"
     if SEASON_RE.search(text):
         inferred_kind = inferred_kind or "tv"
 
+    # Extract year BEFORE stripping bracketed tokens like `[2024]` or `(2022)`
+    year_found = ""
+    raw_sp = re.sub(r"[._\[\]【】()（）]+", " ", text)
+    ym = re.findall(r"\b(19[4-9]\d|20[0-2]\d)\b", raw_sp)
+    if ym:
+        year_found = ym[-1]
+
     cleaned = re.sub(r"[\[【][^\]】]*[\]】]", " ", text)
     cleaned = re.sub(r"\((?!\d{4}\))[^)]*\)", " ", cleaned)
     cleaned = re.sub(r"[._]+", " ", cleaned)
 
-    year_found = ""
-    ym = re.findall(r"\b(19[4-9]\d|20[0-2]\d)\b", cleaned)
-    if ym:
-        year_found = ym[-1]
-
     cut_m = re.search(
-        r"[. _](?:S\d{1,2}(?:NF|E\d{1,3})?|1080p|2160p|720p|WEB[-_. ]?DL|BluRay|BDRip)[. _]",
+        r"(?:^|[\s._])(?:S\d{1,2}(?:NF|E\d{1,3})?|Season\s*\d+|第\s*[一二三四五六七八九十\d]+\s*季|"
+        r"2160p|1080[pi]|720p|480p|4K|UHD|WEB[-_. ]?DL|WEBRip|BluRay|BDRip|REMUX|HDR10?\+?|DoVi|"
+        r"x26[45]|H\.?26[45]|HEVC|AVC|10bit|AAC|DTS|TrueHD|Atmos|DDP|CHS|CHT|Complete|全集)(?:$|[\s._-])",
         cleaned,
         re.I,
     )
@@ -149,6 +156,8 @@ def clean_release_title(raw: str) -> tuple[str, str, str]:
         cleaned = cleaned[: cut_m.start()]
     cleaned = SEASON_RE.sub(" ", cleaned)
     cleaned = NOISE_RE.sub(" ", cleaned)
+    for pat in COMPILED_CLEAN_PATTERNS:
+        cleaned = pat.sub(" ", cleaned)
     if year_found:
         cleaned = re.sub(rf"\b{year_found}\b", " ", cleaned)
     cleaned = re.sub(r"\s*-\s*[A-Za-z0-9]*$", "", cleaned)
@@ -157,20 +166,22 @@ def clean_release_title(raw: str) -> tuple[str, str, str]:
 
 
 def split_query_variants(clean_q: str, raw_q: str) -> list[str]:
-    """Generate clean search variants, including CJK-only / English-only slices."""
+    """Generate clean search variants, prioritizing CJK-only & English-only slices over noisy raw text."""
     variants: list[str] = []
-    for cand in (clean_q, raw_q):
-        c = cand.strip()
-        if c and c not in variants:
-            variants.append(c)
-    cjk = re.findall(r"[\u4e00-\u9fff\u3040-\u30ff]+", clean_q)
-    ascii_words = re.findall(r"[A-Za-z0-9][A-Za-z0-9'&: -]*", clean_q)
+    cq = clean_q.strip()
+    if cq:
+        variants.append(cq)
+    cjk = re.findall(r"[\u4e00-\u9fff\u3040-\u30ff]+", cq)
+    ascii_words = re.findall(r"[A-Za-z0-9][A-Za-z0-9'&: -]*", cq)
     cjk_str = " ".join(cjk).strip()
     ascii_str = " ".join(w.strip() for w in ascii_words if len(w.strip()) >= 2).strip()
     for extra in (cjk_str, ascii_str):
         if extra and len(extra) >= 2 and extra not in variants:
             variants.append(extra)
-    return variants[:3]
+    rq = raw_q.strip()
+    if not variants and rq:
+        variants.append(rq)
+    return variants[:4]
 
 
 def clean_title_noise(text: str) -> str:

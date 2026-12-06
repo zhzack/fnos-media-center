@@ -1,19 +1,24 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { movieApi } from '../../api/movieApi';
-import type { ActorProfile, MovieItem } from '../../types';
+import { hubApi, movieApi } from '../../api/client';
+import { useToast } from '../../composables/useToast';
+import type { ActorProfile, ActorRemoteWork, MovieItem } from '../../types';
 import { categoryLabel, withPosterBust } from './movieUtils';
 
 const props = defineProps<{
   actorName: string;
   posterBump: Record<number, number>;
+  hideJav?: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: 'back'): void;
   (e: 'open-movie', movie: MovieItem): void;
+  (e: 'open-movie-id', movieId: number): void;
   (e: 'play-group', movies: MovieItem[]): void;
 }>();
+
+const { showToast } = useToast();
 
 const loading = ref(false);
 const profile = ref<ActorProfile | null>(null);
@@ -26,11 +31,158 @@ const viewMode = ref<'grid' | 'list'>((() => {
   }
 })());
 
+// Remote filmography filter & quick magnet download modal
+const remoteFilter = ref<'all' | 'missing' | 'movie' | 'tv'>('all');
+const dlModalOpen = ref(false);
+const dlWork = ref<ActorRemoteWork | null>(null);
+const dlQuery = ref('');
+const dlResFilter = ref('');
+const dlPreferChinese = ref(true);
+const dlLoading = ref(false);
+const dlResults = ref<any[]>([]);
+const dlError = ref('');
+const dlPaths = ref<{ label: string; path: string }[]>([]);
+const dlDir = ref((() => {
+  try {
+    return localStorage.getItem('media_hub_selected_dir') || '';
+  } catch {
+    return '';
+  }
+})());
+const pushingIdx = ref<number | null>(null);
+
+const filteredRemoteWorks = computed(() => {
+  const list = profile.value?.remote_works || [];
+  if (remoteFilter.value === 'missing') return list.filter((w) => !w.in_library);
+  if (remoteFilter.value === 'movie') return list.filter((w) => w.media_type === 'movie');
+  if (remoteFilter.value === 'tv') return list.filter((w) => w.media_type === 'tv');
+  return list;
+});
+
 function setViewMode(mode: 'grid' | 'list') {
   viewMode.value = mode;
   try {
     localStorage.setItem('spatial_album_actor_view', mode);
   } catch {}
+}
+
+async function ensureHubPaths() {
+  if (dlPaths.value.length) return;
+  try {
+    const res = await hubApi.hubPaths();
+    const list = res?.paths || res?.dirs || [];
+    if (Array.isArray(list)) {
+      dlPaths.value = list
+        .map((p: any) =>
+          typeof p === 'string'
+            ? { label: p, path: p }
+            : { label: String(p.label || p.name || p.path || ''), path: String(p.path || p.value || '') }
+        )
+        .filter((x: { path: string }) => Boolean(x.path));
+      if (!dlDir.value && dlPaths.value.length) {
+        dlDir.value = dlPaths.value[0].path;
+      }
+    }
+  } catch {}
+}
+
+function openWorkSearch(work: ActorRemoteWork) {
+  dlWork.value = work;
+  const qBase = work.title || work.original_title || '';
+  dlQuery.value = work.year && !qBase.includes(work.year) ? `${qBase} ${work.year}` : qBase;
+  dlResFilter.value = '';
+  dlResults.value = [];
+  dlError.value = '';
+  dlModalOpen.value = true;
+  void ensureHubPaths();
+  void runHubSearch();
+}
+
+async function runHubSearch(overrideQuery?: string) {
+  const q = (overrideQuery !== undefined ? overrideQuery : dlQuery.value).trim();
+  if (!q) return;
+  dlQuery.value = q;
+  dlLoading.value = true;
+  dlError.value = '';
+  dlResults.value = [];
+  try {
+    const res = await hubApi.hubSearch({
+      query: q,
+      type: props.hideJav ? 'movie' : 'auto',
+      chinese: dlPreferChinese.value,
+      uncensored: false,
+      res: dlResFilter.value || null,
+      min_seeds: 1,
+      sort: 'smart',
+    });
+    if (!res?.success) {
+      throw new Error(res?.error || '检索失败');
+    }
+    dlResults.value = res.results || [];
+  } catch (err: any) {
+    dlError.value = err?.message || '连接 8090 影视中枢失败，请确认下载服务已运行';
+  } finally {
+    dlLoading.value = false;
+  }
+}
+
+async function pushToAria2(item: any, idx: number) {
+  pushingIdx.value = idx;
+  try {
+    if (dlDir.value) {
+      try {
+        localStorage.setItem('media_hub_selected_dir', dlDir.value);
+      } catch {}
+    }
+    const res = await hubApi.hubDownload({
+      magnet: item.magnet,
+      title: item.title,
+      dir: dlDir.value,
+      torrent_url: item.torrent_url || '',
+      code: item.code || '',
+      type: 'movie',
+      size: item.size || '',
+      seeders: item.seeders || 0,
+      resolution: item.resolution || '',
+      source: item.source || '',
+      hash: item.hash || '',
+      tags: item.tags || [],
+      record_history: true,
+    });
+    if (!res?.success) throw new Error(res?.error || '推送 Aria2 失败');
+    showToast(`✅ 已推入 Aria2 下载：${item.title}`, 'ok', 3500);
+  } catch (err: any) {
+    showToast(`推送 Aria2 失败: ${err.message}`, 'error');
+  } finally {
+    pushingIdx.value = null;
+  }
+}
+
+async function pushToQb(item: any, idx: number) {
+  pushingIdx.value = idx;
+  try {
+    if (!item.magnet) throw new Error('该条目缺少磁力链接');
+    const res = await hubApi.hubQbPush({
+      magnets: [item.magnet],
+      category: 'Movie',
+      savepath: dlDir.value || '',
+    });
+    if (!res?.success) throw new Error(res?.error || '推送 qBittorrent 失败');
+    showToast(`🟢 已推送至 qBittorrent：${item.title}`, 'ok', 3500);
+  } catch (err: any) {
+    showToast(`推送 qBittorrent 失败: ${err.message}`, 'error');
+  } finally {
+    pushingIdx.value = null;
+  }
+}
+
+async function copyMagnet(magnet: string) {
+  try {
+    await navigator.clipboard.writeText(magnet);
+    showToast('已复制磁力链接', 'ok', 1800);
+  } catch {
+    showToast('复制失败，请手动复制', 'warn');
+  }
 }
 
 const initials = computed(() => {
@@ -303,7 +455,192 @@ watch(
           </div>
         </div>
       </section>
+
+      <!-- 🌟 演员其他作品与一键检索下载（来自 TMDB 全量履历） -->
+      <section v-if="profile.remote_works && profile.remote_works.length" class="map-section">
+        <div class="map-sec-head" style="justify-content: space-between; flex-wrap: wrap;">
+          <div style="display: flex; align-items: baseline; gap: 10px;">
+            <h2>更多参演 / 执导作品</h2>
+            <span class="map-sec-count">共 {{ profile.remote_works.length }} 部（可直接搜资源下载）</span>
+          </div>
+          <div class="map-remote-filters">
+            <button
+              v-for="tab in ([
+                { k: 'all', label: '全部' },
+                { k: 'missing', label: '☁️ 未入库' },
+                { k: 'movie', label: '🎬 电影' },
+                { k: 'tv', label: '📺 剧集' },
+              ] as const)"
+              :key="tab.k"
+              class="btn-sm"
+              :class="{ active: remoteFilter === tab.k }"
+              @click="remoteFilter = tab.k"
+            >
+              {{ tab.label }}
+            </button>
+          </div>
+        </div>
+
+        <div class="map-poster-grid">
+          <div
+            v-for="rw in filteredRemoteWorks"
+            :key="`rw-${rw.media_type}-${rw.tmdb_id}`"
+            class="map-poster-card map-remote-card"
+            @click="rw.in_library && rw.local_movie_id ? emit('open-movie-id', rw.local_movie_id) : openWorkSearch(rw)"
+          >
+            <div class="map-poster-wrap">
+              <img v-if="rw.poster_url" :src="rw.poster_url" loading="lazy" :alt="rw.title" />
+              <div v-else class="map-remote-placeholder">🎬</div>
+              <div class="badges-tl">
+                <span v-if="rw.rating > 0" class="tag" style="background: rgba(245, 158, 11, 0.92); color: #0b101b;">
+                  {{ rw.rating.toFixed(1) }}
+                </span>
+                <span class="tag">{{ rw.media_type === 'tv' ? '剧集' : '电影' }}</span>
+              </div>
+              <div class="badges-tr">
+                <span
+                  v-if="rw.in_library"
+                  class="tag"
+                  style="background: rgba(16, 185, 129, 0.92); color: #fff;"
+                >
+                  ✓ 已在库
+                </span>
+                <span
+                  v-else
+                  class="tag"
+                  style="background: rgba(37, 99, 235, 0.9); color: #fff;"
+                >
+                  可下载
+                </span>
+              </div>
+            </div>
+            <div class="map-poster-meta">
+              <div class="map-poster-title" :title="rw.title">{{ rw.title }}</div>
+              <div class="map-poster-sub" style="display: flex; justify-content: space-between; align-items: center; gap: 6px;">
+                <span class="map-rw-subtxt">{{ rw.year || '未知年份' }}</span>
+                <button
+                  v-if="rw.in_library && rw.local_movie_id"
+                  class="btn-sm map-rw-btn"
+                  @click.stop="emit('open-movie-id', rw.local_movie_id)"
+                >
+                  ▶ 观看
+                </button>
+                <button
+                  v-else
+                  class="primary btn-sm map-rw-btn"
+                  @click.stop="openWorkSearch(rw)"
+                >
+                  ⬇️ 搜片下载
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
     </template>
+
+    <!-- 磁力检索与下载推送弹窗（联动 Media Hub 8090 -> Aria2 / qBittorrent） -->
+    <div v-if="dlModalOpen && dlWork" class="modal-backdrop" @click.self="dlModalOpen = false">
+      <div class="modal-box map-dl-modal">
+        <div class="modal-header">
+          <span>⬇️ 检索资源并推送下载 · {{ dlWork.title }} <template v-if="dlWork.year">({{ dlWork.year }})</template></span>
+          <button class="modal-close" @click="dlModalOpen = false">✕</button>
+        </div>
+
+        <div class="map-dl-controls">
+          <input
+            v-model="dlQuery"
+            type="text"
+            placeholder="输入片名、原名或年份..."
+            style="flex: 1; min-width: 180px;"
+            @keyup.enter="runHubSearch()"
+          />
+          <button
+            v-if="dlWork.original_title && dlWork.original_title !== dlWork.title"
+            class="btn-sm"
+            title="用原外文片名重新检索（常可搜出更多高清种源）"
+            @click="runHubSearch(dlWork.year ? `${dlWork.original_title} ${dlWork.year}` : dlWork.original_title)"
+          >
+            🔤 用原名搜 ({{ dlWork.original_title }})
+          </button>
+          <select v-model="dlResFilter" style="width: 100px;" @change="runHubSearch()">
+            <option value="">全分辨率</option>
+            <option value="4K">仅 4K</option>
+            <option value="1080p">仅 1080P</option>
+          </select>
+          <label class="chk-lbl" style="font-size: 12px;">
+            <input v-model="dlPreferChinese" type="checkbox" @change="runHubSearch()" />
+            中字/国语优先
+          </label>
+          <button class="primary btn-sm" :disabled="dlLoading" @click="runHubSearch()">
+            {{ dlLoading ? '搜索中...' : '🔎 搜索磁力' }}
+          </button>
+        </div>
+
+        <div class="map-dl-dirrow">
+          <span>保存目录：</span>
+          <select v-if="dlPaths.length" v-model="dlDir" style="flex: 1; max-width: 420px;">
+            <option v-for="p in dlPaths" :key="p.path" :value="p.path">{{ p.label }} ({{ p.path }})</option>
+          </select>
+          <input
+            v-else
+            v-model="dlDir"
+            type="text"
+            placeholder="留空则使用下载器默认保存目录"
+            style="flex: 1; max-width: 420px;"
+          />
+        </div>
+
+        <div class="map-dl-results">
+          <div v-if="dlLoading" class="map-dl-empty">⏳ 正在跨站检索高清片源（SolidTorrents / TPB / Nyaa / Jackett）...</div>
+          <div v-else-if="dlError" class="map-dl-empty" style="color: #fca5a5;">⚠️ {{ dlError }}</div>
+          <div v-else-if="!dlResults.length" class="map-dl-empty">
+            未找到匹配种源，可尝试点击上方「🔤 用原名搜」或去掉年份后重新搜索。
+          </div>
+          <div
+            v-for="(item, idx) in dlResults"
+            :key="`${item.hash || item.title}-${idx}`"
+            class="map-dl-row"
+          >
+            <div class="map-dl-info">
+              <div class="map-dl-title">{{ item.title }}</div>
+              <div class="map-dl-meta">
+                <span v-if="item.resolution && item.resolution !== 'Unknown'" class="tag">{{ item.resolution }}</span>
+                <span v-if="item.size" class="tag">{{ item.size }}</span>
+                <span class="tag" style="color: #34d399;">🌱 做种 {{ item.seeders || 0 }}</span>
+                <span v-if="item.source" class="tag">{{ item.source }}</span>
+                <span v-for="tg in (item.tags || []).slice(0, 3)" :key="tg" class="tag">{{ tg }}</span>
+              </div>
+            </div>
+            <div class="map-dl-btns">
+              <button
+                class="primary btn-sm"
+                :disabled="pushingIdx === idx"
+                @click="pushToAria2(item, idx)"
+              >
+                ⬇️ Aria2
+              </button>
+              <button
+                class="btn-sm"
+                :disabled="pushingIdx === idx"
+                title="推送到 qBittorrent"
+                @click="pushToQb(item, idx)"
+              >
+                🟢 qB
+              </button>
+              <button
+                v-if="item.magnet"
+                class="btn-sm"
+                title="复制磁力链接"
+                @click="copyMagnet(item.magnet)"
+              >
+                📋
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -635,6 +972,119 @@ watch(
   flex-shrink: 0;
 }
 
+.map-remote-filters {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.map-remote-filters .btn-sm.active {
+  background: rgba(37, 99, 235, 0.35);
+  border-color: #3b82f6;
+  color: #fff;
+}
+
+.map-remote-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 38px;
+  color: rgba(148, 163, 184, 0.35);
+}
+
+.map-rw-subtxt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.map-rw-btn {
+  padding: 2px 7px;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.map-dl-modal {
+  max-width: 860px;
+  width: 94vw;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.map-dl-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.map-dl-dirrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.map-dl-results {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  max-height: 55vh;
+  padding-right: 4px;
+}
+
+.map-dl-empty {
+  padding: 28px 12px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.map-dl-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.map-dl-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.map-dl-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f8fafc;
+  word-break: break-word;
+}
+
+.map-dl-meta {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.map-dl-btns {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 @media (max-width: 680px) {
   .map-poster-grid {
     grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
@@ -642,6 +1092,11 @@ watch(
 
   .map-list-play {
     display: none;
+  }
+
+  .map-dl-row {
+    flex-direction: column;
+    align-items: stretch;
   }
 }
 </style>

@@ -506,6 +506,24 @@ function openMovie(m: MovieItem, autoplay = false) {
   void nextTick(() => window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior }));
 }
 
+async function openMovieById(movieId: number) {
+  const existing = [...movies.value, ...continueList.value].find((x) => x.movie_id === movieId);
+  if (existing) {
+    openMovie(existing, false);
+    return;
+  }
+  try {
+    const detail = await movieApi.getMovie(movieId);
+    if (detail?.movie) {
+      openMovie(detail.movie, false);
+    } else {
+      showToast('未在当前媒体库找到该本地影片', 'warn');
+    }
+  } catch {
+    showToast('打开本地影片失败', 'error');
+  }
+}
+
 async function showActorMovies(name: string) {
   const actor = name.trim();
   if (!actor) return;
@@ -1202,6 +1220,10 @@ function applyUpdatedMovieToLists(updated: MovieItem) {
   posterBump.value = { ...posterBump.value, [updated.movie_id]: Date.now() };
   const idx = movies.value.findIndex((x) => x.movie_id === updated.movie_id);
   if (idx >= 0) movies.value[idx] = updated;
+  const cIdx = continueList.value.findIndex((x) => x.movie_id === updated.movie_id);
+  if (cIdx >= 0) continueList.value[cIdx] = updated;
+  const aIdx = actorMovies.value.findIndex((x) => x.movie_id === updated.movie_id);
+  if (aIdx >= 0) actorMovies.value[aIdx] = updated;
   if (activeMovie.value?.movie_id === updated.movie_id) activeMovie.value = updated;
 }
 
@@ -1411,8 +1433,10 @@ onUnmounted(() => {
           v-if="activeActorPage"
           :actor-name="activeActorPage"
           :poster-bump="posterBump"
+          :hide-jav="appSettings.hide_jav"
           @back="backFromActorPage"
           @open-movie="openMovie($event, false)"
+          @open-movie-id="openMovieById"
           @play-group="playGroupMovies"
         />
 

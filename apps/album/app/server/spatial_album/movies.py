@@ -1108,26 +1108,67 @@ class MovieStore:
             return self._row_to_movie(row) if row else None
 
     def update_movie_metadata(self, movie_id: int, meta: dict[str, Any]) -> dict[str, Any]:
-        """Persist freshly scraped NFO/poster/fanart fields back into `movies` row."""
+        """Persist freshly scraped NFO/poster/fanart fields back into `movies` row without leaving stale artwork."""
         now = _utc_now()
         with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM movies WHERE movie_id = ?", (movie_id,)).fetchone()
+            if not row:
+                return {}
+
+            # Drop any cached ffmpeg frame thumbnail so updated artwork is never bypassed
+            if row["primary_video_path"]:
+                vkey = hashlib.sha1(str(row["primary_video_path"]).encode("utf-8")).hexdigest()
+                cached_thumb = self.thumbs_dir / f"{vkey}.jpg"
+                if cached_thumb.is_file():
+                    try:
+                        cached_thumb.unlink()
+                    except OSError:
+                        pass
+
+            raw_folder = Path(str(row["folder_path"] or ""))
+            is_dir = raw_folder.is_dir()
+            new_poster = str(meta.get("poster_path") or "")
+            new_fanart = str(meta.get("fanart_path") or "")
+            new_year = str(meta.get("year") or "")
+
+            seasons_list = []
+            try:
+                seasons_list = json.loads(row["seasons_json"] or "[]")
+            except Exception:
+                seasons_list = []
+            if seasons_list and is_dir:
+                refreshed_seasons = []
+                for s in seasons_list:
+                    sn = int(s.get("season", 1))
+                    sdir = None
+                    for entry in raw_folder.iterdir():
+                        if entry.is_dir() and _parse_season_dir(entry.name) == sn:
+                            sdir = entry
+                            break
+                    refreshed_seasons.append({
+                        **s,
+                        "year": new_year or s.get("year", ""),
+                        "poster_path": _find_season_poster(raw_folder, sdir, sn, new_poster),
+                    })
+                seasons_json = json.dumps(refreshed_seasons, ensure_ascii=False)
+            else:
+                seasons_json = row["seasons_json"] or "[]"
+
             conn.execute(
                 """
                 UPDATE movies SET
                     title = ?, original_title = ?, year = ?, rating = ?, runtime_min = ?,
                     plot = ?, genres_json = ?, country = ?, director = ?, actors_json = ?,
-                    poster_path = COALESCE(NULLIF(?, ''), poster_path),
-                    fanart_path = COALESCE(NULLIF(?, ''), fanart_path),
-                    nfo_path = ?, updated_at = ?
+                    poster_path = ?, fanart_path = ?, nfo_path = ?, seasons_json = ?, updated_at = ?
                 WHERE movie_id = ?
                 """,
                 (
-                    meta["title"], meta.get("original_title", ""), meta.get("year", ""),
+                    meta["title"], meta.get("original_title", ""), new_year,
                     float(meta.get("rating") or 0), int(meta.get("runtime_min") or 0),
                     meta.get("plot", ""), json.dumps(meta.get("genres", []), ensure_ascii=False),
                     meta.get("country", ""), meta.get("director", ""), json.dumps(meta.get("actors", []), ensure_ascii=False),
-                    meta.get("poster_path", ""), meta.get("fanart_path", ""),
-                    meta.get("nfo_path", ""), now, movie_id,
+                    new_poster, new_fanart,
+                    meta.get("nfo_path", ""), seasons_json, now, movie_id,
                 ),
             )
         return self.get_movie(movie_id) or {}
@@ -1914,10 +1955,11 @@ class MovieStore:
         name: str,
         *,
         exclude_jav: bool = False,
+        include_remote: bool = True,
         tmdb_client: Any = None,
         proxy: str | None = None,
     ) -> dict[str, Any]:
-        """Return actor/director bio, cached portrait URL, and grouped works across visible movies."""
+        """Return actor/director bio, cached portrait URL, local works, and discoverable remote filmography."""
         clean_name = name.strip()
         if not clean_name:
             return {
@@ -1933,6 +1975,7 @@ class MovieStore:
                 "genres": [],
                 "acted_movies": [],
                 "directed_movies": [],
+                "remote_works": [],
             }
 
         jav_guard = " AND LOWER(COALESCE(NULLIF(m.category_override, ''), ml.category)) != 'jav'" if exclude_jav else ""
@@ -1948,6 +1991,14 @@ class MovieStore:
                 ORDER BY m.year DESC, m.rating DESC, m.movie_id DESC
                 """,
                 (like_pat, like_pat),
+            ).fetchall()
+            all_visible_titles = conn.execute(
+                f"""
+                SELECT m.movie_id, m.title, m.original_title, m.year
+                FROM movies m
+                JOIN movie_libraries ml ON ml.library_id = m.library_id
+                WHERE 1=1{jav_guard}
+                """
             ).fetchall()
 
         acted: list[dict[str, Any]] = []
@@ -1979,12 +2030,15 @@ class MovieStore:
             meta = dict(cache.get(clean_name) or {})
 
         avatar_file = self._actor_avatar_path(clean_name)
-        if not meta.get("fetched") and tmdb_client is not None:
+        cache_dirty = False
+        if tmdb_client is not None and (not meta.get("fetched") or "person_id" not in meta):
             try:
                 info = tmdb_client.search_person(clean_name)
                 if info:
                     meta = {
+                        **meta,
                         "fetched": True,
+                        "person_id": info.get("person_id"),
                         "original_name": info.get("original_name") or "",
                         "biography": info.get("biography") or "",
                         "birthday": info.get("birthday") or "",
@@ -2007,18 +2061,62 @@ class MovieStore:
                         except Exception:
                             pass
                 else:
-                    meta = {"fetched": True, "original_name": "", "biography": "", "birthday": "", "place_of_birth": ""}
-                with self._lock:
-                    cache = self._load_actors_cache()
-                    cache[clean_name] = meta
-                    self._save_actors_cache(cache)
+                    meta = {**meta, "fetched": True, "person_id": None, "original_name": "", "biography": "", "birthday": "", "place_of_birth": ""}
+                cache_dirty = True
             except Exception as exc:
                 logger.debug("Actor lookup failed for %s: %s", clean_name, exc)
+
+        remote_works_raw: list[dict[str, Any]] = []
+        if include_remote and tmdb_client is not None and meta.get("person_id"):
+            now_ts = time.time()
+            cached_credits = meta.get("credits")
+            credits_ts = float(meta.get("credits_ts") or 0)
+            if isinstance(cached_credits, list) and (now_ts - credits_ts) < 86400:
+                remote_works_raw = cached_credits
+            elif hasattr(tmdb_client, "get_person_credits"):
+                try:
+                    remote_works_raw = tmdb_client.get_person_credits(meta["person_id"], limit=36)
+                    meta["credits"] = remote_works_raw
+                    meta["credits_ts"] = now_ts
+                    cache_dirty = True
+                except Exception as exc:
+                    logger.debug("Actor credits lookup failed for %s: %s", clean_name, exc)
+
+        if cache_dirty:
+            with self._lock:
+                cache = self._load_actors_cache()
+                cache[clean_name] = meta
+                self._save_actors_cache(cache)
+
+        def _norm_t(val: str) -> str:
+            return re.sub(r"[\W_]+", "", str(val or "").lower())
+
+        local_title_map: dict[str, int] = {}
+        for vr in all_visible_titles:
+            for cand_title in (vr["title"], vr["original_title"]):
+                nt = _norm_t(cand_title)
+                if nt:
+                    local_title_map.setdefault(nt, int(vr["movie_id"]))
+
+        remote_works: list[dict[str, Any]] = []
+        for rw in remote_works_raw:
+            matched_id = None
+            for cand_title in (rw.get("title", ""), rw.get("original_title", "")):
+                nt = _norm_t(cand_title)
+                if nt and nt in local_title_map:
+                    matched_id = local_title_map[nt]
+                    break
+            remote_works.append({
+                **rw,
+                "in_library": matched_id is not None,
+                "local_movie_id": matched_id,
+            })
 
         has_avatar = avatar_file.is_file() and avatar_file.stat().st_size > 100
         top_genres = [k for k, _ in sorted(genre_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:6]]
         return {
             "name": clean_name,
+            "person_id": meta.get("person_id"),
             "original_name": str(meta.get("original_name") or ""),
             "biography": str(meta.get("biography") or ""),
             "birthday": str(meta.get("birthday") or ""),
@@ -2030,6 +2128,7 @@ class MovieStore:
             "genres": top_genres,
             "acted_movies": acted,
             "directed_movies": directed,
+            "remote_works": remote_works,
         }
 
     def clean_movie_filenames(self, movie_id: int) -> dict[str, Any] | None:
