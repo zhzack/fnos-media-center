@@ -40,6 +40,24 @@ _BTIH_RE = re.compile(r"btih:([A-Fa-f0-9]{40}|[A-Za-z2-7]{32})", re.IGNORECASE)
 _MIKAN_HASH_RE = re.compile(r"/Download/[^/]+/([A-Fa-f0-9]{40})\.torrent", re.IGNORECASE)
 
 
+# 8090 的 /api/download 最坏路径要先抓 .torrent（8s）再回退 aria2 RPC（5s），
+# 原先 12s 客户端超时会先断开，批量订阅时留下大量 gid 为空的 timed out 记录。
+PUSH_HTTP_TIMEOUT = float(os.environ.get("BANGUMI_PUSH_TIMEOUT", "30"))
+PUSH_MAX_ATTEMPTS = max(1, int(os.environ.get("BANGUMI_PUSH_ATTEMPTS", "3")))
+_PUSH_BACKOFF_SEC = (0.5, 1.5, 3.0)
+
+
+def _is_retryable_push_error(err: str, status: int = 200) -> bool:
+    """Only retry transient failures; never retry a deterministic business rejection."""
+    if status >= 500:
+        return True
+    low = err.lower()
+    return any(
+        token in low
+        for token in ("timed out", "timeout", "connect", "temporarily", "reset by peer", "502", "503", "504")
+    )
+
+
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -827,42 +845,58 @@ class AutoBangumiManager:
         base = self._hub_base_url()
         if not base:
             return False, "", "未配置 Media Hub 地址"
-        try:
-            with httpx.Client(timeout=12.0) as cli:
-                if downloader == "qb":
-                    target_uri = magnet or torrent_url
-                    r = cli.post(
-                        f"{base}/api/qb_push",
-                        json={
-                            "magnets": [target_uri],
-                            "category": "Bangumi",
-                            "savepath": str(staging_dir),
-                        },
-                    )
-                    data = r.json() if r.status_code == 200 else {}
-                    if data.get("success"):
-                        return True, info_hash or f"qb_{uuid.uuid4().hex[:8]}", ""
-                    return False, "", str(data.get("error") or f"qB HTTP {r.status_code}")
 
-                # Default: Aria2 via Media Hub /api/download (supports .torrent direct push!)
+        def once(cli: httpx.Client) -> tuple[bool, str, str, int]:
+            if downloader == "qb":
+                target_uri = magnet or torrent_url
                 r = cli.post(
-                    f"{base}/api/download",
+                    f"{base}/api/qb_push",
                     json={
-                        "magnet": magnet,
-                        "torrent_url": torrent_url,
-                        "title": raw_title,
-                        "dir": str(staging_dir),
-                        "type": "anime",
-                        "hash": info_hash,
-                        "record_history": True,
+                        "magnets": [target_uri],
+                        "category": "Bangumi",
+                        "savepath": str(staging_dir),
                     },
                 )
-                data = r.json() if r.status_code == 200 else {}
-                if data.get("success") and data.get("gid"):
-                    return True, str(data["gid"]), ""
-                return False, "", str(data.get("error") or f"Aria2 HTTP {r.status_code}")
-        except Exception as exc:
-            return False, "", str(exc)
+                status = r.status_code
+                data = r.json() if status == 200 else {}
+                if data.get("success"):
+                    return True, info_hash or f"qb_{uuid.uuid4().hex[:8]}", "", status
+                return False, "", str(data.get("error") or f"qB HTTP {status}"), status
+
+            # Default: Aria2 via Media Hub /api/download (supports .torrent direct push!)
+            r = cli.post(
+                f"{base}/api/download",
+                json={
+                    "magnet": magnet,
+                    "torrent_url": torrent_url,
+                    "title": raw_title,
+                    "dir": str(staging_dir),
+                    "type": "anime",
+                    "hash": info_hash,
+                    "record_history": True,
+                },
+            )
+            status = r.status_code
+            data = r.json() if status == 200 else {}
+            if data.get("success") and data.get("gid"):
+                return True, str(data["gid"]), "", status
+            return False, "", str(data.get("error") or f"Aria2 HTTP {status}"), status
+
+        last_err = "未知错误"
+        for attempt in range(PUSH_MAX_ATTEMPTS):
+            try:
+                with httpx.Client(timeout=PUSH_HTTP_TIMEOUT) as cli:
+                    ok, gid, err, status = once(cli)
+                if ok:
+                    return True, gid, ""
+                last_err = err
+                if not _is_retryable_push_error(err, status):
+                    return False, "", err
+            except Exception as exc:
+                last_err = str(exc)
+            if attempt < PUSH_MAX_ATTEMPTS - 1:
+                time.sleep(_PUSH_BACKOFF_SEC[min(attempt, len(_PUSH_BACKOFF_SEC) - 1)])
+        return False, "", f"{last_err}（推送重试 {PUSH_MAX_ATTEMPTS} 次均失败）"
 
     def poll_feeds(
         self,

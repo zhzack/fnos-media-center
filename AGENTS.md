@@ -49,7 +49,7 @@
 ## 3. 验证（改完必跑，别凭感觉）
 
 ```bash
-# 后端：143 passed / 1 xfailed 是装齐 torch、前端产物已构建时的基线（M6/M7b 后）
+# 后端：180 passed / 1 xfailed 是装齐 torch、前端产物已构建、Mac 可达时的本机基线（追番推送重试修复后）
 # 缺 torch 或没构建 UI 会显示为 skipped，先确认是不是环境问题再怀疑代码
 py -3.12 -m venv ../_venv-s3l          # 建在仓库外，避免污染工作区
 ../_venv-s3l/Scripts/pip install -e ".[imaging,ply,api,dev]" \
@@ -85,16 +85,15 @@ python scripts/deploy_studio3d.py --check
 | `xfailed`（1 条） | `test_magic_byte_mismatch_decoding_and_zero_byte_guard`：0 字节文件该不该入库，实现与测试断言冲突，**待产品决策**，见 `docs/13` |
 | `warnings`（1 条） | `starlette.testclient` 的 httpx 弃用提示，上游问题 |
 
-四种合法基线（取决于「有没有前端构建产物」×「能不能真渲染」）。
-**下表是 M7b 之前的旧基线**：M7b 加了 7 条、M6 加了 47 条与框架无关的用例，
-所以实际 passed 数 = 下表数字 + 54，skip 数不变；CI 具体数字以 `.github/workflows/ci.yml` 输出为准。
+四种合法基线（取决于「有没有前端构建产物」×「能不能真渲染」）。下表按 180 的本机基线换算，
+CI 具体数字以 `.github/workflows/ci.yml` 输出为准。
 
 | 构建产物 | 本地 torch / Mac | 结果 |
 |---|---|---|
-| 有 | 有 | `86 passed / 3 skipped / 1 xfailed`（本机常态） |
-| 有 | 无 | `85 passed / 4 skipped / 1 xfailed`（**CI 走这条**，CI 先构建再跑测试） |
-| 无 | 有 | `85 passed / 4 skipped / 1 xfailed` |
-| 无 | 无 | `84 passed / 5 skipped / 1 xfailed` |
+| 有 | 有 | `180 passed / 1 xfailed`（本机全环境） |
+| 有 | 无 | `177 passed / 3 skipped / 1 xfailed`（**CI 走这条**，CI 先构建再跑测试） |
+| 无 | 有 | `179 passed / 1 skipped / 1 xfailed` |
+| 无 | 无 | `176 passed / 4 skipped / 1 xfailed` |
 
 判断环境差异用 `SPATIAL_LAB_MAC_HOST=nonexistent.invalid pytest -q` 模拟"没有 Mac"。
 
