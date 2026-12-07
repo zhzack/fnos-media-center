@@ -70,6 +70,12 @@ jobs:
         # 否则"这张表有几个所有者"又只能靠 grep 回答。
         run: python scripts/check_schema_registry.py
 
+      - name: 文件行数门禁（只降不升）
+        run: python scripts/check_file_size.py
+
+      - name: 模块边界与异常门禁
+        run: python scripts/check_module_boundaries.py
+
       - name: 部署脚本语法检查
         # deploy.py 只在 Windows 上被执行，但语法错误在任何平台都该拦住。
         # 8090 那几个模块在 CI 里也会被测到，但 py_compile 能更早区分
