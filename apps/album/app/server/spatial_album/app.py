@@ -57,6 +57,13 @@ class BatchDeleteRequest(BaseModel):
     permanent: bool = False
 
 
+class ResolveAllDuplicatesRequest(BaseModel):
+    kind: str = "all"  # "all" | "exact" | "name_copy"
+    delete_paired_raw: bool = True
+    permanent: bool = False
+    background: bool = False
+
+
 class StarRequest(BaseModel):
     photo_ids: list[int]
     starred: bool = True
@@ -739,7 +746,7 @@ def create_album_app(
     def list_duplicates(
         kind: str = Query(default="all"),
         offset: int = Query(default=0, ge=0),
-        limit: int = Query(default=20, ge=1, le=100),
+        limit: int = Query(default=20, ge=1, le=500),
     ) -> dict[str, Any]:
         clean_kind = kind if kind in ("all", "exact", "name_copy") else "all"
         return store.list_duplicates(kind=clean_kind, offset=offset, limit=limit)
@@ -756,6 +763,85 @@ def create_album_app(
             permanent=req.permanent,
         )
         return {"result": res, "summary": store.get_duplicate_summary(), "stats": store.get_stats()}
+
+    @app.post("/api/v1/duplicates/resolve-all")
+    def resolve_all_duplicates(req: ResolveAllDuplicatesRequest) -> dict[str, Any]:
+        clean_kind = req.kind if req.kind in ("all", "exact", "name_copy") else "all"
+        plan = store.collect_redundant_photo_ids(kind=clean_kind)
+        photo_ids: list[int] = plan["photo_ids"]
+        if not photo_ids:
+            return {
+                "queued": False,
+                "target_count": 0,
+                "group_count": 0,
+                "reclaimable_bytes": 0,
+                "result": {"physical_moved": 0, "trashed_count": 0},
+                "summary": store.get_duplicate_summary(),
+                "stats": store.get_stats(),
+            }
+
+        if req.background or len(photo_ids) > 150:
+            action_label = "全库永久清理" if req.permanent else "全库移入回收站"
+
+            def run_job(ctx):
+                chunk_size = 80
+                total_cnt = len(photo_ids)
+                moved_total = 0
+                failed_total = 0
+                for start_i in range(0, total_cnt, chunk_size):
+                    if ctx.is_cancelled():
+                        break
+                    chunk = photo_ids[start_i : start_i + chunk_size]
+                    ctx.update(
+                        processed=start_i,
+                        total=total_cnt,
+                        step=f"正在{action_label} ({start_i + len(chunk)}/{total_cnt})...",
+                    )
+                    res_part = store.batch_delete_photos(
+                        chunk,
+                        delete_paired_raw=req.delete_paired_raw,
+                        permanent=req.permanent,
+                    )
+                    moved_total += int(res_part.get("physical_moved") or res_part.get("trashed_count") or len(chunk))
+                    failed_total += len(res_part.get("errors") or [])
+                ctx.update(processed=total_cnt, total=total_cnt, step=f"{action_label}完成：处理 {moved_total} 项")
+                return {
+                    "kind": clean_kind,
+                    "permanent": req.permanent,
+                    "group_count": plan["group_count"],
+                    "reclaimable_bytes": plan["reclaimable_bytes"],
+                    "physical_moved": moved_total,
+                    "failed": failed_total,
+                }
+
+            task = task_mgr.submit(
+                "duplicates_resolve_all",
+                f"重复照片{action_label} ({len(photo_ids)} 张 / {plan['group_count']} 组)",
+                run_job,
+                total=len(photo_ids),
+            )
+            return {
+                "queued": True,
+                "task": task,
+                "target_count": len(photo_ids),
+                "group_count": plan["group_count"],
+                "reclaimable_bytes": plan["reclaimable_bytes"],
+            }
+
+        res = store.batch_delete_photos(
+            photo_ids,
+            delete_paired_raw=req.delete_paired_raw,
+            permanent=req.permanent,
+        )
+        return {
+            "queued": False,
+            "target_count": len(photo_ids),
+            "group_count": plan["group_count"],
+            "reclaimable_bytes": plan["reclaimable_bytes"],
+            "result": res,
+            "summary": store.get_duplicate_summary(),
+            "stats": store.get_stats(),
+        }
 
     # --- 3D Models & Edited Video Artifacts API ---
 

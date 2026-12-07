@@ -257,10 +257,15 @@ class Aria2Manager:
                     "progress": percent,
                     "size_total": format_bytes(total_len),
                     "size_done": format_bytes(completed_len),
+                    "total_bytes": total_len,
+                    "completed_bytes": completed_len,
+                    "download_speed": speed,
                     "speed_str": format_speed(speed),
                     "upload_speed_str": format_speed(upload_speed),
                     "seeds": int(item.get("numSeeders", 0)),
                     "dir": item.get("dir", ""),
+                    "files": [f.get("path", "") for f in (item.get("files") or []) if isinstance(f, dict) and f.get("path")],
+                    "followed_by": list(item.get("followedBy") or []),
                     "error_msg": item.get("errorMessage", ""),
                 }
 
@@ -281,6 +286,7 @@ class Aria2Manager:
             "pause": "aria2.pause",
             "unpause": "aria2.unpause",
             "remove": "aria2.remove",
+            "force_remove": "aria2.forceRemove",
             "remove_result": "aria2.removeDownloadResult",
         }
         method = method_map.get(action)

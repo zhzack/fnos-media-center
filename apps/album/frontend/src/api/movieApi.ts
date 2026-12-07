@@ -2,10 +2,13 @@ import type {
   ActorProfile,
   CollectionMissingResult,
   DiscoverItem,
+  DownloadRaceItem,
   EpisodeMetaItem,
   MovieDownloadItem,
   MovieLibrary,
   MovieMediaInfo,
+  ScrapeCacheStats,
+  ScrapeHistoryItem,
   SearchHistoryEntry,
   WatchlistItem,
 } from '../types';
@@ -68,9 +71,76 @@ export const movieApi = {
         : `/api/v1/photos/${id}/subtitles`
     ),
 
-  getMovieCandidates: (movieId: number, query: string = '', year: string = '', source: string = 'auto') =>
-    apiRequest<{ query: string; source: string; items: any[] }>(
-      `/api/v1/movies/${movieId}/candidates?query=${encodeURIComponent(query)}&year=${encodeURIComponent(year)}&source=${encodeURIComponent(source)}`
+  getMovieCandidates: (
+    movieId: number,
+    query: string = '',
+    year: string = '',
+    source: string = 'auto',
+    refresh: boolean = false
+  ) =>
+    apiRequest<{ query: string; source: string; items: any[]; from_cache?: boolean }>(
+      `/api/v1/movies/${movieId}/candidates?query=${encodeURIComponent(query)}&year=${encodeURIComponent(year)}&source=${encodeURIComponent(source)}&refresh=${refresh}`
+    ),
+
+  getScrapeHistory: (params?: { movie_id?: number; query?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.movie_id !== undefined) qs.set('movie_id', String(params.movie_id));
+    if (params?.query) qs.set('query', params.query);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    return apiRequest<{ items: ScrapeHistoryItem[] }>(`/api/v1/movies/scrape-history${qs.toString() ? `?${qs}` : ''}`);
+  },
+
+  getScrapeCacheStats: () =>
+    apiRequest<ScrapeCacheStats>('/api/v1/movies/scrape-cache/stats'),
+
+  clearScrapeCache: (cacheKind: string = '', clearAssets: boolean = false) =>
+    apiRequest<{ deleted_rows: number; removed_files: number }>(
+      `/api/v1/movies/scrape-cache?cache_kind=${encodeURIComponent(cacheKind)}&clear_assets=${clearAssets}`,
+      { method: 'DELETE' }
+    ),
+
+  getDownloadRaces: (includeFinished: boolean = true) =>
+    apiRequest<{ items: DownloadRaceItem[] }>(`/api/v1/movies/downloads/races?include_finished=${includeFinished}`),
+
+  startDownloadRace: (payload: {
+    title: string;
+    original_title?: string;
+    poster_url?: string;
+    year?: string;
+    media_type?: string;
+    category?: string;
+    save_dir?: string;
+    target_movie_id?: number | null;
+    replace_mode?: 'none' | 'manual' | 'auto';
+    concurrency?: number;
+    min_speed_kbps?: number;
+    stall_timeout_sec?: number;
+    auto_cancel_others?: boolean;
+    candidates: any[];
+  }) => postJson<{ ok: boolean; race: DownloadRaceItem }>('/api/v1/movies/downloads/race', payload),
+
+  keepRaceWinner: (raceId: string, gid: string, cancelOthers: boolean = true) =>
+    postJson<{ ok: boolean; race: DownloadRaceItem }>(
+      `/api/v1/movies/downloads/races/${encodeURIComponent(raceId)}/keep-winner`,
+      { gid, cancel_others: cancelOthers }
+    ),
+
+  switchRaceSource: (raceId: string, gid: string) =>
+    postJson<{ ok: boolean; race: DownloadRaceItem }>(
+      `/api/v1/movies/downloads/races/${encodeURIComponent(raceId)}/switch-source`,
+      { gid }
+    ),
+
+  applyRaceReplacement: (raceId: string, gid: string = '') =>
+    postJson<{ ok: boolean; race: DownloadRaceItem; movie?: any; backup_dir?: string }>(
+      `/api/v1/movies/downloads/races/${encodeURIComponent(raceId)}/apply-replacement`,
+      { gid }
+    ),
+
+  cancelDownloadRace: (raceId: string, deleteTasks: boolean = true) =>
+    apiRequest<{ ok: boolean; race_id: string }>(
+      `/api/v1/movies/downloads/races/${encodeURIComponent(raceId)}?delete_tasks=${deleteTasks}`,
+      { method: 'DELETE' }
     ),
 
   scrapeMovie: (

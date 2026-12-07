@@ -948,5 +948,307 @@ def test_nfo_external_ids_and_auto_adopt_live_downloads_respects_hide_jav(tmp_pa
     assert any("SSIS-123" in x["title"] for x in adopted_all)
 
 
+def test_container_dir_loose_movie_and_codec_265_fix(tmp_path: Path):
+    from media_core.titles import clean_release_title
+    from spatial_album.movies import _parse_episode_info
+
+    # 1. Release title cleanup strips glued year + DVH + 265 cleanly
+    clean_t, yr, kind = clean_release_title("Spider Man Across the Spider Verse 2023MA DVH 265.mkv")
+    assert clean_t == "Spider Man Across the Spider Verse"
+    assert yr == "2023"
+    assert kind == ""
+
+    # 2. Codec number `265` must never be parsed as Episode 265
+    _, ep_single = _parse_episode_info("Spider Man Across the Spider Verse 2023MA DVH 265.mkv", 1, allow_bare=False)
+    assert ep_single is None
+    _, ep_bare = _parse_episode_info("Spider Man Across the Spider Verse 2023MA DVH 265.mkv", 1, allow_bare=True)
+    assert ep_bare is None
+    _, ep_anime = _parse_episode_info("[Group] Show - 05 [HEVC 265 1080p].mkv", 1, allow_bare=True)
+    assert ep_anime == 5
+
+    # 3. Container dir `/电影/漫威/` with child subfolder `钢铁侠/` and a loose `.mkv` + stale wrong `movie.nfo`
+    lib_root = tmp_path / "cinema"
+    marvel = lib_root / "电影" / "漫威"
+    ironman = marvel / "钢铁侠"
+    ironman.mkdir(parents=True)
+    (marvel / "movie.nfo").write_text("<movie><title>漫画威龙</title><year>1992</year></movie>", encoding="utf-8")
+    spider_mkv = marvel / "Spider Man Across the Spider Verse 2023MA DVH 265.mkv"
+    spider_mkv.write_bytes(b"\x00" * 128)
+    (ironman / "Iron Man (2008).mkv").write_bytes(b"\x00" * 128)
+
+    store = AlbumStore(tmp_path / "data")
+    app = create_album_app(store, auto_scan_on_startup=False)
+    mstore: MovieStore = app.state.movie_store
+    mstore.add_library("电影库", str(lib_root), "movie")
+    mstore.rescan()
+
+    with TestClient(app) as client:
+        rows = client.get("/api/v1/movies?limit=50").json()["movies"]
+        assert len(rows) == 2
+        by_folder = {m["folder_path"]: m for m in rows}
+        assert str(spider_mkv) in by_folder
+        assert str(marvel) not in by_folder
+        sp = by_folder[str(spider_mkv)]
+        assert "漫画威龙" not in sp["title"]
+        assert "Spider Man Across the Spider Verse" in sp["title"]
+        assert sp["has_nfo"] is False
+        assert sp["videos"][0]["episode"] is None
+
+
+def test_sqlite_scrape_cache_history_and_media_asset_cache(tmp_path: Path, monkeypatch):
+    from spatial_album import extra_routes, scraper_and_subs
+
+    mv_dir = tmp_path / "movies"
+    d = mv_dir / "Spider-Verse"
+    d.mkdir(parents=True)
+    (d / "Spider.mkv").write_bytes(b"\x00" * 128)
+
+    store = AlbumStore(tmp_path / "data")
+    app = create_album_app(store, auto_scan_on_startup=False)
+    mstore: MovieStore = app.state.movie_store
+    mstore.add_library("电影", str(mv_dir), "movie")
+    mstore.rescan()
+
+    net_calls = {"count": 0}
+
+    def _fake_search(q, year="", source="auto", media_hint="", year_hint="", episode_count=1, config=None):
+        net_calls["count"] += 1
+        return [
+            {
+                "source": "tmdb",
+                "source_id": "569094",
+                "media_type": "movie",
+                "title": "蜘蛛侠：纵横宇宙",
+                "original_title": "Spider-Man: Across the Spider-Verse",
+                "year": "2023",
+                "rating": 8.4,
+                "overview": "Miles Morales returns.",
+                "poster_url": "https://img.example.test/spider.jpg",
+                "fanart_url": "",
+                "match_score": 130.0,
+                "match_confidence": "high",
+            }
+        ]
+
+    monkeypatch.setattr(extra_routes, "search_network_candidates", _fake_search)
+
+    with TestClient(app) as client:
+        mid = client.get("/api/v1/movies").json()["movies"][0]["movie_id"]
+        r1 = client.get(f"/api/v1/movies/{mid}/candidates", params={"query": "Spider-Man Across the Spider-Verse"}).json()
+        assert r1["from_cache"] is False
+        assert net_calls["count"] == 1
+        assert r1["items"][0]["title"] == "蜘蛛侠：纵横宇宙"
+
+        # 2nd identical query hits SQLite scrape_cache without hitting network
+        r2 = client.get(f"/api/v1/movies/{mid}/candidates", params={"query": "Spider-Man Across the Spider-Verse"}).json()
+        assert r2["from_cache"] is True
+        assert net_calls["count"] == 1
+
+        # refresh=true forces fresh network search
+        r3 = client.get(
+            f"/api/v1/movies/{mid}/candidates",
+            params={"query": "Spider-Man Across the Spider-Verse", "refresh": "true"},
+        ).json()
+        assert r3["from_cache"] is False
+        assert net_calls["count"] == 2
+
+        # Unified SQLite scrape_history records searches and respects hide_jav
+        mstore.record_scrape_history(query="SSIS-888", source="jav", action="search", matched_title="JAV", is_jav=True)
+        store.update_settings({"hide_jav": True})
+        hist_safe = client.get("/api/v1/movies/scrape-history").json()["items"]
+        assert len(hist_safe) == 3
+        assert all(h["query"] != "SSIS-888" for h in hist_safe)
+
+        stats = client.get("/api/v1/movies/scrape-cache/stats").json()
+        assert stats["total_cache_entries"] >= 1
+        assert stats["total_cache_hits"] >= 1
+        assert stats["history_count"] >= 4
+
+        cleared = client.delete("/api/v1/movies/scrape-cache").json()
+        assert cleared["deleted_rows"] >= 1
+
+    # Verify media_cache local asset reuse avoids repeat HTTP downloads
+    dl_calls = {"count": 0}
+    fake_jpg = b"\xff\xd8\xff" + b"A" * 2048
+
+    class _FakeImgResp:
+        status_code = 200
+        content = fake_jpg
+
+    class _FakeImgClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def get(self, url, headers=None):
+            dl_calls["count"] += 1
+            return _FakeImgResp()
+
+    monkeypatch.setattr(scraper_and_subs.httpx, "Client", _FakeImgClient)
+    cfg = scraper_and_subs.ScraperConfig(asset_cache_dir=str(mstore.media_cache_dir))
+    dst1 = tmp_path / "p1.jpg"
+    dst2 = tmp_path / "p2.jpg"
+    assert scraper_and_subs._http_download("https://img.example.test/p.jpg", dst1, config=cfg, cache_subdir="posters") is True
+    assert scraper_and_subs._http_download("https://img.example.test/p.jpg", dst2, config=cfg, cache_subdir="posters") is True
+    assert dl_calls["count"] == 1
+    assert dst1.read_bytes() == fake_jpg and dst2.read_bytes() == fake_jpg
+
+
+def test_full_library_duplicates_resolve_all(tmp_path: Path):
+    pic_dir = tmp_path / "pics"
+    pic_dir.mkdir(parents=True)
+    # Create 3 exact duplicate groups (each with 2-3 identical images -> 4 redundant total)
+    for idx, color in enumerate([(10, 20, 30), (100, 150, 200), (220, 50, 80)]):
+        base = pic_dir / f"IMG_{idx:03d}.jpg"
+        Image.new("RGB", (180 + idx * 10, 120), color).save(base, format="JPEG", quality=92)
+        raw = base.read_bytes()
+        (pic_dir / f"IMG_{idx:03d} (1).jpg").write_bytes(raw)
+        if idx == 0:
+            (pic_dir / f"IMG_{idx:03d}_副本.jpg").write_bytes(raw)
+
+    store = AlbumStore(tmp_path / "data")
+    store.add_library(label="Pics", root_path=str(pic_dir), source_kind="camera")
+    store.rescan_libraries(import_trim_metadata=False, probe_exif_for_new=False)
+    store.scan_duplicate_hashes(batch_size=500)
+
+    app = create_album_app(store, auto_scan_on_startup=False)
+    with TestClient(app) as client:
+        before = client.get("/api/v1/duplicates/summary").json()
+        assert before["exact_group_count"] == 3
+        assert before["total_reclaimable_photos"] == 4
+
+        # Resolve ALL duplicates across the full DB in one request (without paging/selecting!)
+        res = client.post(
+            "/api/v1/duplicates/resolve-all",
+            json={"kind": "all", "permanent": False, "delete_paired_raw": True, "background": False},
+        ).json()
+        assert res["queued"] is False
+        assert res["target_count"] == 4
+        assert res["group_count"] == 3
+        assert res["summary"]["total_reclaimable_photos"] == 0
+        # All 3 clean originals must survive untouched
+        remaining = client.get("/api/v1/albums/all/photos").json()["photos"]
+        assert sorted(p["file_name"] for p in remaining) == ["IMG_000.jpg", "IMG_001.jpg", "IMG_002.jpg"]
+
+
+def test_download_race_failover_winner_cancel_and_safe_movie_replacement(tmp_path: Path):
+    mv_dir = tmp_path / "movies"
+    mfolder = mv_dir / "Iron Man (2008)"
+    mfolder.mkdir(parents=True)
+    old_vid = mfolder / "Iron.Man.2008.720p.mkv"
+    old_vid.write_bytes(b"OLD_LOW_QUALITY_DATA" * 32)
+    (mfolder / "movie.nfo").write_text("<movie><title>钢铁侠</title><year>2008</year><rating>7.9</rating></movie>", encoding="utf-8")
+    (mfolder / "poster.jpg").write_bytes(b"\xff\xd8\xff" + b"P" * 2048)
+
+    store = AlbumStore(tmp_path / "data")
+    app = create_album_app(store, auto_scan_on_startup=False)
+    mstore: MovieStore = app.state.movie_store
+    mstore.add_library("电影", str(mv_dir), "movie")
+    mstore.rescan()
+
+    mid = mstore.list_movies()["movies"][0]["movie_id"]
+    mstore.set_user_marks(mid, liked=True, user_rating=9.5)
+    mstore.save_watch_progress(mid, video_path=str(old_vid), position_sec=420.0, duration_sec=7560.0)
+
+    # Start a 2-source concurrent race with 3 candidates targeting `mid` for replacement
+    pushed: list[tuple[str, str]] = []
+    cancelled: list[str] = []
+    gid_seq = {"n": 0}
+
+    def _fake_push(cand, save_dir):
+        gid_seq["n"] += 1
+        gid = f"gid_{gid_seq['n']}"
+        pushed.append((gid, cand["title"]))
+        return True, gid, ""
+
+    def _fake_cancel(gid):
+        cancelled.append(gid)
+
+    staging_root = tmp_path / "staging"
+    race = mstore.create_download_race(
+        {
+            "title": "钢铁侠",
+            "target_movie_id": mid,
+            "replace_mode": "manual",
+            "save_dir": str(staging_root),
+            "concurrency": 2,
+            "min_speed_kbps": 150.0,
+            "stall_timeout_sec": 60,
+            "auto_cancel_others": True,
+            "candidates": [
+                {"title": "Iron.Man.2008.SlowSource.mkv", "magnet": "magnet:?xt=urn:btih:111", "size": "12 GB"},
+                {"title": "Iron.Man.2008.2160p.HDR.Atmos.mkv", "magnet": "magnet:?xt=urn:btih:222", "size": "24 GB"},
+                {"title": "Iron.Man.2008.BackupSource.mkv", "magnet": "magnet:?xt=urn:btih:333", "size": "18 GB"},
+            ],
+        },
+        push_fn=_fake_push,
+    )
+    assert race["status"] == "racing"
+    assert len(race["active_tasks"]) == 2
+    assert [p[0] for p in pushed] == ["gid_1", "gid_2"]
+
+    # Tick 1: After 120s, gid_1 is stalled at 10 KB/s (< 150 KB/s), gid_2 is fast at 5 MB/s -> gid_1 auto-switches to backup #3 (gid_3)!
+    t_base = mstore._parse_iso_ts(race["created_at"])
+    mstore.tick_download_races(
+        live_tasks_override=[
+            {"gid": "gid_1", "status": "active", "progress": 1.2, "download_speed": 10 * 1024, "speed_str": "10 KB/s", "size_done": "100 MB", "size_total": "12 GB"},
+            {"gid": "gid_2", "status": "active", "progress": 45.0, "download_speed": 5 * 1024 * 1024, "speed_str": "5 MB/s", "size_done": "10 GB", "size_total": "24 GB"},
+        ],
+        push_fn=_fake_push,
+        cancel_fn=_fake_cancel,
+        now_ts=t_base + 120.0,
+    )
+    assert "gid_1" in cancelled
+    assert len(pushed) == 3 and pushed[2][0] == "gid_3"
+    r_mid = mstore.get_download_race(race["race_id"])
+    assert r_mid["active_tasks"][0]["status"] == "switched_slow"
+    assert r_mid["active_tasks"][2]["gid"] == "gid_3"
+
+    # Tick 2: gid_2 finishes with a real 4K HDR Atmos file -> auto-cancels gid_3 & marks ready_to_replace!
+    new_dir = staging_root / f"{race['race_id']}_s1"
+    new_dir.mkdir(parents=True, exist_ok=True)
+    new_vid = new_dir / "Iron.Man.2008.2160p.HDR.Atmos.mkv"
+    new_vid.write_bytes(b"NEW_4K_HDR_ATMOS_DATA" * 64)
+
+    mstore.tick_download_races(
+        live_tasks_override=[
+            {"gid": "gid_2", "status": "complete", "progress": 100.0, "download_speed": 0, "speed_str": "0 B/s", "files": [str(new_vid)], "dir": str(new_dir)},
+            {"gid": "gid_3", "status": "active", "progress": 18.0, "download_speed": 1024 * 1024, "speed_str": "1 MB/s"},
+        ],
+        push_fn=_fake_push,
+        cancel_fn=_fake_cancel,
+        now_ts=t_base + 240.0,
+    )
+    assert "gid_3" in cancelled
+    r_ready = mstore.get_download_race(race["race_id"])
+    assert r_ready["status"] == "ready_to_replace"
+    assert r_ready["winner_gid"] == "gid_2"
+
+    # Apply replacement: old video moves safely into replaced_backup/, new 4K video replaces it, metadata & watch history preserved!
+    rep = mstore.apply_race_replacement(race["race_id"])
+    assert rep["ok"] is True
+    assert not old_vid.exists()
+    bak_dir = Path(rep["backup_dir"])
+    assert (bak_dir / old_vid.name).is_file()
+    assert (mfolder / new_vid.name).is_file()
+    assert (mfolder / "movie.nfo").is_file()
+    assert (mfolder / "poster.jpg").is_file()
+
+    updated = rep["movie"]
+    assert updated["title"] == "钢铁侠"
+    assert updated["liked"] is True
+    assert updated["user_rating"] == 9.5
+    assert updated["resolution_tier"] == "4K"
+    assert updated["watch"]["position_sec"] == 420.0
+    assert updated["watch"]["video_path"] == str(mfolder / new_vid.name)
+    assert mstore.get_download_race(race["race_id"])["status"] == "replaced"
+
+
+
 
 

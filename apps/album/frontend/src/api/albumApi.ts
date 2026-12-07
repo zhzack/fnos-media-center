@@ -92,6 +92,28 @@ export const albumApi = {
       delete_paired_raw: deletePairedRaw,
     }),
 
+  resolveAllDuplicates: (
+    kind: 'all' | 'exact' | 'name_copy' = 'all',
+    permanent: boolean = false,
+    deletePairedRaw: boolean = true,
+    background: boolean = false
+  ) =>
+    postJson<{
+      queued: boolean;
+      task?: any;
+      target_count: number;
+      group_count: number;
+      reclaimable_bytes: number;
+      result?: any;
+      summary?: DuplicateSummary;
+      stats?: Stats;
+    }>('/api/v1/duplicates/resolve-all', {
+      kind,
+      permanent,
+      delete_paired_raw: deletePairedRaw,
+      background,
+    }),
+
   getArtifacts: (kind: string = '', query: string = '', sourcePhotoId?: number) => {
     let url = `/api/v1/artifacts?artifact_kind=${encodeURIComponent(kind)}&query=${encodeURIComponent(query)}`;
     if (sourcePhotoId !== undefined) {

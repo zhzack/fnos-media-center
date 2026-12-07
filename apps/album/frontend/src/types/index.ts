@@ -487,6 +487,81 @@ export interface MovieCandidate {
   fanart_url: string;
   actors?: string[];
   genres?: string[];
+  match_score?: number;
+  match_confidence?: 'high' | 'medium' | 'low' | string;
+}
+
+export interface ScrapeHistoryItem {
+  history_id: number;
+  movie_id?: number | null;
+  folder_path: string;
+  query: string;
+  year: string;
+  source: string;
+  action: string;
+  matched_title: string;
+  matched_source: string;
+  matched_source_id: string;
+  candidate_count: number;
+  candidates: MovieCandidate[];
+  created_at: string;
+}
+
+export interface ScrapeCacheStats {
+  total_cache_entries: number;
+  total_cache_hits: number;
+  by_kind: Record<string, { entries: number; hits: number }>;
+  history_count: number;
+  race_count: number;
+  media_cache: { path: string; file_count: number; total_bytes: number };
+  replaced_backup: { path: string; file_count: number; total_bytes: number };
+}
+
+export interface DownloadRaceTask {
+  gid: string;
+  candidate_index: number;
+  title: string;
+  magnet?: string;
+  size?: string;
+  seeders?: number;
+  resolution?: string;
+  source?: string;
+  save_dir?: string;
+  status: string;
+  progress: number;
+  speed_kbps: number;
+  speed_str: string;
+  size_done: string;
+  size_total: string;
+  started_at: string;
+  last_fast_at: string;
+  completed_path?: string;
+  fail_reason?: string;
+}
+
+export interface DownloadRaceItem {
+  race_id: string;
+  title: string;
+  original_title: string;
+  poster_url: string;
+  year: string;
+  media_type: string;
+  category: string;
+  target_movie_id?: number | null;
+  replace_mode: 'none' | 'manual' | 'auto' | string;
+  concurrency: number;
+  min_speed_kbps: number;
+  stall_timeout_sec: number;
+  auto_cancel_others: boolean;
+  status: 'racing' | 'ready_to_replace' | 'completed' | 'replaced' | 'cancelled' | 'failed' | string;
+  winner_gid: string;
+  winner_path: string;
+  backup_dir: string;
+  candidates: any[];
+  active_tasks: DownloadRaceTask[];
+  logs: string[];
+  created_at: string;
+  updated_at: string;
 }
 
 export interface ComputeNode {

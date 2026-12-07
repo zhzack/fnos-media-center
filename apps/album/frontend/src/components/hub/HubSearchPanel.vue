@@ -204,6 +204,55 @@ async function handleSmartAutoDownload() {
   }
 }
 
+async function handleStartMultiSourceRace() {
+  const q = query.value.trim();
+  if (!results.value.length && !q) {
+    showToast('请先搜索或输入想要多源竞速下载的片名', 'warn');
+    return;
+  }
+  smartDownloading.value = true;
+  try {
+    if (!results.value.length) {
+      await handleSearch();
+    }
+    const chosen = selectedItems.value.length ? selectedItems.value : results.value;
+    const pool = selectedItems.value.length
+      ? [...selectedItems.value, ...results.value.filter((_, idx) => !selectedIndices.value.has(idx))]
+      : [...results.value];
+    if (!pool.length) {
+      showToast('暂无可启动多源竞速的有效磁力/种子', 'warn');
+      return;
+    }
+    const posterUrl = movieMeta.value?.poster ? `https://image.tmdb.org/t/p/w500${movieMeta.value.poster}` : '';
+    const conc = Math.min(Math.max(2, selectedItems.value.length || 2), Math.min(3, pool.length));
+    await movieApi.startDownloadRace({
+      title: movieMeta.value?.title || q || chosen[0].title,
+      original_title: movieMeta.value?.original_title || '',
+      poster_url: posterUrl,
+      year: movieMeta.value?.year || '',
+      media_type: resultType.value === 'jav' ? 'jav' : 'movie',
+      category: resultType.value === 'jav' && !props.hideJav ? 'jav' : 'movie',
+      save_dir: props.selectedDir || '',
+      replace_mode: 'none',
+      concurrency: conc,
+      min_speed_kbps: 150,
+      stall_timeout_sec: 90,
+      auto_cancel_others: true,
+      candidates: pool.slice(0, 12),
+    });
+    showToast(
+      `🏁 已启动 ${conc} 源并发竞速下载（共 ${Math.min(12, pool.length)} 条备用源），低速自动切换，首个完成后自动删其余慢任务！`,
+      'ok',
+      4500
+    );
+    emit('refresh-tasks');
+  } catch (err: any) {
+    showToast('启动多源竞速失败: ' + err.message, 'error');
+  } finally {
+    smartDownloading.value = false;
+  }
+}
+
 async function handleDownload(item: any) {
   try {
     const res = await api.hubDownload({
@@ -404,6 +453,15 @@ function copySelectedMagnets() {
         >
           {{ smartDownloading ? '⏳ 优选下载中...' : '⚡ 智能找源一键下' }}
         </button>
+        <button
+          class="btn-sm"
+          style="background: rgba(56, 189, 248, 0.2); border-color: rgba(56, 189, 248, 0.5); color: #7dd3fc;"
+          :disabled="searching || smartDownloading"
+          title="同时保留 2 个以上不同片源并发竞速，低速自动切换备用源，首个完成后自动删除其余慢速任务"
+          @click="handleStartMultiSourceRace"
+        >
+          🏁 多源竞速下
+        </button>
       </div>
 
       <!-- 最近搜索与已查片源记录（点击秒恢复，无需重搜） -->
@@ -545,6 +603,15 @@ function copySelectedMagnets() {
           </button>
           <button class="btn-sm" :disabled="batchBusy || !selectedIndices.size" @click="handleBatchDownload">
             ⬇️ 批量下 Aria2
+          </button>
+          <button
+            class="btn-sm"
+            style="border-color: rgba(56, 189, 248, 0.5); color: #7dd3fc;"
+            :disabled="smartDownloading || !results.length"
+            title="将勾选的多个片源同时并发竞速下载（其余作备用），低速自动切换，首个完成后自动取消其他任务"
+            @click="handleStartMultiSourceRace"
+          >
+            🏁 竞速并发下 ({{ Math.min(3, Math.max(2, selectedIndices.size || 2)) }} 源)
           </button>
           <button class="btn-sm" :disabled="batchBusy || !selectedIndices.size" @click="handlePushQb(selectedItems)">
             📤 批量推 qBittorrent

@@ -165,6 +165,36 @@ class MovieDownloadTrackReq(BaseModel):
     size_total: str = ""
 
 
+class DownloadRaceCreateReq(BaseModel):
+    title: str
+    original_title: str = ""
+    poster_url: str = ""
+    year: str = ""
+    media_type: str = "movie"
+    category: str = "movie"
+    save_dir: str = ""
+    target_movie_id: int | None = None
+    replace_mode: str = "none"  # "none" | "manual" | "auto"
+    concurrency: int = 2
+    min_speed_kbps: float = 150.0
+    stall_timeout_sec: int = 90
+    auto_cancel_others: bool = True
+    candidates: list[dict[str, Any]] = []
+
+
+class RaceKeepWinnerReq(BaseModel):
+    gid: str
+    cancel_others: bool = True
+
+
+class RaceSwitchSourceReq(BaseModel):
+    gid: str
+
+
+class RaceApplyReplacementReq(BaseModel):
+    gid: str = ""
+
+
 def stream_file_with_range(file_path: Path, media_type: str, request: Request) -> Response:
     """Serve a media file with full HTTP 206 Range support for smooth seeking."""
     file_size = file_path.stat().st_size
@@ -226,6 +256,52 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
 
     def _hide_jav() -> bool:
         return bool(store.get_settings().get("hide_jav", False))
+
+    def _scraper_config() -> ScraperConfig:
+        return ScraperConfig.from_settings(
+            store.get_settings(),
+            asset_cache_dir=str(movie_store.media_cache_dir),
+        )
+
+    configure_scraper(asset_cache_dir=str(movie_store.media_cache_dir))
+
+    def _search_candidates_cached(
+        q: str,
+        *,
+        year: str = "",
+        source: str = "auto",
+        media_hint: str = "",
+        year_hint: str = "",
+        episode_count: int = 1,
+        refresh: bool = False,
+        config: ScraperConfig | None = None,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        cfg = config or _scraper_config()
+        q_clean = q.strip()
+        ep_bucket = "multi" if int(episode_count or 1) > 1 else "single"
+        cache_key = f"{source.strip().lower()}:{q_clean.lower()}:{year.strip()}:{media_hint.strip().lower()}:{ep_bucket}:{int(cfg.hide_jav)}"
+        if not refresh:
+            cached = movie_store.get_scrape_cache("candidates", cache_key, max_age_sec=7 * 86400)
+            if isinstance(cached, list) and cached:
+                return cached, True
+        items = search_network_candidates(
+            q_clean,
+            year=year.strip(),
+            source=source,
+            media_hint=media_hint,
+            year_hint=year_hint,
+            episode_count=episode_count,
+            config=cfg,
+        )
+        if items:
+            movie_store.set_scrape_cache(
+                "candidates",
+                cache_key,
+                items,
+                query_norm=q_clean.lower(),
+                source=source,
+            )
+        return items, False
 
     def _get_visible_movie(movie_id: int) -> dict[str, Any]:
         m = movie_store.get_movie(movie_id)
@@ -431,6 +507,91 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
     def remove_movie_download(dl_id: str = "") -> dict[str, Any]:
         return {"items": movie_store.remove_movie_download(dl_id)}
 
+    def _hub_base_url() -> str:
+        cfg = store.get_settings()
+        return str(cfg.get("media_hub_url") or os.environ.get("SPATIAL_MEDIA_HUB_URL", "") or "http://127.0.0.1:8090").strip()
+
+    @app.get("/api/v1/movies/downloads/races")
+    def list_download_races(include_finished: bool = True) -> dict[str, Any]:
+        return {
+            "items": movie_store.list_download_races(
+                exclude_jav=_hide_jav(),
+                include_finished=include_finished,
+                hub_base_url=_hub_base_url(),
+            )
+        }
+
+    @app.post("/api/v1/movies/downloads/race")
+    def start_download_race(req: DownloadRaceCreateReq) -> dict[str, Any]:
+        if _hide_jav() and str(req.category or "").lower() == "jav":
+            raise HTTPException(status_code=403, detail="当前已开启隐藏 JAV 内容")
+        if req.target_movie_id is not None:
+            _get_visible_movie(req.target_movie_id)
+        try:
+            race = movie_store.create_download_race(req.model_dump(), hub_base_url=_hub_base_url())
+            return {"ok": True, "race": race}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @app.post("/api/v1/movies/downloads/races/{race_id}/keep-winner")
+    def keep_download_race_winner(race_id: str, req: RaceKeepWinnerReq) -> dict[str, Any]:
+        try:
+            race = movie_store.keep_race_winner(
+                race_id,
+                req.gid,
+                cancel_others=req.cancel_others,
+                hub_base_url=_hub_base_url(),
+            )
+            return {"ok": True, "race": race}
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/v1/movies/downloads/races/{race_id}/switch-source")
+    def switch_download_race_source(race_id: str, req: RaceSwitchSourceReq) -> dict[str, Any]:
+        try:
+            race = movie_store.switch_race_source(race_id, req.gid, hub_base_url=_hub_base_url())
+            return {"ok": True, "race": race}
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @app.post("/api/v1/movies/downloads/races/{race_id}/apply-replacement")
+    def apply_download_race_replacement(race_id: str, req: RaceApplyReplacementReq) -> dict[str, Any]:
+        try:
+            return movie_store.apply_race_replacement(race_id, gid=req.gid)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/v1/movies/downloads/races/{race_id}")
+    def cancel_download_race(race_id: str, delete_tasks: bool = True) -> dict[str, Any]:
+        ok = movie_store.cancel_download_race(race_id, delete_tasks=delete_tasks, hub_base_url=_hub_base_url())
+        if not ok:
+            raise HTTPException(status_code=404, detail="竞速任务不存在")
+        return {"ok": True, "race_id": race_id}
+
+    # Lightweight background monitor for active download races (zero work when no race is running)
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        import threading as _threading
+        import time as _time
+
+        def _race_monitor_loop() -> None:
+            while True:
+                _time.sleep(12.0)
+                try:
+                    if movie_store.has_active_download_races():
+                        movie_store.tick_download_races(hub_base_url=_hub_base_url())
+                except Exception:
+                    pass
+
+        _threading.Thread(target=_race_monitor_loop, daemon=True, name="download-race-monitor").start()
+
     @app.post("/api/v1/movies/downloads/complete-sync")
     def complete_sync_downloads() -> dict[str, Any]:
         """Rescan libraries after download completion, auto-scrape matching new items, and clear done cards."""
@@ -534,10 +695,11 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
     def discover_movies(
         kind: str = Query(default="trending"),
         page: int = Query(default=1, ge=1, le=10),
+        refresh: bool = Query(default=False),
     ) -> dict[str, Any]:
-        scraper_cfg = ScraperConfig.from_settings(store.get_settings())
+        scraper_cfg = _scraper_config()
         tmdb_cli = TmdbClient(scraper_cfg.tmdb_api_key, proxy=scraper_cfg.http_proxy or None) if scraper_cfg.tmdb_api_key else None
-        return movie_store.get_discover_feed(kind=kind, page=page, exclude_jav=_hide_jav(), tmdb_client=tmdb_cli)
+        return movie_store.get_discover_feed(kind=kind, page=page, exclude_jav=_hide_jav(), tmdb_client=tmdb_cli, refresh=refresh)
 
     @app.get("/api/v1/movies/watchlist")
     def get_movie_watchlist() -> dict[str, Any]:
@@ -558,10 +720,39 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
         return {"items": movie_store.remove_watchlist_item(item_id)}
 
     @app.get("/api/v1/movies/collection-missing")
-    def get_collection_missing_parts(name: str = Query(min_length=1)) -> dict[str, Any]:
-        scraper_cfg = ScraperConfig.from_settings(store.get_settings())
+    def get_collection_missing_parts(
+        name: str = Query(min_length=1),
+        refresh: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        scraper_cfg = _scraper_config()
         tmdb_cli = TmdbClient(scraper_cfg.tmdb_api_key, proxy=scraper_cfg.http_proxy or None) if scraper_cfg.tmdb_api_key else None
-        return movie_store.get_collection_missing(name, exclude_jav=_hide_jav(), tmdb_client=tmdb_cli)
+        return movie_store.get_collection_missing(name, exclude_jav=_hide_jav(), tmdb_client=tmdb_cli, refresh=refresh)
+
+    @app.get("/api/v1/movies/scrape-history")
+    def get_movie_scrape_history(
+        movie_id: int | None = Query(default=None),
+        query: str = Query(default=""),
+        limit: int = Query(default=40, ge=1, le=200),
+    ) -> dict[str, Any]:
+        return {
+            "items": movie_store.list_scrape_history(
+                movie_id=movie_id,
+                query=query,
+                exclude_jav=_hide_jav(),
+                limit=limit,
+            )
+        }
+
+    @app.get("/api/v1/movies/scrape-cache/stats")
+    def get_scrape_cache_stats() -> dict[str, Any]:
+        return movie_store.get_scrape_cache_stats()
+
+    @app.delete("/api/v1/movies/scrape-cache")
+    def clear_scrape_cache(
+        cache_kind: str = Query(default=""),
+        clear_assets: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        return movie_store.clear_scrape_cache(cache_kind=cache_kind, clear_assets=clear_assets)
 
     @app.post("/api/v1/movies/merge")
     def merge_movie_folders(req: MovieMergeReq) -> dict[str, Any]:
@@ -714,12 +905,16 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
         return {"ok": True, "movie_id": movie_id, "skip_intro_sec": sec}
 
     @app.get("/api/v1/movies/{movie_id}/episode-meta")
-    def get_movie_episode_meta(movie_id: int, season: int = Query(default=1, ge=0)) -> dict[str, Any]:
+    def get_movie_episode_meta(
+        movie_id: int,
+        season: int = Query(default=1, ge=0),
+        refresh: bool = Query(default=False),
+    ) -> dict[str, Any]:
         _get_visible_movie(movie_id)
-        scraper_cfg = ScraperConfig.from_settings(store.get_settings())
+        scraper_cfg = _scraper_config()
         tmdb_cli = TmdbClient(scraper_cfg.tmdb_api_key, proxy=scraper_cfg.http_proxy or None) if scraper_cfg.tmdb_api_key else None
         try:
-            return movie_store.get_episode_metadata(movie_id, season=season, tmdb_client=tmdb_cli)
+            return movie_store.get_episode_metadata(movie_id, season=season, tmdb_client=tmdb_cli, refresh=refresh)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -839,22 +1034,37 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
         query: str = "",
         year: str = "",
         source: str = "auto",
+        refresh: bool = False,
     ) -> dict[str, Any]:
         movie = _get_visible_movie(movie_id)
         folder, video_path, is_root_file = _resolve_movie_folder_and_video(movie_id, 0)
         raw_hint = video_path.stem if is_root_file else folder.name
-        scraper_cfg = ScraperConfig.from_settings(store.get_settings())
+        scraper_cfg = _scraper_config()
         q = query.strip() or movie.get("title") or raw_hint or ""
-        items = search_network_candidates(
+        items, from_cache = _search_candidates_cached(
             q,
             year=year.strip(),
             source=source,
             media_hint=movie.get("category") or "",
             year_hint="" if movie.get("has_nfo") else (movie.get("year") or ""),
             episode_count=int(movie.get("episode_count") or 1),
+            refresh=refresh,
             config=scraper_cfg,
         )
-        return {"query": q, "source": source, "items": items}
+        movie_store.record_scrape_history(
+            movie_id=movie_id,
+            folder_path=str(movie.get("folder_path") or ""),
+            query=q,
+            year=year.strip(),
+            source=source,
+            action="search_cache" if from_cache else "search",
+            matched_title=str(items[0].get("title") or "") if items else "",
+            matched_source=str(items[0].get("source") or "") if items else "",
+            matched_source_id=str(items[0].get("source_id") or "") if items else "",
+            candidates=items,
+            is_jav=(str(movie.get("category") or "").lower() == "jav" or source in ("jav", "javinfo")),
+        )
+        return {"query": q, "source": source, "items": items, "from_cache": from_cache}
 
     @app.post("/api/v1/movies/{movie_id}/scrape")
     def scrape_single_movie(movie_id: int, req: MovieScrapeReq) -> dict[str, Any]:
@@ -863,14 +1073,14 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
         prev_nfo = str(raw_row["nfo_path"] or "") if raw_row else ""
         folder, video_path, is_root_file = _resolve_movie_folder_and_video(movie_id, 0)
         raw_hint = video_path.stem if is_root_file else folder.name
-        scraper_cfg = ScraperConfig.from_settings(store.get_settings())
+        scraper_cfg = _scraper_config()
 
         candidate = req.candidate
+        used_query = req.query.strip() or (raw_hint if movie.get("has_nfo") and raw_hint else (movie.get("title") or raw_hint))
         if req.mode != "apply" or not candidate:
             # Prefer clean original folder/filename when item wasn't scraped yet or when re-auto-scraping
-            q = req.query.strip() or (raw_hint if movie.get("has_nfo") and raw_hint else (movie.get("title") or raw_hint))
-            cands = search_network_candidates(
-                q,
+            cands, _ = _search_candidates_cached(
+                used_query,
                 year=req.year.strip(),
                 source=req.source,
                 media_hint=movie.get("category") or "",
@@ -878,8 +1088,8 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
                 episode_count=int(movie.get("episode_count") or 1),
                 config=scraper_cfg,
             )
-            if not cands and movie.get("title") and q != movie.get("title"):
-                cands = search_network_candidates(
+            if not cands and movie.get("title") and used_query != movie.get("title"):
+                cands, _ = _search_candidates_cached(
                     str(movie.get("title")),
                     year=req.year.strip(),
                     source=req.source,
@@ -888,7 +1098,7 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
                     config=scraper_cfg,
                 )
             if not cands:
-                raise HTTPException(status_code=404, detail=f"未从网络匹配到「{q}」的刮削结果，可尝试手动搜索更精确的关键词或番号")
+                raise HTTPException(status_code=404, detail=f"未从网络匹配到「{used_query}」的刮削结果，可尝试手动搜索更精确的关键词或番号")
             candidate = cands[0]
 
         meta = apply_candidate_to_folder(
@@ -900,6 +1110,19 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
             config=scraper_cfg,
         )
         updated = movie_store.update_movie_metadata(movie_id, meta)
+        movie_store.record_scrape_history(
+            movie_id=movie_id,
+            folder_path=str(movie.get("folder_path") or ""),
+            query=used_query or str(candidate.get("title") or ""),
+            year=str(candidate.get("year") or req.year or ""),
+            source=str(candidate.get("source") or req.source or "auto"),
+            action="apply" if req.mode == "apply" else "auto_scrape",
+            matched_title=str(meta.get("title") or ""),
+            matched_source=str(candidate.get("source") or ""),
+            matched_source_id=str(candidate.get("source_id") or ""),
+            candidates=[candidate],
+            is_jav=(str(movie.get("category") or "").lower() == "jav" or str(candidate.get("media_type") or "").lower() == "jav"),
+        )
         return {"ok": True, "movie": updated}
 
     @app.post("/api/v1/movies/{movie_id}/category")
@@ -1054,7 +1277,7 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
             target_ids = [m["movie_id"] for m in res_m.get("movies", [])]
 
         def run_job(ctx):
-            scraper_cfg = ScraperConfig.from_settings(store.get_settings())
+            scraper_cfg = _scraper_config()
             ok_cnt = 0
             missed: list[str] = []
             tot = len(target_ids)
@@ -1070,7 +1293,7 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
                     folder, vp, is_root = _resolve_movie_folder_and_video(mid, 0)
                     raw_row = movie_store.get_raw_movie_row(mid)
                     prev_nfo = str(raw_row["nfo_path"] or "") if raw_row else ""
-                    cands = search_network_candidates(
+                    cands, from_cache = _search_candidates_cached(
                         q,
                         source="auto",
                         media_hint=movie.get("category") or "",
@@ -1081,7 +1304,7 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
                     if not cands:
                         raw_hint = vp.stem if is_root else folder.name
                         if raw_hint and raw_hint != q:
-                            cands = search_network_candidates(
+                            cands, from_cache = _search_candidates_cached(
                                 raw_hint,
                                 source="auto",
                                 media_hint=movie.get("category") or "",
@@ -1094,8 +1317,21 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
                         continue
                     meta = apply_candidate_to_folder(folder, vp, cands[0], is_root_file=is_root, previous_nfo=prev_nfo, config=scraper_cfg)
                     movie_store.update_movie_metadata(mid, meta)
+                    movie_store.record_scrape_history(
+                        movie_id=mid,
+                        folder_path=str(movie.get("folder_path") or ""),
+                        query=q,
+                        year=str(cands[0].get("year") or ""),
+                        source=str(cands[0].get("source") or "auto"),
+                        action="batch_scrape",
+                        matched_title=str(meta.get("title") or ""),
+                        matched_source=str(cands[0].get("source") or ""),
+                        matched_source_id=str(cands[0].get("source_id") or ""),
+                        candidates=[cands[0]],
+                        is_jav=(str(movie.get("category") or "").lower() == "jav"),
+                    )
                     ok_cnt += 1
-                    ctx.log(f"✅ {q} -> {meta.get('title')} ({cands[0].get('source')})")
+                    ctx.log(f"✅ {q} -> {meta.get('title')} ({cands[0].get('source')}{' · 缓存' if from_cache else ''})")
                 except Exception as exc:
                     missed.append(f"{q}: {exc}")
                     ctx.log(f"⚠️ 错误 {q}: {exc}")

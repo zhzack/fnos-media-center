@@ -49,16 +49,17 @@ SUB_EXTS = {".vtt", ".srt", ".ass", ".ssa"}
 
 @dataclass
 class ScraperConfig:
-    """Explicit runtime configuration for network scrapers (keys, proxy, endpoints)."""
+    """Explicit runtime configuration for network scrapers (keys, proxy, endpoints, asset cache)."""
 
     http_proxy: str = ""
     tmdb_api_key: str = ""
     javinfo_api_key: str = ""
     javinfo_api_base: str = "https://api.javinfo.dev"
     hide_jav: bool = False
+    asset_cache_dir: str = ""
 
     @classmethod
-    def from_settings(cls, settings: dict[str, Any] | None = None) -> "ScraperConfig":
+    def from_settings(cls, settings: dict[str, Any] | None = None, *, asset_cache_dir: str = "") -> "ScraperConfig":
         cfg = settings or {}
         proxy = cfg.get("http_proxy")
         tmdb_key = cfg.get("tmdb_api_key")
@@ -69,6 +70,7 @@ class ScraperConfig:
             javinfo_api_key=str(jav_key if jav_key is not None else os.environ.get("JAVINFO_API_KEY", "")).strip(),
             javinfo_api_base=os.environ.get("JAVINFO_API_BASE", "https://api.javinfo.dev").strip() or "https://api.javinfo.dev",
             hide_jav=bool(cfg.get("hide_jav", False)),
+            asset_cache_dir=str(asset_cache_dir or cfg.get("asset_cache_dir") or _DEFAULT_CONFIG.asset_cache_dir if "_DEFAULT_CONFIG" in globals() else asset_cache_dir).strip(),
         )
 
 
@@ -85,6 +87,7 @@ def configure_scraper(
     tmdb_api_key: str | None = None,
     javinfo_api_key: str | None = None,
     hide_jav: bool | None = None,
+    asset_cache_dir: str | None = None,
 ) -> ScraperConfig:
     if http_proxy is not None:
         _DEFAULT_CONFIG.http_proxy = http_proxy.strip()
@@ -94,6 +97,8 @@ def configure_scraper(
         _DEFAULT_CONFIG.javinfo_api_key = javinfo_api_key.strip()
     if hide_jav is not None:
         _DEFAULT_CONFIG.hide_jav = bool(hide_jav)
+    if asset_cache_dir is not None:
+        _DEFAULT_CONFIG.asset_cache_dir = asset_cache_dir.strip()
     return _DEFAULT_CONFIG
 
 
@@ -386,10 +391,32 @@ def _http_get_json(
     return None
 
 
-def _http_download(url: str, dst: Path, *, config: ScraperConfig | None = None) -> bool:
+def _http_download(
+    url: str,
+    dst: Path,
+    *,
+    config: ScraperConfig | None = None,
+    cache_subdir: str = "posters",
+) -> bool:
     if not url:
         return False
     cfg = _resolve_config(config)
+    cache_file: Path | None = None
+    if cfg.asset_cache_dir:
+        try:
+            url_clean = url.split("?", 1)[0].lower()
+            ext = ".png" if url_clean.endswith(".png") else (".webp" if url_clean.endswith(".webp") else ".jpg")
+            cdir = Path(cfg.asset_cache_dir) / (cache_subdir or "posters")
+            cdir.mkdir(parents=True, exist_ok=True)
+            cache_file = cdir / f"{hashlib.sha1(url.encode('utf-8')).hexdigest()}{ext}"
+            if cache_file.is_file() and cache_file.stat().st_size > 1024:
+                cached_bytes = cache_file.read_bytes()
+                if not (dst.is_file() and hashlib.sha1(dst.read_bytes()).digest() == hashlib.sha1(cached_bytes).digest()):
+                    dst.write_bytes(cached_bytes)
+                return True
+        except OSError:
+            cache_file = None
+
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0 Safari/537.36"}
     proxies = (cfg.http_proxy, None) if cfg.http_proxy else (None,)
     for proxy in proxies:
@@ -397,6 +424,13 @@ def _http_download(url: str, dst: Path, *, config: ScraperConfig | None = None) 
             with httpx.Client(timeout=15.0, proxy=proxy, follow_redirects=True) as cli:
                 r = cli.get(url, headers=headers)
                 if r.status_code == 200 and len(r.content) > 1024:
+                    if cache_file is not None:
+                        try:
+                            tmp = cache_file.with_suffix(cache_file.suffix + ".tmp")
+                            tmp.write_bytes(r.content)
+                            tmp.replace(cache_file)
+                        except OSError:
+                            pass
                     if dst.is_file() and hashlib.sha1(dst.read_bytes()).digest() == hashlib.sha1(r.content).digest():
                         return True
                     dst.write_bytes(r.content)
@@ -1040,18 +1074,21 @@ def search_network_candidates(
         seen.add(key)
         unique.append(c)
 
-    unique.sort(
-        key=lambda c: score_scrape_candidate(
+    scored: list[tuple[float, dict[str, Any]]] = []
+    for c in unique:
+        sc = score_scrape_candidate(
             c,
             q_variants,
             target_year=target_year,
             media_hint=hint,
             episode_count=episode_count,
-        ),
-        reverse=True,
-    )
+        )
+        conf = "high" if sc >= 72.0 else ("medium" if sc >= 42.0 else "low")
+        scored.append((sc, {**c, "match_score": sc, "match_confidence": conf}))
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    unique = [item for _, item in scored]
     logger.info(
-        "Scrape search query=%r clean=%r year=%s hint=%s eps=%d -> %d candidates (top=%r)",
+        "Scrape search query=%r clean=%r year=%s hint=%s eps=%d -> %d candidates (top=%r score=%s)",
         raw_q,
         clean_q,
         target_year,
@@ -1059,6 +1096,7 @@ def search_network_candidates(
         episode_count,
         len(unique[:24]),
         unique[0].get("title") if unique else "",
+        unique[0].get("match_score") if unique else 0,
     )
     return unique[:24]
 
@@ -1171,7 +1209,7 @@ def apply_candidate_to_folder(
 
     poster_url = str(meta.get("poster_url") or "")
     fanart_url = str(meta.get("fanart_url") or "")
-    poster_ok = _http_download(poster_url, poster_file, config=cfg) if poster_url else False
+    poster_ok = _http_download(poster_url, poster_file, config=cfg, cache_subdir="posters") if poster_url else False
     if not poster_ok and poster_file.is_file():
         try:
             poster_file.unlink()
@@ -1184,7 +1222,7 @@ def apply_candidate_to_folder(
             fanart_file.write_bytes(fanart_bytes)
         fanart_ok = True
     elif fanart_url:
-        fanart_ok = _http_download(fanart_url, fanart_file, config=cfg)
+        fanart_ok = _http_download(fanart_url, fanart_file, config=cfg, cache_subdir="fanarts")
         if not fanart_ok and fanart_file.is_file():
             try:
                 fanart_file.unlink()
@@ -1229,7 +1267,7 @@ def apply_candidate_to_folder(
             if s_num is None or not s_url:
                 continue
             sp_file = folder / (f"season{int(s_num):02d}-poster.jpg" if int(s_num) > 0 else "season-specials-poster.jpg")
-            _http_download(s_url, sp_file, config=cfg)
+            _http_download(s_url, sp_file, config=cfg, cache_subdir="seasons")
 
     logger.info(
         "Applied scrape metadata title=%r source=%s nfo=%s poster=%s fanart=%s",

@@ -2,1520 +2,1895 @@
   "album_photos": {
     "columns": [
       {
-        "default": null,
         "name": "album_id",
+        "type": "INTEGER",
         "notnull": 1,
-        "pk": 1,
-        "type": "INTEGER"
+        "default": null,
+        "pk": 1
       },
       {
-        "default": null,
         "name": "photo_id",
+        "type": "INTEGER",
         "notnull": 1,
-        "pk": 2,
-        "type": "INTEGER"
+        "default": null,
+        "pk": 2
       },
       {
-        "default": null,
         "name": "added_at",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
+      }
+    ],
+    "indexes": [
+      {
+        "name": "idx_alb_ap_album",
+        "unique": 0,
+        "columns": [
+          "album_id"
+        ]
+      },
+      {
+        "name": "sqlite_autoindex_album_photos_1",
+        "unique": 1,
+        "columns": [
+          "album_id",
+          "photo_id"
+        ]
       }
     ],
     "foreign_keys": [
       {
         "from": "album_id",
-        "on_delete": "CASCADE",
         "table": "albums",
-        "to": "album_id"
+        "to": "album_id",
+        "on_delete": "CASCADE"
       },
       {
         "from": "photo_id",
-        "on_delete": "CASCADE",
         "table": "photos",
-        "to": "photo_id"
-      }
-    ],
-    "indexes": [
-      {
-        "columns": [
-          "album_id"
-        ],
-        "name": "idx_alb_ap_album",
-        "unique": 0
-      },
-      {
-        "columns": [
-          "album_id",
-          "photo_id"
-        ],
-        "name": "sqlite_autoindex_album_photos_1",
-        "unique": 1
+        "to": "photo_id",
+        "on_delete": "CASCADE"
       }
     ]
   },
   "albums": {
     "columns": [
       {
-        "default": null,
         "name": "album_id",
+        "type": "INTEGER",
         "notnull": 0,
-        "pk": 1,
-        "type": "INTEGER"
+        "default": null,
+        "pk": 1
       },
       {
-        "default": null,
         "name": "name",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": "''",
         "name": "description",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": "''",
+        "pk": 0
       },
       {
-        "default": "'user'",
         "name": "source",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": "'user'",
+        "pk": 0
       },
       {
-        "default": null,
         "name": "external_id",
+        "type": "INTEGER",
         "notnull": 0,
-        "pk": 0,
-        "type": "INTEGER"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "created_at",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       }
     ],
-    "foreign_keys": [],
-    "indexes": []
+    "indexes": [],
+    "foreign_keys": []
   },
   "app_tasks": {
     "columns": [
       {
-        "default": null,
         "name": "task_id",
+        "type": "TEXT",
         "notnull": 0,
-        "pk": 1,
-        "type": "TEXT"
+        "default": null,
+        "pk": 1
       },
       {
-        "default": null,
         "name": "kind",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "title",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": "'running'",
         "name": "status",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": "'running'",
+        "pk": 0
       },
       {
-        "default": "0",
         "name": "progress_pct",
+        "type": "REAL",
         "notnull": 1,
-        "pk": 0,
-        "type": "REAL"
+        "default": "0",
+        "pk": 0
       },
       {
-        "default": "''",
         "name": "current_step",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": "''",
+        "pk": 0
       },
       {
-        "default": "0",
         "name": "processed",
+        "type": "INTEGER",
         "notnull": 1,
-        "pk": 0,
-        "type": "INTEGER"
-      },
-      {
         "default": "0",
+        "pk": 0
+      },
+      {
         "name": "total",
+        "type": "INTEGER",
         "notnull": 1,
-        "pk": 0,
-        "type": "INTEGER"
+        "default": "0",
+        "pk": 0
       },
       {
-        "default": "'{}'",
         "name": "result_json",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": "'{}'",
+        "pk": 0
       },
       {
-        "default": "'[]'",
         "name": "logs_json",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": "'[]'",
+        "pk": 0
       },
       {
-        "default": "''",
         "name": "error_msg",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": null,
-        "name": "created_at",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": null,
-        "name": "updated_at",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
         "default": "''",
-        "name": "finished_at",
+        "pk": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "finished_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
       }
     ],
-    "foreign_keys": [],
     "indexes": [
       {
+        "name": "idx_tasks_created",
+        "unique": 0,
         "columns": [
           "created_at"
-        ],
-        "name": "idx_tasks_created",
-        "unique": 0
+        ]
       },
       {
+        "name": "sqlite_autoindex_app_tasks_1",
+        "unique": 1,
         "columns": [
           "task_id"
-        ],
-        "name": "sqlite_autoindex_app_tasks_1",
-        "unique": 1
+        ]
       }
-    ]
+    ],
+    "foreign_keys": []
   },
   "artifacts": {
     "columns": [
       {
-        "default": null,
         "name": "artifact_id",
+        "type": "TEXT",
         "notnull": 0,
-        "pk": 1,
-        "type": "TEXT"
+        "default": null,
+        "pk": 1
       },
       {
-        "default": null,
         "name": "source_photo_id",
+        "type": "INTEGER",
         "notnull": 0,
-        "pk": 0,
-        "type": "INTEGER"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "parent_artifact_id",
+        "type": "TEXT",
         "notnull": 0,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "job_id",
+        "type": "TEXT",
         "notnull": 0,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "artifact_kind",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "method",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "title",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": "''",
         "name": "notes",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": "''",
+        "pk": 0
       },
       {
-        "default": "'{}'",
         "name": "metrics_json",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
         "default": "'{}'",
+        "pk": 0
+      },
+      {
         "name": "script_json",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": "'{}'",
+        "pk": 0
       },
       {
-        "default": "'[]'",
         "name": "files_json",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": "'[]'",
+        "pk": 0
       },
       {
-        "default": null,
         "name": "storage_dir",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "thumb_rel_path",
+        "type": "TEXT",
         "notnull": 0,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "created_at",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
+      }
+    ],
+    "indexes": [
+      {
+        "name": "idx_alb_art_source",
+        "unique": 0,
+        "columns": [
+          "source_photo_id",
+          "created_at"
+        ]
+      },
+      {
+        "name": "sqlite_autoindex_artifacts_1",
+        "unique": 1,
+        "columns": [
+          "artifact_id"
+        ]
       }
     ],
     "foreign_keys": [
       {
         "from": "source_photo_id",
-        "on_delete": "SET NULL",
         "table": "photos",
-        "to": "photo_id"
-      }
-    ],
-    "indexes": [
-      {
-        "columns": [
-          "source_photo_id",
-          "created_at"
-        ],
-        "name": "idx_alb_art_source",
-        "unique": 0
-      },
-      {
-        "columns": [
-          "artifact_id"
-        ],
-        "name": "sqlite_autoindex_artifacts_1",
-        "unique": 1
+        "to": "photo_id",
+        "on_delete": "SET NULL"
       }
     ]
   },
   "compute_nodes": {
     "columns": [
       {
-        "default": null,
         "name": "node_id",
+        "type": "TEXT",
         "notnull": 0,
-        "pk": 1,
-        "type": "TEXT"
+        "default": null,
+        "pk": 1
       },
       {
-        "default": null,
         "name": "name",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "host",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": "22",
         "name": "ssh_port",
+        "type": "INTEGER",
         "notnull": 1,
-        "pk": 0,
-        "type": "INTEGER"
+        "default": "22",
+        "pk": 0
       },
       {
-        "default": null,
         "name": "username",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "'linux-cuda'",
-        "name": "platform",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "'~/spatial-3d-lab'",
-        "name": "work_dir",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "'pending'",
-        "name": "status",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "'{}'",
-        "name": "capabilities_json",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "last_seen_at",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
         "default": null,
-        "name": "created_at",
+        "pk": 0
+      },
+      {
+        "name": "platform",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": "'linux-cuda'",
+        "pk": 0
+      },
+      {
+        "name": "work_dir",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'~/spatial-3d-lab'",
+        "pk": 0
+      },
+      {
+        "name": "status",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'pending'",
+        "pk": 0
+      },
+      {
+        "name": "capabilities_json",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'{}'",
+        "pk": 0
+      },
+      {
+        "name": "last_seen_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
       }
     ],
-    "foreign_keys": [],
     "indexes": [
       {
+        "name": "sqlite_autoindex_compute_nodes_1",
+        "unique": 1,
         "columns": [
           "node_id"
-        ],
-        "name": "sqlite_autoindex_compute_nodes_1",
-        "unique": 1
+        ]
       }
-    ]
+    ],
+    "foreign_keys": []
+  },
+  "download_races": {
+    "columns": [
+      {
+        "name": "race_id",
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      {
+        "name": "title",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "original_title",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "poster_url",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "year",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "media_type",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'movie'",
+        "pk": 0
+      },
+      {
+        "name": "category",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'movie'",
+        "pk": 0
+      },
+      {
+        "name": "target_movie_id",
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "replace_mode",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'none'",
+        "pk": 0
+      },
+      {
+        "name": "concurrency",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "2",
+        "pk": 0
+      },
+      {
+        "name": "min_speed_kbps",
+        "type": "REAL",
+        "notnull": 1,
+        "default": "150.0",
+        "pk": 0
+      },
+      {
+        "name": "stall_timeout_sec",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "90",
+        "pk": 0
+      },
+      {
+        "name": "auto_cancel_others",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "1",
+        "pk": 0
+      },
+      {
+        "name": "status",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'racing'",
+        "pk": 0
+      },
+      {
+        "name": "winner_gid",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "winner_path",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "backup_dir",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "candidates_json",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'[]'",
+        "pk": 0
+      },
+      {
+        "name": "active_tasks_json",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'[]'",
+        "pk": 0
+      },
+      {
+        "name": "logs_json",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'[]'",
+        "pk": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      }
+    ],
+    "indexes": [
+      {
+        "name": "idx_download_races_status",
+        "unique": 0,
+        "columns": [
+          "status",
+          "updated_at"
+        ]
+      },
+      {
+        "name": "sqlite_autoindex_download_races_1",
+        "unique": 1,
+        "columns": [
+          "race_id"
+        ]
+      }
+    ],
+    "foreign_keys": []
   },
   "libraries": {
     "columns": [
       {
-        "default": null,
         "name": "library_id",
+        "type": "TEXT",
         "notnull": 0,
-        "pk": 1,
-        "type": "TEXT"
+        "default": null,
+        "pk": 1
       },
       {
-        "default": null,
         "name": "label",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "root_path",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "1",
-        "name": "enabled",
-        "notnull": 1,
-        "pk": 0,
-        "type": "INTEGER"
-      },
-      {
         "default": null,
-        "name": "created_at",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "pk": 0
       },
       {
-        "default": "'album'",
-        "name": "source_kind",
+        "name": "enabled",
+        "type": "INTEGER",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": "1",
+        "pk": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "source_kind",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'album'",
+        "pk": 0
       }
     ],
-    "foreign_keys": [],
     "indexes": [
       {
+        "name": "sqlite_autoindex_libraries_1",
+        "unique": 1,
         "columns": [
           "library_id"
-        ],
-        "name": "sqlite_autoindex_libraries_1",
-        "unique": 1
+        ]
       },
       {
+        "name": "sqlite_autoindex_libraries_2",
+        "unique": 1,
         "columns": [
           "root_path"
-        ],
-        "name": "sqlite_autoindex_libraries_2",
-        "unique": 1
+        ]
       }
-    ]
+    ],
+    "foreign_keys": []
   },
   "meta": {
     "columns": [
       {
-        "default": null,
         "name": "key",
+        "type": "TEXT",
         "notnull": 0,
-        "pk": 1,
-        "type": "TEXT"
+        "default": null,
+        "pk": 1
       },
       {
-        "default": null,
         "name": "value",
+        "type": "TEXT",
         "notnull": 0,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       }
     ],
-    "foreign_keys": [],
     "indexes": [
       {
+        "name": "sqlite_autoindex_meta_1",
+        "unique": 1,
         "columns": [
           "key"
-        ],
-        "name": "sqlite_autoindex_meta_1",
-        "unique": 1
+        ]
       }
-    ]
+    ],
+    "foreign_keys": []
   },
   "mounts": {
     "columns": [
       {
-        "default": null,
         "name": "mount_id",
+        "type": "TEXT",
         "notnull": 0,
-        "pk": 1,
-        "type": "TEXT"
+        "default": null,
+        "pk": 1
       },
       {
-        "default": null,
         "name": "label",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "mount_type",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "remote_target",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "mount_point",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": "''",
         "name": "username",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": "''",
+        "pk": 0
       },
       {
-        "default": "''",
         "name": "password",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": "''",
+        "pk": 0
       },
       {
-        "default": "''",
         "name": "options",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "'unmounted'",
-        "name": "status",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
         "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "status",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'unmounted'",
+        "pk": 0
+      },
+      {
         "name": "error_msg",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": "''",
+        "pk": 0
       },
       {
-        "default": "1",
         "name": "auto_mount",
+        "type": "INTEGER",
         "notnull": 1,
-        "pk": 0,
-        "type": "INTEGER"
+        "default": "1",
+        "pk": 0
       },
       {
-        "default": null,
         "name": "created_at",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "updated_at",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       }
     ],
-    "foreign_keys": [],
     "indexes": [
       {
+        "name": "sqlite_autoindex_mounts_1",
+        "unique": 1,
         "columns": [
           "mount_id"
-        ],
-        "name": "sqlite_autoindex_mounts_1",
-        "unique": 1
+        ]
       }
-    ]
+    ],
+    "foreign_keys": []
   },
   "movie_libraries": {
     "columns": [
       {
-        "default": null,
         "name": "library_id",
+        "type": "TEXT",
         "notnull": 0,
-        "pk": 1,
-        "type": "TEXT"
+        "default": null,
+        "pk": 1
       },
       {
-        "default": null,
         "name": "label",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "root_path",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "'movie'",
-        "name": "category",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
         "default": null,
-        "name": "created_at",
+        "pk": 0
+      },
+      {
+        "name": "category",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": "'movie'",
+        "pk": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
       }
     ],
-    "foreign_keys": [],
     "indexes": [
       {
+        "name": "sqlite_autoindex_movie_libraries_1",
+        "unique": 1,
         "columns": [
           "library_id"
-        ],
-        "name": "sqlite_autoindex_movie_libraries_1",
-        "unique": 1
+        ]
       },
       {
+        "name": "sqlite_autoindex_movie_libraries_2",
+        "unique": 1,
         "columns": [
           "root_path"
-        ],
-        "name": "sqlite_autoindex_movie_libraries_2",
-        "unique": 1
+        ]
       }
-    ]
+    ],
+    "foreign_keys": []
   },
   "movies": {
     "columns": [
       {
-        "default": null,
         "name": "movie_id",
+        "type": "INTEGER",
         "notnull": 0,
-        "pk": 1,
-        "type": "INTEGER"
+        "default": null,
+        "pk": 1
       },
       {
-        "default": null,
         "name": "library_id",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "folder_path",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "title",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "original_title",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "year",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "0",
-        "name": "rating",
-        "notnull": 1,
-        "pk": 0,
-        "type": "REAL"
-      },
-      {
-        "default": "0",
-        "name": "runtime_min",
-        "notnull": 1,
-        "pk": 0,
-        "type": "INTEGER"
-      },
-      {
-        "default": "''",
-        "name": "plot",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "'[]'",
-        "name": "genres_json",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "director",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "'[]'",
-        "name": "actors_json",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "poster_path",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "fanart_path",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "nfo_path",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "'[]'",
-        "name": "video_files_json",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "primary_video_path",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "0",
-        "name": "file_size",
-        "notnull": 1,
-        "pk": 0,
-        "type": "INTEGER"
-      },
-      {
         "default": null,
-        "name": "updated_at",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "pk": 0
       },
       {
+        "name": "original_title",
+        "type": "TEXT",
+        "notnull": 1,
         "default": "''",
-        "name": "category_override",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "pk": 0
       },
       {
+        "name": "year",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "rating",
+        "type": "REAL",
+        "notnull": 1,
         "default": "0",
-        "name": "liked",
-        "notnull": 1,
-        "pk": 0,
-        "type": "INTEGER"
+        "pk": 0
       },
       {
+        "name": "runtime_min",
+        "type": "INTEGER",
+        "notnull": 1,
         "default": "0",
-        "name": "user_rating",
-        "notnull": 1,
-        "pk": 0,
-        "type": "REAL"
+        "pk": 0
       },
       {
+        "name": "plot",
+        "type": "TEXT",
+        "notnull": 1,
         "default": "''",
-        "name": "country",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "pk": 0
       },
       {
-        "default": "''",
-        "name": "resolution_tier",
+        "name": "genres_json",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "dynamic_range",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "audio_spec",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
         "default": "'[]'",
-        "name": "seasons_json",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "pk": 0
       },
       {
-        "default": "''",
-        "name": "collection_name",
+        "name": "director",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "actors_json",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'[]'",
+        "pk": 0
+      },
+      {
+        "name": "poster_path",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "fanart_path",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "nfo_path",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "video_files_json",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'[]'",
+        "pk": 0
+      },
+      {
+        "name": "primary_video_path",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "file_size",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "category_override",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "liked",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      {
+        "name": "user_rating",
+        "type": "REAL",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      {
+        "name": "country",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "resolution_tier",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "dynamic_range",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "audio_spec",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "seasons_json",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'[]'",
+        "pk": 0
+      },
+      {
+        "name": "collection_name",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      }
+    ],
+    "indexes": [
+      {
+        "name": "idx_movies_lib",
+        "unique": 0,
+        "columns": [
+          "library_id",
+          "title"
+        ]
+      },
+      {
+        "name": "idx_movies_year",
+        "unique": 0,
+        "columns": [
+          "year",
+          "rating"
+        ]
+      },
+      {
+        "name": "sqlite_autoindex_movies_1",
+        "unique": 1,
+        "columns": [
+          "folder_path"
+        ]
       }
     ],
     "foreign_keys": [
       {
         "from": "library_id",
-        "on_delete": "CASCADE",
         "table": "movie_libraries",
-        "to": "library_id"
-      }
-    ],
-    "indexes": [
-      {
-        "columns": [
-          "library_id",
-          "title"
-        ],
-        "name": "idx_movies_lib",
-        "unique": 0
-      },
-      {
-        "columns": [
-          "year",
-          "rating"
-        ],
-        "name": "idx_movies_year",
-        "unique": 0
-      },
-      {
-        "columns": [
-          "folder_path"
-        ],
-        "name": "sqlite_autoindex_movies_1",
-        "unique": 1
+        "to": "library_id",
+        "on_delete": "CASCADE"
       }
     ]
   },
   "node_tokens": {
     "columns": [
       {
-        "default": null,
         "name": "token",
+        "type": "TEXT",
         "notnull": 0,
-        "pk": 1,
-        "type": "TEXT"
+        "default": null,
+        "pk": 1
       },
       {
-        "default": null,
         "name": "node_name",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "'auto'",
-        "name": "platform",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "'~/spatial-3d-lab'",
-        "name": "work_dir",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
         "default": null,
-        "name": "created_at",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "pk": 0
       },
       {
-        "default": "''",
-        "name": "used_at",
+        "name": "platform",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": "'auto'",
+        "pk": 0
+      },
+      {
+        "name": "work_dir",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'~/spatial-3d-lab'",
+        "pk": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "used_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
       }
     ],
-    "foreign_keys": [],
     "indexes": [
       {
+        "name": "sqlite_autoindex_node_tokens_1",
+        "unique": 1,
         "columns": [
           "token"
-        ],
-        "name": "sqlite_autoindex_node_tokens_1",
-        "unique": 1
+        ]
       }
-    ]
+    ],
+    "foreign_keys": []
   },
   "photos": {
     "columns": [
       {
-        "default": null,
         "name": "photo_id",
+        "type": "INTEGER",
         "notnull": 0,
-        "pk": 1,
-        "type": "INTEGER"
+        "default": null,
+        "pk": 1
       },
       {
-        "default": null,
         "name": "library_id",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "file_path",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "file_dir",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "file_name",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "stem",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "ext",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "media_kind",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": "0",
         "name": "has_paired_primary",
+        "type": "INTEGER",
         "notnull": 1,
-        "pk": 0,
-        "type": "INTEGER"
+        "default": "0",
+        "pk": 0
       },
       {
-        "default": "0",
         "name": "paired_raw_count",
+        "type": "INTEGER",
         "notnull": 1,
-        "pk": 0,
-        "type": "INTEGER"
+        "default": "0",
+        "pk": 0
       },
       {
-        "default": "0",
         "name": "has_live_photo",
+        "type": "INTEGER",
         "notnull": 1,
-        "pk": 0,
-        "type": "INTEGER"
+        "default": "0",
+        "pk": 0
       },
       {
-        "default": "0",
         "name": "file_size",
+        "type": "INTEGER",
         "notnull": 1,
-        "pk": 0,
-        "type": "INTEGER"
+        "default": "0",
+        "pk": 0
       },
       {
-        "default": "0",
         "name": "mtime_ns",
+        "type": "INTEGER",
         "notnull": 1,
-        "pk": 0,
-        "type": "INTEGER"
+        "default": "0",
+        "pk": 0
       },
       {
-        "default": null,
         "name": "width",
+        "type": "INTEGER",
         "notnull": 0,
-        "pk": 0,
-        "type": "INTEGER"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "height",
+        "type": "INTEGER",
         "notnull": 0,
-        "pk": 0,
-        "type": "INTEGER"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": "''",
         "name": "date_time",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": "''",
+        "pk": 0
       },
       {
-        "default": "'unknown'",
         "name": "year_month",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
         "default": "'unknown'",
+        "pk": 0
+      },
+      {
         "name": "photo_day",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": "'unknown'",
+        "pk": 0
       },
       {
-        "default": "'0000-00-00T00:00:00'",
         "name": "sort_key",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": "'0000-00-00T00:00:00'",
+        "pk": 0
       },
       {
-        "default": "''",
         "name": "camera_model",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": "''",
+        "pk": 0
       },
       {
-        "default": "''",
         "name": "focal_length",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": "''",
+        "pk": 0
       },
       {
-        "default": "''",
         "name": "city",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": "''",
+        "pk": 0
       },
       {
-        "default": "0",
         "name": "starred",
+        "type": "INTEGER",
         "notnull": 1,
-        "pk": 0,
-        "type": "INTEGER"
+        "default": "0",
+        "pk": 0
       },
       {
-        "default": "0",
         "name": "trashed",
+        "type": "INTEGER",
         "notnull": 1,
-        "pk": 0,
-        "type": "INTEGER"
-      },
-      {
-        "default": null,
-        "name": "trash_path",
-        "notnull": 0,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "trash_reason",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": null,
-        "name": "trashed_at",
-        "notnull": 0,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "content_hash",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": null,
-        "name": "updated_at",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "camera_make",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "lens_model",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "f_number",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "exposure_time",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "iso",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "country_code",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "geo_text",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "latitude",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "longitude",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
         "default": "0",
-        "name": "duration_sec",
+        "pk": 0
+      },
+      {
+        "name": "trash_path",
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "trash_reason",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "REAL"
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "trashed_at",
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "content_hash",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "camera_make",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "lens_model",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "f_number",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "exposure_time",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "iso",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "country_code",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "geo_text",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "latitude",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "longitude",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "duration_sec",
+        "type": "REAL",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
       }
     ],
-    "foreign_keys": [],
     "indexes": [
       {
+        "name": "idx_alb_photos_active",
+        "unique": 0,
         "columns": [
           "trashed",
           "has_paired_primary",
           "sort_key",
           "photo_id"
-        ],
-        "name": "idx_alb_photos_active",
-        "unique": 0
+        ]
       },
       {
+        "name": "idx_alb_photos_city",
+        "unique": 0,
         "columns": [
           "trashed",
           "has_paired_primary",
           "city"
-        ],
-        "name": "idx_alb_photos_city",
-        "unique": 0
+        ]
       },
       {
+        "name": "idx_alb_photos_pair",
+        "unique": 0,
         "columns": [
           "file_dir",
           "stem",
           "trashed"
-        ],
-        "name": "idx_alb_photos_pair",
-        "unique": 0
+        ]
       },
       {
+        "name": "idx_alb_photos_size_hash",
+        "unique": 0,
         "columns": [
           "trashed",
           "file_size",
           "content_hash"
-        ],
-        "name": "idx_alb_photos_size_hash",
-        "unique": 0
+        ]
       },
       {
+        "name": "idx_alb_photos_stem",
+        "unique": 0,
         "columns": [
           "trashed",
           "stem"
-        ],
-        "name": "idx_alb_photos_stem",
-        "unique": 0
+        ]
       },
       {
+        "name": "idx_alb_photos_ym",
+        "unique": 0,
         "columns": [
           "trashed",
           "has_paired_primary",
           "year_month",
           "sort_key"
-        ],
-        "name": "idx_alb_photos_ym",
-        "unique": 0
+        ]
       },
       {
+        "name": "sqlite_autoindex_photos_1",
+        "unique": 1,
         "columns": [
           "file_path"
-        ],
-        "name": "sqlite_autoindex_photos_1",
-        "unique": 1
+        ]
       }
-    ]
+    ],
+    "foreign_keys": []
   },
   "playlist_items": {
     "columns": [
       {
-        "default": null,
         "name": "item_id",
+        "type": "TEXT",
         "notnull": 0,
-        "pk": 1,
-        "type": "TEXT"
+        "default": null,
+        "pk": 1
       },
       {
-        "default": null,
         "name": "media_kind",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": null,
         "name": "media_id",
+        "type": "INTEGER",
         "notnull": 1,
-        "pk": 0,
-        "type": "INTEGER"
+        "default": null,
+        "pk": 0
       },
       {
-        "default": "0",
         "name": "episode_index",
+        "type": "INTEGER",
         "notnull": 1,
-        "pk": 0,
-        "type": "INTEGER"
-      },
-      {
-        "default": null,
-        "name": "title",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "subtitle",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "video_path",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "thumb_url",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
         "default": "0",
-        "name": "sort_order",
-        "notnull": 1,
-        "pk": 0,
-        "type": "INTEGER"
+        "pk": 0
       },
       {
-        "default": null,
-        "name": "created_at",
+        "name": "title",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "subtitle",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "video_path",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "thumb_url",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "sort_order",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
       }
     ],
-    "foreign_keys": [],
     "indexes": [
       {
+        "name": "sqlite_autoindex_playlist_items_1",
+        "unique": 1,
         "columns": [
           "item_id"
-        ],
-        "name": "sqlite_autoindex_playlist_items_1",
-        "unique": 1
+        ]
       }
-    ]
+    ],
+    "foreign_keys": []
   },
   "ro_pending_deletes": {
     "columns": [
       {
-        "default": null,
         "name": "file_path",
+        "type": "TEXT",
         "notnull": 0,
-        "pk": 1,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "file_name",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "'image'",
-        "name": "media_kind",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "''",
-        "name": "reason",
-        "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
         "default": null,
-        "name": "created_at",
+        "pk": 1
+      },
+      {
+        "name": "file_name",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "media_kind",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'image'",
+        "pk": 0
+      },
+      {
+        "name": "reason",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
       }
     ],
-    "foreign_keys": [],
     "indexes": [
       {
+        "name": "sqlite_autoindex_ro_pending_deletes_1",
+        "unique": 1,
         "columns": [
           "file_path"
-        ],
-        "name": "sqlite_autoindex_ro_pending_deletes_1",
-        "unique": 1
+        ]
       }
-    ]
+    ],
+    "foreign_keys": []
+  },
+  "scrape_cache": {
+    "columns": [
+      {
+        "name": "cache_kind",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 1
+      },
+      {
+        "name": "cache_key",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 2
+      },
+      {
+        "name": "query_norm",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "source",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'auto'",
+        "pk": 0
+      },
+      {
+        "name": "payload_json",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "hit_count",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      }
+    ],
+    "indexes": [
+      {
+        "name": "idx_scrape_cache_updated",
+        "unique": 0,
+        "columns": [
+          "cache_kind",
+          "updated_at"
+        ]
+      },
+      {
+        "name": "sqlite_autoindex_scrape_cache_1",
+        "unique": 1,
+        "columns": [
+          "cache_kind",
+          "cache_key"
+        ]
+      }
+    ],
+    "foreign_keys": []
+  },
+  "scrape_history": {
+    "columns": [
+      {
+        "name": "history_id",
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      {
+        "name": "movie_id",
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "folder_path",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "query",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "year",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "source",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'auto'",
+        "pk": 0
+      },
+      {
+        "name": "action",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'search'",
+        "pk": 0
+      },
+      {
+        "name": "matched_title",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "matched_source",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "matched_source_id",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "candidate_count",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      {
+        "name": "candidates_json",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'[]'",
+        "pk": 0
+      },
+      {
+        "name": "is_jav",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      }
+    ],
+    "indexes": [
+      {
+        "name": "idx_scrape_history_movie",
+        "unique": 0,
+        "columns": [
+          "movie_id",
+          "created_at"
+        ]
+      },
+      {
+        "name": "idx_scrape_history_recent",
+        "unique": 0,
+        "columns": [
+          "created_at"
+        ]
+      }
+    ],
+    "foreign_keys": []
   },
   "watch_history": {
     "columns": [
       {
-        "default": null,
         "name": "movie_id",
+        "type": "INTEGER",
         "notnull": 0,
-        "pk": 1,
-        "type": "INTEGER"
+        "default": null,
+        "pk": 1
       },
       {
-        "default": null,
         "name": "video_path",
+        "type": "TEXT",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
-      },
-      {
-        "default": "0",
-        "name": "position_sec",
-        "notnull": 1,
-        "pk": 0,
-        "type": "REAL"
-      },
-      {
-        "default": "0",
-        "name": "duration_sec",
-        "notnull": 1,
-        "pk": 0,
-        "type": "REAL"
-      },
-      {
-        "default": "0",
-        "name": "completed",
-        "notnull": 1,
-        "pk": 0,
-        "type": "INTEGER"
-      },
-      {
         "default": null,
-        "name": "last_watched_at",
+        "pk": 0
+      },
+      {
+        "name": "position_sec",
+        "type": "REAL",
         "notnull": 1,
-        "pk": 0,
-        "type": "TEXT"
+        "default": "0",
+        "pk": 0
+      },
+      {
+        "name": "duration_sec",
+        "type": "REAL",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      {
+        "name": "completed",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      {
+        "name": "last_watched_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      }
+    ],
+    "indexes": [
+      {
+        "name": "idx_watch_recent",
+        "unique": 0,
+        "columns": [
+          "last_watched_at"
+        ]
       }
     ],
     "foreign_keys": [
       {
         "from": "movie_id",
-        "on_delete": "CASCADE",
         "table": "movies",
-        "to": "movie_id"
-      }
-    ],
-    "indexes": [
-      {
-        "columns": [
-          "last_watched_at"
-        ],
-        "name": "idx_watch_recent",
-        "unique": 0
+        "to": "movie_id",
+        "on_delete": "CASCADE"
       }
     ]
   }

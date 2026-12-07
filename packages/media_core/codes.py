@@ -20,11 +20,15 @@ CODE_REGEX = re.compile(
 
 JAV_IGNORE_PREFIXES = {
     "HTTP", "HTTPS", "PAGE", "SIZE", "PART", "DISC", "TRACK", "EP", "CD", "BD", "DVD",
-    "DDP", "ATMOS", "H264", "X264", "X265", "HEVC", "AVC", "AAC", "FLAC", "WEB", "NF",
-    "TV", "OVA", "OP", "ED", "SP", "PV", "CM", "MA10P", "RAW", "FLUX", "PSYCHD", "AMZN",
-    "HDR", "SDR", "FPS", "MBPS", "KBPS", "MPEG", "DIVX", "XVID", "SHA", "USB", "DDR",
-    "WIN", "IOS", "MAC", "FHD", "UHD", "HD", "SD", "JAV", "CHS", "CHT",
+    "DDP", "ATMOS", "H264", "H265", "H266", "X264", "X265", "X266", "HEVC", "AVC", "AAC",
+    "FLAC", "WEB", "WEBDL", "WEBRIP", "BDRIP", "BLURAY", "REMUX", "NF", "TV", "OVA", "OP",
+    "ED", "SP", "PV", "CM", "MA", "MA10P", "RAW", "FLUX", "PSYCHD", "AMZN", "DV", "DVH",
+    "DOVI", "HLG", "HDR", "SDR", "FPS", "MBPS", "KBPS", "MPEG", "DIVX", "XVID", "SHA",
+    "USB", "DDR", "WIN", "IOS", "MAC", "FHD", "UHD", "HD", "SD", "JAV", "CHS", "CHT",
+    "DTS", "AC", "EAC", "MP", "VP", "AV", "SEASON", "MOVIE", "YEAR", "THE", "AND", "FOR",
 }
+
+_NON_JAV_CODEC_NUMS = {"264", "265", "266", "480", "576", "720", "1080", "2160"}
 
 IGNORE_WORDS = JAV_IGNORE_PREFIXES | {
     "ACTOR", "MODEL", "VIDEO", "VIDEOS", "WATCH", "HTML", "INDEX", "HOME", "TAGS",
@@ -35,7 +39,7 @@ IGNORE_WORDS = JAV_IGNORE_PREFIXES | {
 
 
 def parse_jav_code(name: str) -> tuple[str, str] | None:
-    """Extract `(series_prefix, standard_code)` from filenames or folders, ignoring tech tokens."""
+    """Extract `(series_prefix, standard_code)` from filenames or folders, ignoring tech tokens and years."""
     clean = re.sub(r"[\(\[][0-9a-fA-F]{8}[\)\]]", "", name).strip()
     clean = re.sub(r"^.*?@", "", clean).strip()
     clean = re.sub(r"^[\[【][^\]】]*[\]】]", "", clean).strip()
@@ -47,8 +51,18 @@ def parse_jav_code(name: str) -> tuple[str, str] | None:
         return "CARIB", f"{m_carib.group(1)}-{m_carib.group(2)}"
     for m in JAV_CODE_RE.finditer(clean):
         pref = m.group(1).upper()
-        if pref not in JAV_IGNORE_PREFIXES:
-            return pref, f"{pref}-{m.group(2)}"
+        num_str = m.group(2)
+        if pref in JAV_IGNORE_PREFIXES:
+            continue
+        raw_match = m.group(0)
+        has_space = " " in raw_match
+        # Never confuse `Title 2023` or `Title 1999` (space + 4-digit year) with a JAV code!
+        if has_space and len(num_str) == 4 and 1920 <= int(num_str) <= 2039:
+            continue
+        # Never confuse space-separated codec/resolution numbers like `DVH 265` / `HEVC 1080` with JAV codes
+        if has_space and num_str in _NON_JAV_CODEC_NUMS:
+            continue
+        return pref, f"{pref}-{num_str}"
     return None
 
 

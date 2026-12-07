@@ -434,6 +434,9 @@ class AlbumStore:
     ) -> dict[str, Any]:
         return album_duplicates.list_duplicates(self, kind=kind, offset=offset, limit=limit)
 
+    def collect_redundant_photo_ids(self, kind: str = "all") -> dict[str, Any]:
+        return album_duplicates.collect_redundant_photo_ids(self, kind=kind)
+
     def _trash_target_for_file(self, src_path: Path, lib_root: str | None) -> Path:
         return album_trash.trash_target_for_file(self, src_path, lib_root)
 

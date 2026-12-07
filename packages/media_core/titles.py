@@ -13,8 +13,9 @@ SUBTITLE_EXTENSIONS = {".srt", ".ass", ".ssa", ".vtt", ".sub", ".idx"}
 JUNK_EXTENSIONS = {".torrent", ".url", ".nfo_bak", ".bt.xltd", ".td", ".cfg"}
 
 NOISE_RE = re.compile(
-    r"\b(?:2160p|1080p|720p|480p|4k|8k|3d|hsbs|hou|sbs|web[-_. ]?dl|webrip|bluray|bdrip|remux|hdr10?|dv|"
-    r"dolby|atmos|ddp?5(?:[. ]?1)?|dts[-_. ]?hd|ma|aac|flac|h[. ]?264|h[. ]?265|x264|x265|hevc|avc|10bit|ma10p|"
+    r"\b(?:2160p|1080[pi]|720p|576p|480p|4k|8k|uhd|3d|hsbs|hou|sbs|web[-_. ]?dl|webdl|webrip|bluray|bdrip|bdremux|remux|hdr10\+?|"
+    r"hdr10|hdr|hlg|dovi|dvh|dv|dolby|atmos|ddp?[57](?:[. ]?1)?|dts[-_. ]?hd|ma|aac|flac|av1|vp9|"
+    r"h[. ]?26[456]|x26[456]|hevc|avc|10bit|8bit|ma10p|sdr|"
     r"nf|amzn|dsnp|hmax|atvp|flux|psychd|vcb[-_. ]?studio|varyg|yts|rarbg|chd|wiki|hdc|dual|multi|"
     r"proper|repack|extended|uncut|unrated|directors?[-_. ]?cut|imax)\b",
     re.IGNORECASE,
@@ -29,8 +30,9 @@ CLEAN_PATTERNS = [
     r"\b1080[pPiI]\b", r"\b2160[pP]\b", r"\b4[kK]\b", r"\b720[pP]\b", r"\b576[pP]\b", r"\b480[pP]\b",
     r"\b[bB][dD][rR]ip\b", r"\b[bB]lu[rR]ay\b", r"\b[wW][eE][bB]-[dD][lL]\b", r"\b[wW][eE][bB][rR]ip\b",
     r"\bREMUX\b", r"\bHDTV\b", r"\bHR-HDTV\b", r"\bPROPER\b", r"\bIMAX\b",
-    r"\bDoVi\b", r"\bHDR10\+?\b", r"\bHDR\b", r"\bDV\b", r"\b10bit\b", r"\b8bit\b",
-    r"\bHEVC\b", r"\bx26[45]\b", r"\bH\.?26[45]\b", r"\bAVC\b", r"\bXVID\b",
+    r"\bDoVi\b", r"\bDVH\b", r"\bHDR10\+?\b", r"\bHDR\b", r"\bHLG\b", r"\bDV\b", r"\b10bit\b", r"\b8bit\b",
+    r"\bHEVC\b", r"\bx26[456]\b", r"\bH[\s.]?26[456]\b", r"\bAVC\b", r"\bAV1\b", r"\bXVID\b",
+    r"(?:^|[\s._-])(?:DVH|H|x)[\s._-]*26[456]\b",
     r"\bAAC(?:\d\.\d)?\b", r"\bDTS(?:-HD)?(?:\s*MA(?:\d\.\d)?)?\b", r"\bTrueHD(?:\s*\d\.\d)?\b",
     r"\bAtmos\b", r"\bFLAC(?:x\d)?\b", r"\bAC3\b", r"\bDDP(?:\s*\d\.\d)?\b", r"\bMP3\b",
     r"\b2Audio\b", r"\b4Audio\b", r"\b[Hh][Dd]\b", r"\b[Ff][Hh][Dd]\b", r"\b[Uu][Hh][Dd]\b",
@@ -129,7 +131,7 @@ def clean_release_title(raw: str) -> tuple[str, str, str]:
     if ext_part.lower() in VIDEO_EXTENSIONS and stem_part.strip():
         text = stem_part.strip()
     inferred_kind = ""
-    if JAV_CODE_RE.search(text):
+    if parse_jav_code(text):
         inferred_kind = "jav"
     if SEASON_RE.search(text):
         inferred_kind = inferred_kind or "tv"
@@ -164,13 +166,16 @@ def clean_release_title(raw: str) -> tuple[str, str, str]:
 
     cut_m = re.search(
         r"(?:^|[\s._])(?:S\d{1,2}(?:NF|E\d{1,3})?|Season\s*\d+|第\s*[一二三四五六七八九十\d]+\s*季|"
-        r"2160p|1080[pi]|720p|480p|4K|UHD|WEB[-_. ]?DL|WEBRip|BluRay|BDRip|REMUX|HDR10?\+?|DoVi|"
-        r"x26[45]|H\.?26[45]|HEVC|AVC|10bit|AAC|DTS|TrueHD|Atmos|DDP|CHS|CHT|Complete|全集)(?:$|[\s._-])",
+        r"2160p|1080[pi]|720p|480p|4K|UHD|WEB[-_. ]?DL|WEBRip|BluRay|BDRip|REMUX|HDR10?\+?|DoVi|DVH|"
+        r"x26[456]|H[\s.]?26[456]|HEVC|AVC|AV1|10bit|AAC|DTS|TrueHD|Atmos|DDP|CHS|CHT|Complete|全集)(?:$|[\s._-])",
         cleaned,
         re.I,
     )
     if cut_m and cut_m.start() > 2:
         cleaned = cleaned[: cut_m.start()]
+    # Strip trailing codec number left right after year/release tags (e.g. "2023 MA 265")
+    if year_found:
+        cleaned = re.sub(rf"\b{year_found}\b(?:\s+(?:MA|DV|DVH|HDR|SDR|H|x|264|265|266|10bit|8bit|4K|UHD))+\b", " ", cleaned, flags=re.I)
     cleaned = SEASON_RE.sub(" ", cleaned)
     cleaned = NOISE_RE.sub(" ", cleaned)
     for pat in COMPILED_CLEAN_PATTERNS:

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { MovieCandidate, MovieItem } from '../../types';
+import type { MovieCandidate, MovieItem, ScrapeHistoryItem } from '../../types';
 
 const props = defineProps<{
   visible: boolean;
@@ -10,7 +10,10 @@ const props = defineProps<{
   source: string;
   loading: boolean;
   applying: boolean;
+  hasSearched: boolean;
+  fromCache?: boolean;
   candidates: MovieCandidate[];
+  history?: ScrapeHistoryItem[];
   hideJav?: boolean;
 }>();
 
@@ -19,8 +22,9 @@ const emit = defineEmits<{
   (e: 'update:query', val: string): void;
   (e: 'update:year', val: string): void;
   (e: 'update:source', val: string): void;
-  (e: 'search'): void;
+  (e: 'search', refresh?: boolean): void;
   (e: 'apply', cand: MovieCandidate): void;
+  (e: 'load-history', item: ScrapeHistoryItem): void;
 }>();
 
 const rawSourceHint = computed(() => {
@@ -32,17 +36,29 @@ const rawSourceHint = computed(() => {
   return raw.replace(/^(?:www\.)?[A-Za-z0-9.-]+@/, '').trim();
 });
 
-function searchWithOriginalName() {
+function fillOriginalName() {
   if (!rawSourceHint.value) return;
   emit('update:query', rawSourceHint.value);
   emit('update:year', '');
-  setTimeout(() => emit('search'), 0);
+}
+
+function fillCurrentTitle() {
+  if (!props.target?.title) return;
+  emit('update:query', props.target.title);
+  emit('update:year', props.target.year || '');
+}
+
+function confidenceLabel(conf?: string) {
+  if (conf === 'high') return { text: '高匹配', color: '#4ade80' };
+  if (conf === 'medium') return { text: '中匹配', color: '#fbbf24' };
+  if (conf === 'low') return { text: '低匹配', color: '#f87171' };
+  return null;
 }
 </script>
 
 <template>
   <div v-if="visible && target" class="modal-backdrop" @click.self="emit('close')">
-    <div class="modal-box" style="max-width: 820px; width: 94vw; max-height: 88vh; display: flex; flex-direction: column; gap: 12px;">
+    <div class="modal-box" style="max-width: 860px; width: 94vw; max-height: 90vh; display: flex; flex-direction: column; gap: 12px;">
       <div class="modal-header">
         <span>🔍 手动网络匹配 · {{ target.title }}</span>
         <button class="modal-close" @click="emit('close')">✕</button>
@@ -51,7 +67,7 @@ function searchWithOriginalName() {
       <div class="toolbar">
         <select
           :value="source"
-          @change="emit('update:source', ($event.target as HTMLSelectElement).value); emit('search')"
+          @change="emit('update:source', ($event.target as HTMLSelectElement).value)"
         >
           <option value="auto">
             {{ hideJav ? '🌐 智能全源 (TMDB + Bangumi + TVMaze + 豆瓣 + iTunes)' : '🌐 智能全源 (TMDB + Bangumi + TVMaze + 豆瓣 + iTunes + JAV)' }}
@@ -67,10 +83,10 @@ function searchWithOriginalName() {
         <input
           :value="query"
           type="text"
-          :placeholder="hideJav ? '输入影片名、剧集名或原名...' : '输入影片名、原名或番号...'"
+          :placeholder="hideJav ? '确认或修改片名、剧集名或原名后点击搜索...' : '确认或修改片名、原名或番号后点击搜索...'"
           style="flex: 1; min-width: 220px;"
           @input="emit('update:query', ($event.target as HTMLInputElement).value)"
-          @keyup.enter="emit('search')"
+          @keyup.enter="emit('search', false)"
         />
         <input
           :value="year"
@@ -78,31 +94,83 @@ function searchWithOriginalName() {
           placeholder="年份 (可选)"
           style="max-width: 96px;"
           @input="emit('update:year', ($event.target as HTMLInputElement).value)"
-          @keyup.enter="emit('search')"
+          @keyup.enter="emit('search', false)"
         />
-        <button class="primary btn-sm" :disabled="loading" @click="emit('search')">
+        <button class="primary btn-sm" :disabled="loading || !query.trim()" @click="emit('search', false)">
           {{ loading ? '搜索中...' : '🔎 搜索候选' }}
+        </button>
+        <button
+          v-if="hasSearched"
+          class="btn-sm"
+          :disabled="loading || !query.trim()"
+          title="忽略数据库缓存，重新实时联网查询"
+          @click="emit('search', true)"
+        >
+          🔄 强刷重搜
         </button>
       </div>
 
       <div style="font-size: 12px; color: var(--muted); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
-        <span>当前路径：{{ target.folder_path }}</span>
-        <div style="display: flex; align-items: center; gap: 8px;">
+        <span style="word-break: break-all;">当前路径：{{ target.folder_path }}</span>
+        <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
           <button
             v-if="rawSourceHint && rawSourceHint !== query"
             class="btn-sm"
-            title="当原有 NFO 刮削错误时，用原始目录/文件名重新搜索"
-            @click="searchWithOriginalName"
+            title="把原始目录/文件名填入搜索框（不会自动发起搜索，方便你先删减杂项再搜）"
+            @click="fillOriginalName"
           >
-            📂 用原文件名重搜 ({{ rawSourceHint }})
+            📂 填原文件名
           </button>
-          <span v-if="target.has_nfo" style="color: #fbbf24;">重新应用后将自动清理旧 NFO 与旧海报</span>
+          <button
+            v-if="target.title && target.title !== query"
+            class="btn-sm"
+            title="填入当前片名"
+            @click="fillCurrentTitle"
+          >
+            🎬 填当前片名
+          </button>
+          <span v-if="fromCache" class="tag" style="color: #38bdf8;">💾 命中数据库缓存</span>
+          <span v-if="target.has_nfo" style="color: #fbbf24;">重新应用后自动清理旧 NFO/旧海报</span>
         </div>
       </div>
 
-      <div style="display: flex; flex-direction: column; gap: 10px; overflow-y: auto; max-height: 58vh; padding-right: 4px;">
+      <!-- 统一数据库搜刮历史（零网络开销一键复用） -->
+      <div
+        v-if="history && history.length"
+        style="background: rgba(15, 23, 42, 0.55); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;"
+      >
+        <div style="font-size: 12px; color: var(--ui-text-soft); display: flex; justify-content: space-between; align-items: center;">
+          <span>🗂️ 搜刮历史与本地数据库缓存（点一下直接载入，无需重复联网）</span>
+          <span style="color: var(--muted);">{{ history.length }} 条</span>
+        </div>
+        <div style="display: flex; gap: 6px; flex-wrap: wrap; max-height: 76px; overflow-y: auto;">
+          <button
+            v-for="h in history.slice(0, 12)"
+            :key="h.history_id"
+            class="btn-sm"
+            style="font-size: 11.5px; padding: 3px 8px;"
+            :title="`关键词: ${h.query} · 命中 ${h.candidate_count} 项 (${h.created_at})`"
+            @click="emit('load-history', h)"
+          >
+            <span>{{ h.action === 'apply' || h.action === 'auto_scrape' ? '✅' : '🕘' }}</span>
+            <span>{{ h.matched_title || h.query }}</span>
+            <span v-if="h.year" style="opacity: 0.7;">({{ h.year }})</span>
+            <span v-if="h.candidates?.length" style="opacity: 0.65;">· {{ h.candidates.length }}</span>
+          </button>
+        </div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; gap: 10px; overflow-y: auto; max-height: 54vh; padding-right: 4px;">
         <div v-if="loading" style="text-align: center; padding: 30px; color: var(--muted);">
-          ⏳ 正在向网络媒体库查询匹配结果...
+          ⏳ 正在向网络媒体库查询匹配结果（结果将自动存入数据库缓存）...
+        </div>
+        <div v-else-if="!hasSearched && !candidates.length" style="text-align: center; padding: 32px 18px; color: var(--muted); border: 1px dashed var(--border); border-radius: 10px;">
+          <div style="font-size: 14px; color: var(--ui-text-soft); margin-bottom: 6px;">
+            ✋ 已默认暂停自动搜索，请先检查上方片名、年份或数据源
+          </div>
+          <div style="font-size: 12px; line-height: 1.6;">
+            确认无误后点击 <strong>「🔎 搜索候选」</strong>（按 Enter 也可搜索），或直接点击上方历史缓存记录瞬间复用。
+          </div>
         </div>
         <div v-else-if="!candidates.length" style="text-align: center; padding: 30px; color: var(--muted);">
           未找到匹配候选，请尝试删减文件名中的分辨率/字幕组标签，仅保留片名或番号重新搜索。
@@ -123,6 +191,13 @@ function searchWithOriginalName() {
               <strong style="color: var(--ui-text-bright); font-size: 15px;">{{ cand.title }}</strong>
               <span v-if="cand.year" class="tag">{{ cand.year }}</span>
               <span class="tag art">{{ cand.source.toUpperCase() }} · {{ cand.media_type }}</span>
+              <span
+                v-if="confidenceLabel(cand.match_confidence)"
+                class="tag"
+                :style="{ color: confidenceLabel(cand.match_confidence)!.color }"
+              >
+                {{ confidenceLabel(cand.match_confidence)!.text }}
+              </span>
               <span v-if="cand.rating > 0" class="tag" style="color: var(--ui-warn);">★ {{ cand.rating }}</span>
             </div>
             <div v-if="cand.original_title && cand.original_title !== cand.title" style="font-size: 12px; color: var(--muted);">

@@ -102,19 +102,47 @@ def _parse_season_dir(name: str, parent_name: str = "") -> int | None:
     return None
 
 
-def _parse_episode_info(filename: str, default_season: int | None = None) -> tuple[int, int | None]:
+_CODEC_OR_RES_NUM_RE = re.compile(
+    r"(?:(?:H\.?|x|DVH|AV|MPEG|VP)[\s._-]*26[456]|"
+    r"(?:2160|1080|720|576|480)[pi]?|"
+    r"\b(?:264|265|266|480|576|720|1080|2160)\b|"
+    r"\b[57]\.[10]\b|\b(?:8|10|12)bit\b|\b(?:24|25|30|50|60|120)fps\b)",
+    re.I,
+)
+
+_CONTAINER_DIR_NAMES = {
+    "电影", "movies", "movie", "漫威", "marvel", "dc", "动画", "动画电影", "动漫",
+    "合集", "系列", "4k", "hdr", "经典", "华语", "欧美", "日韩", "科幻", "动作",
+    "喜剧", "剧情", "恐怖", "纪录片", "downloads", "download", "下载", "新片", "未整理", "其他",
+}
+
+_MULTI_DISC_RE = re.compile(
+    r"(?:cd|disc|disk|part|pt)[\s._-]*\d+|[\s._-][上下中]$",
+    re.I,
+)
+
+
+def _parse_episode_info(
+    filename: str,
+    default_season: int | None = None,
+    *,
+    allow_bare: bool = True,
+) -> tuple[int, int | None]:
     stem = Path(filename).stem
     m = _EP_CODE_RE.search(stem)
     if m:
         s = int(m.group(1)) if m.group(1) else (default_season if default_season is not None else 1)
         ep = int(m.group(2) or m.group(3) or m.group(4))
         return s, ep
-    # Check bare trailing/standalone episode number like "03" or "[03]" when inside a known multi-ep/season folder
-    bare = re.search(r"(?:^|[\s._\-\[\(])(\d{1,3})(?:v\d)?(?:[\s._\-\]\)]|$)", stem)
-    if bare:
-        num = int(bare.group(1))
-        if 1 <= num <= 999 and not (1900 <= num <= 2099):
-            return (default_season if default_season is not None else 1), num
+    # Check bare trailing/standalone episode number like "03" or "[03]" only when allowed (multi-ep/TV/anime),
+    # stripping video codec/resolution tokens like `DVH 265`, `H.264`, `1080p` first so they never become "第 265 集".
+    if allow_bare:
+        cleaned = _CODEC_OR_RES_NUM_RE.sub(" ", stem)
+        bare = re.search(r"(?:^|[\s._\-\[\(])(\d{1,3})(?:v\d)?(?:[\s._\-\]\)]|$)", cleaned)
+        if bare:
+            num = int(bare.group(1))
+            if 1 <= num <= 999 and not (1900 <= num <= 2099):
+                return (default_season if default_season is not None else 1), num
     return (default_season if default_season is not None else 1), None
 
 
@@ -308,8 +336,14 @@ class MovieStore:
         self.db_path = db_path
         self.thumbs_dir = thumbs_dir / "movies"
         self.thumbs_dir.mkdir(parents=True, exist_ok=True)
-        self.actors_dir = self.thumbs_dir / "actors"
+        # Dedicated persistent asset cache folder (posters/fanarts/seasons/actors) & safe video replacement backups
+        self.media_cache_dir = self.db_path.parent / "media_cache"
+        self.media_cache_dir.mkdir(parents=True, exist_ok=True)
+        self.replaced_backup_dir = self.db_path.parent / "replaced_backup"
+        self.replaced_backup_dir.mkdir(parents=True, exist_ok=True)
+        self.actors_dir = self.media_cache_dir / "actors"
         self.actors_dir.mkdir(parents=True, exist_ok=True)
+        self.legacy_actors_dir = self.thumbs_dir / "actors"
         self.actors_cache_file = self.thumbs_dir / "actors_cache.json"
         self.ignored_paths_file = self.db_path.parent / "ignored_movie_paths.json"
         self.search_history_file = self.db_path.parent / "movie_search_history.json"
@@ -667,8 +701,37 @@ class MovieStore:
                     key=_natural_key,
                 )
 
-                # If video files sit directly in root dir, key each file individually so unrelated root movies don't merge
-                if dpath == root:
+                # Decide whether loose video files in `dpath` should be indexed individually by file path
+                # instead of collapsing under `dpath.name` (e.g. library root OR category container folders like
+                # `/电影/漫威/` holding both `钢铁侠/` subdirs and loose `.mkv` files).
+                is_container_dir = False
+                if dpath != root and not is_show_root and vids:
+                    if dirnames:
+                        # Any non-ignored subdirectory containing videos or deeper folders means `dpath` is a container
+                        for sub in dirnames:
+                            sp = dpath / sub
+                            try:
+                                for child in sp.iterdir():
+                                    if child.is_dir() or child.suffix.lower() in VIDEO_EXTS:
+                                        is_container_dir = True
+                                        break
+                            except OSError:
+                                pass
+                            if is_container_dir:
+                                break
+                    if not is_container_dir and lib_cat == "movie" and dpath.name.strip().lower() in _CONTAINER_DIR_NAMES:
+                        is_container_dir = True
+                    if not is_container_dir and lib_cat == "movie" and len(vids) >= 2:
+                        # Multiple distinct non-episode, non-multi-disc movie files dropped in one category folder
+                        has_ep_or_part = any(
+                            _EP_CODE_RE.search(Path(vf).stem) or _MULTI_DISC_RE.search(Path(vf).stem)
+                            for vf in vids
+                        )
+                        if not has_ep_or_part:
+                            is_container_dir = True
+
+                # If video files sit directly in root dir or a container/category dir, key each file individually
+                if dpath == root or is_container_dir:
                     for vname in vids:
                         vp = dpath / vname
                         try:
@@ -681,7 +744,7 @@ class MovieStore:
                         meta = _parse_nfo(nfo) if nfo.is_file() else {}
                         poster = _find_sidecar(dpath, vp.stem, (), "poster")
                         fanart = _find_sidecar(dpath, vp.stem, (), "fanart")
-                        s_num, ep_num = _parse_episode_info(vname, 1)
+                        s_num, ep_num = _parse_episode_info(vname, 1, allow_bare=(lib_cat != "movie"))
                         vf = {"name": vname, "path": str(vp), "size": sz, "season": s_num, "episode": ep_num}
                         res_t, dyn_r, aud_s = _get_specs(str(vp), str(vp), sz, f"{meta.get('title', '')} {vname}")
                         seen_folders.add(str(vp))
@@ -829,6 +892,7 @@ class MovieStore:
                     continue
                 valid_vids = []
                 total_size = 0
+                allow_bare_ep = len(vids) > 1 or lib_cat in ("anime", "series", "tv")
                 for vname in vids:
                     vp = dpath / vname
                     try:
@@ -836,7 +900,7 @@ class MovieStore:
                     except OSError:
                         continue
                     if sz > 0:
-                        s_num, ep_num = _parse_episode_info(vname, 1)
+                        s_num, ep_num = _parse_episode_info(vname, 1, allow_bare=allow_bare_ep)
                         total_size += sz
                         valid_vids.append({"name": vname, "path": str(vp), "size": sz, "season": s_num, "episode": ep_num})
                 if not valid_vids:
@@ -2362,7 +2426,10 @@ class MovieStore:
         if not clean:
             return None
         p = self._actor_avatar_path(clean)
-        return p if p.is_file() and p.stat().st_size > 100 else None
+        if p.is_file() and p.stat().st_size > 100:
+            return p
+        legacy = self.legacy_actors_dir / p.name
+        return legacy if legacy.is_file() and legacy.stat().st_size > 100 else None
 
     def _load_actors_cache(self) -> dict[str, dict[str, Any]]:
         if not self.actors_cache_file.is_file():
@@ -2453,11 +2520,21 @@ class MovieStore:
                 for g in item["genres"]:
                     genre_counts[g] = genre_counts.get(g, 0) + 1
 
-        with self._lock:
-            cache = self._load_actors_cache()
-            meta = dict(cache.get(clean_name) or {})
+        db_meta = self.get_scrape_cache("actor", clean_name.lower(), max_age_sec=14 * 86400)
+        if isinstance(db_meta, dict) and db_meta:
+            meta = dict(db_meta)
+        else:
+            with self._lock:
+                cache = self._load_actors_cache()
+                meta = dict(cache.get(clean_name) or {})
 
         avatar_file = self._actor_avatar_path(clean_name)
+        legacy_avatar = self.legacy_actors_dir / avatar_file.name
+        if not avatar_file.is_file() and legacy_avatar.is_file() and legacy_avatar.stat().st_size > 100:
+            try:
+                shutil.copy2(legacy_avatar, avatar_file)
+            except OSError:
+                pass
         cache_dirty = False
         if tmdb_client is not None and (not meta.get("fetched") or "person_id" not in meta):
             try:
@@ -2499,7 +2576,7 @@ class MovieStore:
             now_ts = time.time()
             cached_credits = meta.get("credits")
             credits_ts = float(meta.get("credits_ts") or 0)
-            if isinstance(cached_credits, list) and int(meta.get("credits_v") or 0) == 2 and (now_ts - credits_ts) < 86400:
+            if isinstance(cached_credits, list) and int(meta.get("credits_v") or 0) == 2 and (now_ts - credits_ts) < 7 * 86400:
                 remote_works_raw = cached_credits
             elif hasattr(tmdb_client, "get_person_credits"):
                 try:
@@ -2512,6 +2589,7 @@ class MovieStore:
                     logger.debug("Actor credits lookup failed for %s: %s", clean_name, exc)
 
         if cache_dirty:
+            self.set_scrape_cache("actor", clean_name.lower(), meta, query_norm=clean_name.lower(), source="tmdb")
             with self._lock:
                 cache = self._load_actors_cache()
                 cache[clean_name] = meta
@@ -3018,17 +3096,26 @@ class MovieStore:
         season: int = 1,
         *,
         tmdb_client: Any = None,
+        refresh: bool = False,
     ) -> dict[str, Any]:
         movie = self.get_movie(movie_id)
         if not movie:
             raise FileNotFoundError("影片不存在")
         s_num = int(season)
-        cache_key = f"{movie_id}:s{s_num}"
-        with self._lock:
-            cache = self._read_json_dict(self.episode_meta_cache_file)
-            cached = cache.get(cache_key)
-        if isinstance(cached, dict) and cached.get("episodes"):
-            return cached
+        # Key by normalized title + season so rescanning or re-matching shares cached series episode metadata
+        t_norm = re.sub(r"[\W_]+", "", str(movie.get("title") or "").lower()) or str(movie_id)
+        cache_key = f"{t_norm}:s{s_num}"
+        if not refresh:
+            cached = self.get_scrape_cache("episodes", cache_key, max_age_sec=30 * 86400)
+            if isinstance(cached, dict) and cached.get("episodes"):
+                return {**cached, "movie_id": movie_id, "from_cache": True}
+            # Fallback to legacy JSON cache
+            with self._lock:
+                legacy_cache = self._read_json_dict(self.episode_meta_cache_file)
+                legacy_hit = legacy_cache.get(f"{movie_id}:s{s_num}")
+            if isinstance(legacy_hit, dict) and legacy_hit.get("episodes"):
+                self.set_scrape_cache("episodes", cache_key, legacy_hit, query_norm=t_norm, source="tmdb")
+                return {**legacy_hit, "movie_id": movie_id, "from_cache": True}
         if tmdb_client is None:
             return {"movie_id": movie_id, "season": s_num, "tmdb_id": 0, "episodes": []}
 
@@ -3056,11 +3143,8 @@ class MovieStore:
             "fetched_at": _utc_now(),
         }
         if eps:
-            with self._lock:
-                cache = self._read_json_dict(self.episode_meta_cache_file)
-                cache[cache_key] = payload
-                self._write_json_dict(self.episode_meta_cache_file, cache)
-        return payload
+            self.set_scrape_cache("episodes", cache_key, payload, query_norm=t_norm, source="tmdb")
+        return {**payload, "from_cache": False}
 
     # --- Library Cross-Reference Helper ---
 
@@ -3096,8 +3180,20 @@ class MovieStore:
         *,
         exclude_jav: bool = False,
         tmdb_client: Any = None,
+        refresh: bool = False,
     ) -> dict[str, Any]:
-        items = tmdb_client.get_discover_list(kind=kind, page=page) if tmdb_client else []
+        cache_key = f"{kind}:p{page}"
+        items: list[dict[str, Any]] = []
+        from_cache = False
+        if not refresh:
+            cached = self.get_scrape_cache("discover", cache_key, max_age_sec=6 * 3600)
+            if isinstance(cached, list) and cached:
+                items = cached
+                from_cache = True
+        if not items and tmdb_client:
+            items = tmdb_client.get_discover_list(kind=kind, page=page)
+            if items:
+                self.set_scrape_cache("discover", cache_key, items, query_norm=cache_key, source="tmdb")
         local_idx = self._local_title_index(exclude_jav=exclude_jav)
         wl_ids = {int(x.get("tmdb_id") or 0) for x in self.list_watchlist(exclude_jav=exclude_jav) if x.get("tmdb_id")}
         enriched = []
@@ -3110,7 +3206,7 @@ class MovieStore:
                 "local_movie_id": mid,
                 "in_watchlist": tid in wl_ids if tid > 0 else False,
             })
-        return {"kind": kind, "page": page, "items": enriched}
+        return {"kind": kind, "page": page, "items": enriched, "from_cache": from_cache}
 
     # --- Collection Missing-Parts Detector ---
 
@@ -3120,6 +3216,7 @@ class MovieStore:
         *,
         exclude_jav: bool = False,
         tmdb_client: Any = None,
+        refresh: bool = False,
     ) -> dict[str, Any]:
         cname = str(collection_name or "").strip()
         if not cname:
@@ -3128,10 +3225,20 @@ class MovieStore:
         local_idx = self._local_title_index(exclude_jav=exclude_jav)
         wl_ids = {int(x.get("tmdb_id") or 0) for x in self.list_watchlist(exclude_jav=exclude_jav) if x.get("tmdb_id")}
 
+        cache_key = cname.lower()
         parts: list[dict[str, Any]] = []
         overview = ""
         backdrop_url = ""
-        if tmdb_client:
+        from_cache = False
+        if not refresh:
+            cached_coll = self.get_scrape_cache("collection", cache_key, max_age_sec=14 * 86400)
+            if isinstance(cached_coll, dict) and cached_coll.get("parts"):
+                overview = str(cached_coll.get("overview") or "")
+                backdrop_url = str(cached_coll.get("backdrop_url") or "")
+                parts = list(cached_coll.get("parts") or [])
+                from_cache = True
+
+        if not parts and tmdb_client:
             # Special case: Marvel MCU has multiple TMDB sub-collections; query key MCU anchor collections
             if cname == "漫威系列":
                 seen_tids: set[int] = set()
@@ -3163,6 +3270,14 @@ class MovieStore:
                     overview = str(coll.get("overview") or "")
                     backdrop_url = str(coll.get("backdrop_url") or "")
                     parts = list(coll.get("parts") or [])
+            if parts:
+                self.set_scrape_cache(
+                    "collection",
+                    cache_key,
+                    {"overview": overview, "backdrop_url": backdrop_url, "parts": parts},
+                    query_norm=cache_key,
+                    source="tmdb",
+                )
 
         owned: list[dict[str, Any]] = []
         missing: list[dict[str, Any]] = []
@@ -3187,4 +3302,1113 @@ class MovieStore:
             "owned_count": len(owned),
             "owned": owned,
             "missing": missing,
+            "from_cache": from_cache,
         }
+
+    # ================= Unified SQLite Scrape Cache & Scrape History =================
+
+    @staticmethod
+    def _parse_iso_ts(raw: str) -> float:
+        try:
+            dt = datetime.fromisoformat(str(raw or "").replace("Z", "+00:00"))
+            return dt.timestamp()
+        except Exception:
+            return 0.0
+
+    def get_scrape_cache(self, cache_kind: str, cache_key: str, *, max_age_sec: int = 7 * 86400) -> Any | None:
+        ck = str(cache_kind or "").strip()
+        key = str(cache_key or "").strip()
+        if not ck or not key:
+            return None
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT payload_json, updated_at FROM scrape_cache WHERE cache_kind = ? AND cache_key = ?",
+                (ck, key),
+            ).fetchone()
+            if not row:
+                return None
+            if max_age_sec > 0:
+                age = time.time() - self._parse_iso_ts(str(row["updated_at"] or ""))
+                if age > max_age_sec:
+                    return None
+            conn.execute(
+                "UPDATE scrape_cache SET hit_count = hit_count + 1 WHERE cache_kind = ? AND cache_key = ?",
+                (ck, key),
+            )
+            try:
+                return json.loads(row["payload_json"])
+            except Exception:
+                return None
+
+    def set_scrape_cache(
+        self,
+        cache_kind: str,
+        cache_key: str,
+        payload: Any,
+        *,
+        query_norm: str = "",
+        source: str = "auto",
+    ) -> None:
+        ck = str(cache_kind or "").strip()
+        key = str(cache_key or "").strip()
+        if not ck or not key:
+            return
+        now = _utc_now()
+        payload_text = json.dumps(payload, ensure_ascii=False)
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO scrape_cache (cache_kind, cache_key, query_norm, source, payload_json, hit_count, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+                ON CONFLICT(cache_kind, cache_key) DO UPDATE SET
+                    query_norm = excluded.query_norm,
+                    source = excluded.source,
+                    payload_json = excluded.payload_json,
+                    updated_at = excluded.updated_at
+                """,
+                (ck, key, query_norm[:200], source[:40], payload_text, now, now),
+            )
+
+    def get_scrape_cache_stats(self) -> dict[str, Any]:
+        with self._lock, self._connect() as conn:
+            kind_rows = conn.execute(
+                """
+                SELECT cache_kind, COUNT(*) AS entries, COALESCE(SUM(hit_count), 0) AS hits
+                FROM scrape_cache
+                GROUP BY cache_kind
+                """
+            ).fetchall()
+            hist_count = int(conn.execute("SELECT COUNT(*) FROM scrape_history").fetchone()[0] or 0)
+            race_count = int(conn.execute("SELECT COUNT(*) FROM download_races").fetchone()[0] or 0)
+
+        def _dir_stats(p: Path) -> dict[str, Any]:
+            cnt = 0
+            total_b = 0
+            if p.is_dir():
+                for root_d, _, files in os.walk(p):
+                    for fn in files:
+                        fp = Path(root_d) / fn
+                        try:
+                            st = fp.stat()
+                            cnt += 1
+                            total_b += int(st.st_size)
+                        except OSError:
+                            pass
+            return {"path": str(p), "file_count": cnt, "total_bytes": total_b}
+
+        by_kind = {
+            str(r["cache_kind"]): {"entries": int(r["entries"] or 0), "hits": int(r["hits"] or 0)}
+            for r in kind_rows
+        }
+        return {
+            "total_cache_entries": sum(v["entries"] for v in by_kind.values()),
+            "total_cache_hits": sum(v["hits"] for v in by_kind.values()),
+            "by_kind": by_kind,
+            "history_count": hist_count,
+            "race_count": race_count,
+            "media_cache": _dir_stats(self.media_cache_dir),
+            "replaced_backup": _dir_stats(self.replaced_backup_dir),
+        }
+
+    def clear_scrape_cache(self, *, cache_kind: str = "", clear_assets: bool = False) -> dict[str, Any]:
+        with self._lock, self._connect() as conn:
+            if cache_kind.strip():
+                cur = conn.execute("DELETE FROM scrape_cache WHERE cache_kind = ?", (cache_kind.strip(),))
+            else:
+                cur = conn.execute("DELETE FROM scrape_cache")
+            deleted_rows = int(cur.rowcount or 0)
+        removed_files = 0
+        if clear_assets and self.media_cache_dir.is_dir():
+            for sub in ("posters", "fanarts", "seasons"):
+                sp = self.media_cache_dir / sub
+                if sp.is_dir():
+                    for f in list(sp.iterdir()):
+                        if f.is_file():
+                            try:
+                                f.unlink()
+                                removed_files += 1
+                            except OSError:
+                                pass
+        return {"deleted_rows": deleted_rows, "removed_files": removed_files}
+
+    def record_scrape_history(
+        self,
+        *,
+        movie_id: int | None = None,
+        folder_path: str = "",
+        query: str = "",
+        year: str = "",
+        source: str = "auto",
+        action: str = "search",
+        matched_title: str = "",
+        matched_source: str = "",
+        matched_source_id: str = "",
+        candidates: list[dict[str, Any]] | None = None,
+        is_jav: bool = False,
+    ) -> dict[str, Any]:
+        clean_q = str(query or "").strip()
+        now = _utc_now()
+        compact_cands = [
+            {
+                "source": c.get("source", ""),
+                "source_id": c.get("source_id", ""),
+                "media_type": c.get("media_type", ""),
+                "title": c.get("title", ""),
+                "original_title": c.get("original_title", ""),
+                "year": c.get("year", ""),
+                "rating": c.get("rating", 0),
+                "overview": str(c.get("overview") or "")[:240],
+                "poster_url": c.get("poster_url", ""),
+                "fanart_url": c.get("fanart_url", ""),
+                "match_score": c.get("match_score", 0),
+                "match_confidence": c.get("match_confidence", ""),
+            }
+            for c in (candidates or [])[:12]
+            if isinstance(c, dict)
+        ]
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO scrape_history (
+                    movie_id, folder_path, query, year, source, action,
+                    matched_title, matched_source, matched_source_id,
+                    candidate_count, candidates_json, is_jav, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    int(movie_id) if movie_id is not None else None,
+                    str(folder_path or ""),
+                    clean_q,
+                    str(year or ""),
+                    str(source or "auto"),
+                    str(action or "search"),
+                    str(matched_title or ""),
+                    str(matched_source or ""),
+                    str(matched_source_id or ""),
+                    len(candidates or []),
+                    json.dumps(compact_cands, ensure_ascii=False),
+                    1 if is_jav else 0,
+                    now,
+                ),
+            )
+            hid = int(cur.lastrowid or 0)
+            # Keep latest 500 records bounded cleanly
+            conn.execute(
+                """
+                DELETE FROM scrape_history
+                WHERE history_id NOT IN (
+                    SELECT history_id FROM scrape_history ORDER BY history_id DESC LIMIT 500
+                )
+                """
+            )
+        return {
+            "history_id": hid,
+            "movie_id": movie_id,
+            "folder_path": folder_path,
+            "query": clean_q,
+            "year": year,
+            "source": source,
+            "action": action,
+            "matched_title": matched_title,
+            "matched_source": matched_source,
+            "matched_source_id": matched_source_id,
+            "candidate_count": len(candidates or []),
+            "candidates": compact_cands,
+            "created_at": now,
+        }
+
+    def list_scrape_history(
+        self,
+        *,
+        movie_id: int | None = None,
+        query: str = "",
+        exclude_jav: bool = False,
+        limit: int = 40,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = ["1=1"]
+        params: list[Any] = []
+        if movie_id is not None:
+            clauses.append("movie_id = ?")
+            params.append(int(movie_id))
+        if query.strip():
+            like = f"%{query.strip()}%"
+            clauses.append("(query LIKE ? OR matched_title LIKE ? OR folder_path LIKE ?)")
+            params.extend([like, like, like])
+        if exclude_jav:
+            clauses.append("is_jav = 0")
+        params.append(max(1, min(200, int(limit))))
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT * FROM scrape_history
+                WHERE {' AND '.join(clauses)}
+                ORDER BY history_id DESC
+                LIMIT ?
+                """,
+                tuple(params),
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            try:
+                cands = json.loads(r["candidates_json"] or "[]")
+            except Exception:
+                cands = []
+            out.append({
+                "history_id": int(r["history_id"]),
+                "movie_id": int(r["movie_id"]) if r["movie_id"] is not None else None,
+                "folder_path": str(r["folder_path"] or ""),
+                "query": str(r["query"] or ""),
+                "year": str(r["year"] or ""),
+                "source": str(r["source"] or "auto"),
+                "action": str(r["action"] or "search"),
+                "matched_title": str(r["matched_title"] or ""),
+                "matched_source": str(r["matched_source"] or ""),
+                "matched_source_id": str(r["matched_source_id"] or ""),
+                "candidate_count": int(r["candidate_count"] or 0),
+                "candidates": cands,
+                "created_at": str(r["created_at"] or ""),
+            })
+        return out
+
+    # ================= Multi-Source Parallel Download Racing & Safe Local Movie Replacement =================
+
+    @staticmethod
+    def _parse_speed_kbps(task: dict[str, Any]) -> float:
+        raw_bps = task.get("download_speed")
+        if isinstance(raw_bps, (int, float)) and raw_bps >= 0:
+            return round(float(raw_bps) / 1024.0, 2)
+        s = str(task.get("speed_str") or "").strip().upper()
+        m = re.search(r"([\d.]+)\s*(GB|MB|KB|B)\s*/?\s*S", s)
+        if not m:
+            return 0.0
+        val = float(m.group(1))
+        unit = m.group(2)
+        if unit == "GB":
+            return round(val * 1024.0 * 1024.0, 2)
+        if unit == "MB":
+            return round(val * 1024.0, 2)
+        if unit == "KB":
+            return round(val, 2)
+        return round(val / 1024.0, 2)
+
+    @staticmethod
+    def _discover_video_files(paths: list[str], fallback_dir: str = "") -> list[Path]:
+        found: list[Path] = []
+        seen: set[str] = set()
+
+        def _add(p: Path) -> None:
+            try:
+                if not p.is_file():
+                    return
+                if p.suffix.lower() not in VIDEO_EXTS or p.name.startswith("."):
+                    return
+                if p.stat().st_size <= 0:
+                    return
+                key = str(p.resolve())
+                if key not in seen:
+                    seen.add(key)
+                    found.append(p)
+            except OSError:
+                pass
+
+        for raw in paths:
+            if not raw:
+                continue
+            p = Path(raw)
+            if p.is_file():
+                _add(p)
+            elif p.is_dir():
+                for r, _, fnames in os.walk(p):
+                    for fn in fnames:
+                        _add(Path(r) / fn)
+
+        if not found and fallback_dir:
+            fdir = Path(fallback_dir)
+            if fdir.is_dir():
+                for r, _, fnames in os.walk(fdir):
+                    for fn in fnames:
+                        _add(Path(r) / fn)
+
+        found.sort(key=lambda x: x.stat().st_size if x.is_file() else 0, reverse=True)
+        return found
+
+    def replace_movie_videos(self, movie_id: int, new_video_paths: list[str | Path]) -> dict[str, Any]:
+        """Safely replace an existing movie's video file(s), backing up old files and preserving metadata & watch history."""
+        valid_new = self._discover_video_files([str(p) for p in new_video_paths])
+        if not valid_new:
+            raise FileNotFoundError("未找到可用于替换的有效新视频文件")
+
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT m.*, ml.root_path AS lib_root, ml.category AS lib_category FROM movies m "
+                "JOIN movie_libraries ml ON ml.library_id = m.library_id WHERE m.movie_id = ?",
+                (movie_id,),
+            ).fetchone()
+            if not row:
+                raise FileNotFoundError("目标本地影片不存在")
+
+            raw_folder = Path(str(row["folder_path"] or ""))
+            old_videos = json.loads(row["video_files_json"] or "[]")
+            is_root_file = raw_folder.is_file() or (
+                len(old_videos) == 1 and str(raw_folder) == str(old_videos[0].get("path") or "")
+            )
+            target_dir = raw_folder.parent if is_root_file else raw_folder
+            target_dir.mkdir(parents=True, exist_ok=True)
+
+            ts_tag = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+            backup_dir = self.replaced_backup_dir / f"movie_{movie_id}_{ts_tag}"
+            backup_dir.mkdir(parents=True, exist_ok=True)
+
+            # Step 1: Move existing video file(s) safely into replaced_backup/
+            backed_up: list[str] = []
+            old_primary_stem = Path(str(row["primary_video_path"] or "")).stem
+            for ov in old_videos:
+                op = Path(str(ov.get("path") or ""))
+                if op.is_file():
+                    dst_bak = backup_dir / op.name
+                    if dst_bak.exists():
+                        dst_bak = backup_dir / f"{op.stem}_{uuid.uuid4().hex[:6]}{op.suffix}"
+                    shutil.move(str(op), str(dst_bak))
+                    backed_up.append(str(dst_bak))
+
+            # Step 2: Move new video file(s) into the movie's target folder
+            placed_videos: list[dict[str, Any]] = []
+            lib_cat = str(row["category_override"] or row["lib_category"] or "movie").lower()
+            allow_bare = len(valid_new) > 1 or lib_cat in ("anime", "series", "tv")
+            total_size = 0
+            for src_vp in valid_new:
+                dst_vp = target_dir / src_vp.name
+                if dst_vp.exists() and dst_vp.resolve() != src_vp.resolve():
+                    dst_vp = target_dir / f"{src_vp.stem}_{ts_tag}{src_vp.suffix}"
+                if dst_vp.resolve() != src_vp.resolve():
+                    shutil.move(str(src_vp), str(dst_vp))
+                sz = int(dst_vp.stat().st_size)
+                total_size += sz
+                s_num, ep_num = _parse_episode_info(dst_vp.name, 1, allow_bare=allow_bare)
+                placed_videos.append({
+                    "name": dst_vp.name,
+                    "path": str(dst_vp),
+                    "size": sz,
+                    "season": s_num,
+                    "episode": ep_num,
+                })
+
+            placed_videos.sort(key=lambda v: (int(v.get("season") or 1), int(v.get("episode") or 99999), _natural_key(v["name"])))
+            new_primary = placed_videos[0]["path"]
+            new_primary_stem = Path(new_primary).stem
+            new_folder_path = new_primary if (is_root_file and len(placed_videos) == 1) else str(target_dir)
+            new_poster = str(row["poster_path"] or "")
+            new_fanart = str(row["fanart_path"] or "")
+            new_nfo = str(row["nfo_path"] or "")
+
+            # Keep root-file sidecars (.nfo / -poster.jpg / -fanart.jpg) linked to the new video stem
+            if is_root_file and old_primary_stem and new_primary_stem != old_primary_stem:
+                for col_name, cur_val in (("nfo_path", new_nfo), ("poster_path", new_poster), ("fanart_path", new_fanart)):
+                    if not cur_val:
+                        continue
+                    sp = Path(cur_val)
+                    if sp.is_file() and sp.parent == target_dir and sp.stem.lower().startswith(old_primary_stem.lower()):
+                        tail = sp.stem[len(old_primary_stem) :]
+                        dst_sidecar = target_dir / f"{new_primary_stem}{tail}{sp.suffix}"
+                        if not dst_sidecar.exists():
+                            try:
+                                sp.rename(dst_sidecar)
+                                if col_name == "nfo_path":
+                                    new_nfo = str(dst_sidecar)
+                                elif col_name == "poster_path":
+                                    new_poster = str(dst_sidecar)
+                                else:
+                                    new_fanart = str(dst_sidecar)
+                            except OSError:
+                                pass
+
+            res_t, dyn_r, aud_s = self._extract_tech_specs(Path(new_primary), f"{row['title']} {Path(new_primary).name}")
+            now = _utc_now()
+            conn.execute(
+                """
+                UPDATE movies SET
+                    folder_path = ?, video_files_json = ?, primary_video_path = ?, file_size = ?,
+                    resolution_tier = ?, dynamic_range = ?, audio_spec = ?,
+                    poster_path = ?, fanart_path = ?, nfo_path = ?, updated_at = ?
+                WHERE movie_id = ?
+                """,
+                (
+                    new_folder_path,
+                    json.dumps(placed_videos, ensure_ascii=False),
+                    new_primary,
+                    total_size,
+                    res_t,
+                    dyn_r,
+                    aud_s,
+                    new_poster,
+                    new_fanart,
+                    new_nfo,
+                    now,
+                    movie_id,
+                ),
+            )
+            conn.execute(
+                "UPDATE watch_history SET video_path = ? WHERE movie_id = ?",
+                (new_primary, movie_id),
+            )
+
+        return {
+            "ok": True,
+            "movie": self.get_movie(movie_id),
+            "backup_dir": str(backup_dir),
+            "backed_up_files": backed_up,
+            "replaced_count": len(placed_videos),
+        }
+
+    def _serialize_race_row(self, row: sqlite3.Row) -> dict[str, Any]:
+        def _jload(raw: str, default: Any) -> Any:
+            try:
+                return json.loads(raw or "")
+            except Exception:
+                return default
+
+        return {
+            "race_id": str(row["race_id"]),
+            "title": str(row["title"]),
+            "original_title": str(row["original_title"] or ""),
+            "poster_url": str(row["poster_url"] or ""),
+            "year": str(row["year"] or ""),
+            "media_type": str(row["media_type"] or "movie"),
+            "category": str(row["category"] or "movie"),
+            "target_movie_id": int(row["target_movie_id"]) if row["target_movie_id"] is not None else None,
+            "replace_mode": str(row["replace_mode"] or "none"),
+            "concurrency": int(row["concurrency"] or 2),
+            "min_speed_kbps": float(row["min_speed_kbps"] or 150.0),
+            "stall_timeout_sec": int(row["stall_timeout_sec"] or 90),
+            "auto_cancel_others": bool(row["auto_cancel_others"]),
+            "status": str(row["status"] or "racing"),
+            "winner_gid": str(row["winner_gid"] or ""),
+            "winner_path": str(row["winner_path"] or ""),
+            "backup_dir": str(row["backup_dir"] or ""),
+            "candidates": _jload(row["candidates_json"], []),
+            "active_tasks": _jload(row["active_tasks_json"], []),
+            "logs": _jload(row["logs_json"], []),
+            "created_at": str(row["created_at"] or ""),
+            "updated_at": str(row["updated_at"] or ""),
+        }
+
+    @staticmethod
+    def _hub_push_candidate(
+        hub_base_url: str,
+        cand: dict[str, Any],
+        save_dir: str,
+        media_type: str = "movie",
+        *,
+        push_fn: Any = None,
+    ) -> tuple[bool, str, str]:
+        if push_fn is not None:
+            return push_fn(cand, save_dir)
+        base = str(hub_base_url or "").strip().rstrip("/")
+        if not base:
+            return False, "", "未配置 Media Hub 地址"
+        try:
+            import httpx  # noqa: PLC0415
+
+            Path(save_dir).mkdir(parents=True, exist_ok=True)
+            payload = {
+                "magnet": str(cand.get("magnet") or ""),
+                "torrent_url": str(cand.get("torrent_url") or ""),
+                "title": str(cand.get("title") or ""),
+                "dir": save_dir,
+                "type": media_type or "movie",
+                "size": str(cand.get("size") or ""),
+                "seeders": int(cand.get("seeders") or 0),
+                "resolution": str(cand.get("resolution") or ""),
+                "source": str(cand.get("source") or ""),
+                "hash": str(cand.get("hash") or ""),
+                "tags": list(cand.get("tags") or []),
+                "record_history": True,
+            }
+            with httpx.Client(timeout=10.0) as cli:
+                r = cli.post(f"{base}/api/download", json=payload)
+                data = r.json() if r.status_code == 200 else {}
+            if data.get("success") and data.get("gid"):
+                return True, str(data["gid"]), ""
+            return False, "", str(data.get("error") or f"HTTP {r.status_code}")
+        except Exception as exc:
+            return False, "", str(exc)
+
+    @staticmethod
+    def _hub_cancel_gid(hub_base_url: str, gid: str, *, cancel_fn: Any = None) -> None:
+        if not gid:
+            return
+        if cancel_fn is not None:
+            cancel_fn(gid)
+            return
+        base = str(hub_base_url or "").strip().rstrip("/")
+        if not base:
+            return
+        try:
+            import httpx  # noqa: PLC0415
+
+            with httpx.Client(timeout=4.0) as cli:
+                for act in ("force_remove", "remove", "remove_result"):
+                    try:
+                        cli.post(f"{base}/api/task_action", json={"action": act, "gid": gid})
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    @staticmethod
+    def _hub_fetch_aria2_tasks(hub_base_url: str) -> list[dict[str, Any]]:
+        base = str(hub_base_url or "").strip().rstrip("/")
+        if not base:
+            return []
+        try:
+            import httpx  # noqa: PLC0415
+
+            with httpx.Client(timeout=2.5) as cli:
+                r = cli.get(f"{base}/api/tasks")
+                if r.status_code != 200:
+                    return []
+                data = r.json()
+                out: list[dict[str, Any]] = []
+                for bucket in ("active", "waiting", "stopped"):
+                    for t in data.get(bucket) or []:
+                        if isinstance(t, dict):
+                            out.append({**t, "_bucket": bucket})
+                return out
+        except Exception:
+            return []
+
+    def create_download_race(
+        self,
+        payload: dict[str, Any],
+        *,
+        hub_base_url: str = "",
+        push_fn: Any = None,
+    ) -> dict[str, Any]:
+        raw_cands = [c for c in (payload.get("candidates") or []) if isinstance(c, dict) and (c.get("magnet") or c.get("torrent_url"))]
+        if not raw_cands:
+            raise ValueError("请至少提供 1 条包含磁力或种子的候选片源")
+
+        # Deduplicate candidates by hash or magnet
+        dedup_cands: list[dict[str, Any]] = []
+        seen_keys: set[str] = set()
+        for idx, c in enumerate(raw_cands):
+            key = str(c.get("hash") or c.get("magnet") or c.get("torrent_url") or idx).strip().lower()
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            dedup_cands.append({
+                "index": len(dedup_cands),
+                "title": str(c.get("title") or payload.get("title") or f"候选源 #{len(dedup_cands) + 1}"),
+                "magnet": str(c.get("magnet") or ""),
+                "torrent_url": str(c.get("torrent_url") or ""),
+                "size": str(c.get("size") or ""),
+                "seeders": int(c.get("seeders") or 0),
+                "resolution": str(c.get("resolution") or ""),
+                "source": str(c.get("source") or ""),
+                "hash": str(c.get("hash") or ""),
+                "tags": list(c.get("tags") or []),
+                "state": "queued",
+            })
+
+        race_id = f"race_{uuid.uuid4().hex[:10]}"
+        title = str(payload.get("title") or dedup_cands[0]["title"]).strip()
+        concurrency = max(1, min(4, int(payload.get("concurrency") or 2)))
+        min_speed_kbps = max(10.0, float(payload.get("min_speed_kbps") or 150.0))
+        stall_timeout_sec = max(20, int(payload.get("stall_timeout_sec") or 90))
+        auto_cancel_others = bool(payload.get("auto_cancel_others", True))
+        target_movie_id = int(payload["target_movie_id"]) if payload.get("target_movie_id") is not None else None
+        replace_mode = str(payload.get("replace_mode") or ("manual" if target_movie_id is not None else "none")).strip().lower()
+        if replace_mode not in ("none", "manual", "auto"):
+            replace_mode = "manual" if target_movie_id is not None else "none"
+
+        base_save_dir = str(payload.get("save_dir") or "").strip()
+        if not base_save_dir:
+            base_save_dir = str(self.media_cache_dir / "race_staging")
+        now = _utc_now()
+
+        active_tasks: list[dict[str, Any]] = []
+        logs: list[str] = [f"[{now}] 🏁 启动多源竞速「{title}」（并发 {min(concurrency, len(dedup_cands))} 源，共 {len(dedup_cands)} 条候选）"]
+
+        launched = 0
+        for cand in dedup_cands:
+            if launched >= concurrency:
+                break
+            slot_dir = str(Path(base_save_dir) / f"{race_id}_s{cand['index']}")
+            ok, gid, err = self._hub_push_candidate(
+                hub_base_url,
+                cand,
+                slot_dir,
+                media_type=str(payload.get("media_type") or "movie"),
+                push_fn=push_fn,
+            )
+            if ok and gid:
+                cand["state"] = "active"
+                active_tasks.append({
+                    "gid": gid,
+                    "candidate_index": cand["index"],
+                    "title": cand["title"],
+                    "magnet": cand["magnet"],
+                    "size": cand["size"],
+                    "seeders": cand["seeders"],
+                    "resolution": cand["resolution"],
+                    "source": cand["source"],
+                    "save_dir": slot_dir,
+                    "status": "downloading",
+                    "progress": 0.0,
+                    "speed_kbps": 0.0,
+                    "speed_str": "准备中",
+                    "size_done": "0 B",
+                    "size_total": cand["size"],
+                    "started_at": now,
+                    "last_fast_at": now,
+                    "completed_path": "",
+                    "fail_reason": "",
+                })
+                launched += 1
+                logs.append(f"[{now}] ▶️ 已启动源 #{cand['index'] + 1} (GID {gid[:8]}): {cand['title'][:60]}")
+            else:
+                cand["state"] = "failed"
+                logs.append(f"[{now}] ⚠️ 源 #{cand['index'] + 1} 推入失败: {err}")
+
+        if not active_tasks:
+            raise RuntimeError("所有候选片源均推送下载失败，请检查 Media Hub / Aria2 服务状态")
+
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO download_races (
+                    race_id, title, original_title, poster_url, year, media_type, category,
+                    target_movie_id, replace_mode, concurrency, min_speed_kbps, stall_timeout_sec,
+                    auto_cancel_others, status, winner_gid, winner_path, backup_dir,
+                    candidates_json, active_tasks_json, logs_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'racing', '', '', '', ?, ?, ?, ?, ?)
+                """,
+                (
+                    race_id,
+                    title,
+                    str(payload.get("original_title") or ""),
+                    str(payload.get("poster_url") or ""),
+                    str(payload.get("year") or ""),
+                    str(payload.get("media_type") or "movie"),
+                    str(payload.get("category") or "movie"),
+                    target_movie_id,
+                    replace_mode,
+                    concurrency,
+                    min_speed_kbps,
+                    stall_timeout_sec,
+                    1 if auto_cancel_others else 0,
+                    json.dumps(dedup_cands, ensure_ascii=False),
+                    json.dumps(active_tasks, ensure_ascii=False),
+                    json.dumps(logs[-40:], ensure_ascii=False),
+                    now,
+                    now,
+                ),
+            )
+            row = conn.execute("SELECT * FROM download_races WHERE race_id = ?", (race_id,)).fetchone()
+        return self._serialize_race_row(row)
+
+    def get_download_race(self, race_id: str) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM download_races WHERE race_id = ?", (race_id,)).fetchone()
+        return self._serialize_race_row(row) if row else None
+
+    def has_active_download_races(self) -> bool:
+        with self._lock, self._connect() as conn:
+            cnt = conn.execute("SELECT COUNT(*) FROM download_races WHERE status = 'racing'").fetchone()[0]
+        return int(cnt or 0) > 0
+
+    def list_download_races(
+        self,
+        *,
+        exclude_jav: bool = False,
+        include_finished: bool = True,
+        hub_base_url: str = "",
+    ) -> list[dict[str, Any]]:
+        if hub_base_url and self.has_active_download_races():
+            self.tick_download_races(hub_base_url=hub_base_url)
+        clauses = ["1=1"]
+        if exclude_jav:
+            clauses.append("LOWER(category) != 'jav'")
+        if not include_finished:
+            clauses.append("status IN ('racing', 'ready_to_replace')")
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM download_races WHERE {' AND '.join(clauses)} ORDER BY updated_at DESC LIMIT 30"
+            ).fetchall()
+        return [self._serialize_race_row(r) for r in rows]
+
+    def tick_download_races(
+        self,
+        *,
+        hub_base_url: str = "",
+        live_tasks_override: list[dict[str, Any]] | None = None,
+        push_fn: Any = None,
+        cancel_fn: Any = None,
+        now_ts: float | None = None,
+    ) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT * FROM download_races WHERE status = 'racing' ORDER BY created_at ASC").fetchall()
+        if not rows:
+            return []
+
+        live_tasks = live_tasks_override if live_tasks_override is not None else self._hub_fetch_aria2_tasks(hub_base_url)
+        by_gid = {str(t.get("gid") or ""): t for t in live_tasks if t.get("gid")}
+        cur_ts = float(now_ts if now_ts is not None else time.time())
+        now_iso = datetime.fromtimestamp(cur_ts, tz=timezone.utc).isoformat(timespec="seconds")
+
+        updated_races: list[dict[str, Any]] = []
+        for row in rows:
+            race = self._serialize_race_row(row)
+            cands: list[dict[str, Any]] = race["candidates"]
+            tasks: list[dict[str, Any]] = race["active_tasks"]
+            logs: list[str] = race["logs"]
+            changed = False
+            winner_task: dict[str, Any] | None = None
+
+            for t in tasks:
+                if t.get("status") in ("cancelled_by_winner", "switched_slow", "failed"):
+                    continue
+                live = by_gid.get(str(t.get("gid") or ""))
+                # Follow Aria2 magnet metadata -> actual torrent payload GID transition seamlessly
+                if live and live.get("followed_by"):
+                    next_gid = str(live["followed_by"][0])
+                    if next_gid and next_gid != t["gid"]:
+                        t["gid"] = next_gid
+                        logs.append(f"[{now_iso}] 🔗 源 #{t['candidate_index'] + 1} 元数据解析完成，切换追踪 GID {next_gid[:8]}")
+                        live = by_gid.get(next_gid)
+                        changed = True
+                if not live:
+                    continue
+
+                st_raw = str(live.get("status") or "").lower()
+                prog = float(live.get("progress") or t.get("progress") or 0.0)
+                spd_kbps = self._parse_speed_kbps(live)
+                spd_str = str(live.get("speed_str") or t.get("speed_str") or "")
+                sz_done = str(live.get("size_done") or t.get("size_done") or "")
+                sz_tot = str(live.get("size_total") or t.get("size_total") or "")
+
+                new_st = (
+                    "completed"
+                    if st_raw == "complete"
+                    else ("error" if st_raw == "error" else ("paused" if st_raw == "paused" else "downloading"))
+                )
+                if (
+                    t.get("status") != new_st
+                    or t.get("progress") != prog
+                    or t.get("speed_kbps") != spd_kbps
+                    or t.get("speed_str") != spd_str
+                ):
+                    t["status"] = new_st
+                    t["progress"] = prog
+                    t["speed_kbps"] = spd_kbps
+                    t["speed_str"] = spd_str
+                    t["size_done"] = sz_done
+                    t["size_total"] = sz_tot
+                    changed = True
+
+                if spd_kbps >= race["min_speed_kbps"] or prog >= 25.0:
+                    t["last_fast_at"] = now_iso
+
+                if new_st == "completed":
+                    vfiles = self._discover_video_files(list(live.get("files") or []), str(t.get("save_dir") or live.get("dir") or ""))
+                    if vfiles:
+                        t["completed_path"] = str(vfiles[0])
+                        t["completed_files"] = [str(p) for p in vfiles]
+                    elif live.get("files"):
+                        t["completed_path"] = str(live["files"][0])
+                    if winner_task is None:
+                        winner_task = t
+
+            if winner_task is not None:
+                race["winner_gid"] = str(winner_task["gid"])
+                race["winner_path"] = str(winner_task.get("completed_path") or "")
+                logs.append(f"[{now_iso}] 🏆 源 #{winner_task['candidate_index'] + 1} 率先下载完成！")
+                if race["auto_cancel_others"]:
+                    cancelled_cnt = 0
+                    for other in tasks:
+                        if other["gid"] != winner_task["gid"] and other.get("status") in ("downloading", "paused"):
+                            self._hub_cancel_gid(hub_base_url, str(other["gid"]), cancel_fn=cancel_fn)
+                            other["status"] = "cancelled_by_winner"
+                            other["fail_reason"] = "已有更快的同片任务完成，自动删除"
+                            cancelled_cnt += 1
+                    if cancelled_cnt:
+                        logs.append(f"[{now_iso}] 🧹 已自动取消其余 {cancelled_cnt} 个慢速竞争任务")
+
+                if race["target_movie_id"] is not None:
+                    win_files = list(winner_task.get("completed_files") or ([race["winner_path"]] if race["winner_path"] else []))
+                    if race["replace_mode"] == "auto" and win_files:
+                        try:
+                            rep = self.replace_movie_videos(int(race["target_movie_id"]), win_files)
+                            race["status"] = "replaced"
+                            race["backup_dir"] = str(rep.get("backup_dir") or "")
+                            logs.append(f"[{now_iso}] 🔄 已自动替换原片并备份旧文件至 {race['backup_dir']}")
+                        except Exception as exc:
+                            race["status"] = "ready_to_replace"
+                            logs.append(f"[{now_iso}] ⚠️ 自动替换待确认: {exc}")
+                    else:
+                        race["status"] = "ready_to_replace"
+                        logs.append(f"[{now_iso}] ✅ 新片源已就绪，请点击「确认替换原片」完成洗版")
+                else:
+                    race["status"] = "completed"
+                changed = True
+            else:
+                # Slow-speed / stalled auto-failover: replace slow or errored task with next queued backup candidate
+                for t in list(tasks):
+                    if t.get("status") not in ("downloading", "error"):
+                        continue
+                    last_fast_ts = self._parse_iso_ts(str(t.get("last_fast_at") or t.get("started_at") or race["created_at"]))
+                    stalled_sec = max(0.0, cur_ts - last_fast_ts)
+                    is_slow = (
+                        t.get("status") == "error"
+                        or (
+                            stalled_sec >= race["stall_timeout_sec"]
+                            and float(t.get("speed_kbps") or 0.0) < race["min_speed_kbps"]
+                            and float(t.get("progress") or 0.0) < 15.0
+                        )
+                    )
+                    if not is_slow:
+                        continue
+                    next_cand = next((c for c in cands if c.get("state") == "queued"), None)
+                    if not next_cand:
+                        continue
+                    self._hub_cancel_gid(hub_base_url, str(t["gid"]), cancel_fn=cancel_fn)
+                    old_spd = t.get("speed_str") or f"{t.get('speed_kbps', 0)} KB/s"
+                    t["status"] = "switched_slow"
+                    t["fail_reason"] = f"速度过低 ({old_spd})，已自动切换备用源"
+                    slot_base = str(Path(str(t.get("save_dir") or self.media_cache_dir / "race_staging")).parent)
+                    new_dir = str(Path(slot_base) / f"{race['race_id']}_s{next_cand['index']}")
+                    ok, new_gid, err = self._hub_push_candidate(
+                        hub_base_url,
+                        next_cand,
+                        new_dir,
+                        media_type=race["media_type"],
+                        push_fn=push_fn,
+                    )
+                    if ok and new_gid:
+                        next_cand["state"] = "active"
+                        tasks.append({
+                            "gid": new_gid,
+                            "candidate_index": next_cand["index"],
+                            "title": next_cand["title"],
+                            "magnet": next_cand["magnet"],
+                            "size": next_cand["size"],
+                            "seeders": next_cand["seeders"],
+                            "resolution": next_cand["resolution"],
+                            "source": next_cand["source"],
+                            "save_dir": new_dir,
+                            "status": "downloading",
+                            "progress": 0.0,
+                            "speed_kbps": 0.0,
+                            "speed_str": "切换启动中",
+                            "size_done": "0 B",
+                            "size_total": next_cand["size"],
+                            "started_at": now_iso,
+                            "last_fast_at": now_iso,
+                            "completed_path": "",
+                            "fail_reason": "",
+                        })
+                        logs.append(
+                            f"[{now_iso}] ⚡ 源 #{t['candidate_index'] + 1} 持续低速 ({old_spd})，自动切换至备用源 #{next_cand['index'] + 1} (GID {new_gid[:8]})"
+                        )
+                    else:
+                        next_cand["state"] = "failed"
+                        logs.append(f"[{now_iso}] ⚠️ 备用源 #{next_cand['index'] + 1} 切换失败: {err}")
+                    changed = True
+
+            if changed:
+                race["updated_at"] = now_iso
+                with self._lock, self._connect() as conn:
+                    conn.execute(
+                        """
+                        UPDATE download_races SET
+                            status = ?, winner_gid = ?, winner_path = ?, backup_dir = ?,
+                            candidates_json = ?, active_tasks_json = ?, logs_json = ?, updated_at = ?
+                        WHERE race_id = ?
+                        """,
+                        (
+                            race["status"],
+                            race["winner_gid"],
+                            race["winner_path"],
+                            race["backup_dir"],
+                            json.dumps(cands, ensure_ascii=False),
+                            json.dumps(tasks, ensure_ascii=False),
+                            json.dumps(logs[-40:], ensure_ascii=False),
+                            now_iso,
+                            race["race_id"],
+                        ),
+                    )
+            updated_races.append(race)
+        return updated_races
+
+    def keep_race_winner(
+        self,
+        race_id: str,
+        gid: str,
+        *,
+        cancel_others: bool = True,
+        hub_base_url: str = "",
+        cancel_fn: Any = None,
+    ) -> dict[str, Any]:
+        race = self.get_download_race(race_id)
+        if not race:
+            raise FileNotFoundError("竞速任务不存在")
+        target = next((t for t in race["active_tasks"] if str(t.get("gid")) == str(gid)), None)
+        if not target:
+            raise FileNotFoundError("指定的子任务不存在")
+        now_iso = _utc_now()
+        if cancel_others:
+            for other in race["active_tasks"]:
+                if str(other.get("gid")) != str(gid) and other.get("status") in ("downloading", "paused"):
+                    self._hub_cancel_gid(hub_base_url, str(other["gid"]), cancel_fn=cancel_fn)
+                    other["status"] = "cancelled_by_winner"
+                    other["fail_reason"] = "用户手动保留优胜源，已删除"
+        race["winner_gid"] = str(gid)
+        if target.get("completed_path"):
+            race["winner_path"] = str(target["completed_path"])
+        race["logs"].append(f"[{now_iso}] 🎯 用户手动选定保留源 #{target['candidate_index'] + 1} 并清理其余并发任务")
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE download_races SET winner_gid = ?, winner_path = ?, active_tasks_json = ?, logs_json = ?, updated_at = ? WHERE race_id = ?",
+                (
+                    race["winner_gid"],
+                    race["winner_path"],
+                    json.dumps(race["active_tasks"], ensure_ascii=False),
+                    json.dumps(race["logs"][-40:], ensure_ascii=False),
+                    now_iso,
+                    race_id,
+                ),
+            )
+        return self.get_download_race(race_id) or race
+
+    def switch_race_source(
+        self,
+        race_id: str,
+        gid: str,
+        *,
+        hub_base_url: str = "",
+        push_fn: Any = None,
+        cancel_fn: Any = None,
+    ) -> dict[str, Any]:
+        race = self.get_download_race(race_id)
+        if not race:
+            raise FileNotFoundError("竞速任务不存在")
+        target = next((t for t in race["active_tasks"] if str(t.get("gid")) == str(gid)), None)
+        if not target:
+            raise FileNotFoundError("指定的子任务不存在")
+        next_cand = next((c for c in race["candidates"] if c.get("state") == "queued"), None)
+        if not next_cand:
+            raise ValueError("已无更多备用片源可切换")
+
+        now_iso = _utc_now()
+        self._hub_cancel_gid(hub_base_url, str(gid), cancel_fn=cancel_fn)
+        target["status"] = "switched_slow"
+        target["fail_reason"] = "用户手动切换至备用片源"
+        slot_base = str(Path(str(target.get("save_dir") or self.media_cache_dir / "race_staging")).parent)
+        new_dir = str(Path(slot_base) / f"{race_id}_s{next_cand['index']}")
+        ok, new_gid, err = self._hub_push_candidate(
+            hub_base_url,
+            next_cand,
+            new_dir,
+            media_type=race["media_type"],
+            push_fn=push_fn,
+        )
+        if not ok or not new_gid:
+            next_cand["state"] = "failed"
+            raise RuntimeError(f"备用片源推送失败: {err}")
+
+        next_cand["state"] = "active"
+        race["active_tasks"].append({
+            "gid": new_gid,
+            "candidate_index": next_cand["index"],
+            "title": next_cand["title"],
+            "magnet": next_cand["magnet"],
+            "size": next_cand["size"],
+            "seeders": next_cand["seeders"],
+            "resolution": next_cand["resolution"],
+            "source": next_cand["source"],
+            "save_dir": new_dir,
+            "status": "downloading",
+            "progress": 0.0,
+            "speed_kbps": 0.0,
+            "speed_str": "切换启动中",
+            "size_done": "0 B",
+            "size_total": next_cand["size"],
+            "started_at": now_iso,
+            "last_fast_at": now_iso,
+            "completed_path": "",
+            "fail_reason": "",
+        })
+        race["logs"].append(f"[{now_iso}] ⚡ 手动替换慢源 #{target['candidate_index'] + 1} -> 备用源 #{next_cand['index'] + 1} (GID {new_gid[:8]})")
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE download_races SET candidates_json = ?, active_tasks_json = ?, logs_json = ?, updated_at = ? WHERE race_id = ?",
+                (
+                    json.dumps(race["candidates"], ensure_ascii=False),
+                    json.dumps(race["active_tasks"], ensure_ascii=False),
+                    json.dumps(race["logs"][-40:], ensure_ascii=False),
+                    now_iso,
+                    race_id,
+                ),
+            )
+        return self.get_download_race(race_id) or race
+
+    def apply_race_replacement(self, race_id: str, gid: str = "") -> dict[str, Any]:
+        race = self.get_download_race(race_id)
+        if not race:
+            raise FileNotFoundError("竞速任务不存在")
+        if race["target_movie_id"] is None:
+            raise ValueError("该下载任务未绑定需要替换的本地影片")
+        chosen = None
+        if gid:
+            chosen = next((t for t in race["active_tasks"] if str(t.get("gid")) == str(gid)), None)
+        if not chosen and race["winner_gid"]:
+            chosen = next((t for t in race["active_tasks"] if str(t.get("gid")) == str(race["winner_gid"])), None)
+        if not chosen:
+            chosen = next((t for t in race["active_tasks"] if t.get("status") == "completed"), None)
+        if not chosen:
+            raise ValueError("尚无已下载完成的片源可用于替换")
+
+        cand_paths: list[str] = list(chosen.get("completed_files") or [])
+        if chosen.get("completed_path"):
+            cand_paths.append(str(chosen["completed_path"]))
+        if race["winner_path"]:
+            cand_paths.append(str(race["winner_path"]))
+        vfiles = self._discover_video_files(cand_paths, str(chosen.get("save_dir") or ""))
+        if not vfiles:
+            raise FileNotFoundError("下载目录中未找到已完成的视频文件")
+
+        rep = self.replace_movie_videos(int(race["target_movie_id"]), [str(p) for p in vfiles])
+        now_iso = _utc_now()
+        race["status"] = "replaced"
+        race["backup_dir"] = str(rep.get("backup_dir") or "")
+        race["logs"].append(f"[{now_iso}] ✅ 已完成洗版替换，旧片备份在 {race['backup_dir']}")
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE download_races SET status = 'replaced', backup_dir = ?, logs_json = ?, updated_at = ? WHERE race_id = ?",
+                (race["backup_dir"], json.dumps(race["logs"][-40:], ensure_ascii=False), now_iso, race_id),
+            )
+        return {
+            "ok": True,
+            "race": self.get_download_race(race_id) or race,
+            "movie": rep.get("movie"),
+            "backup_dir": race["backup_dir"],
+        }
+
+    def cancel_download_race(
+        self,
+        race_id: str,
+        *,
+        delete_tasks: bool = True,
+        hub_base_url: str = "",
+        cancel_fn: Any = None,
+    ) -> bool:
+        race = self.get_download_race(race_id)
+        if not race:
+            return False
+        if delete_tasks:
+            for t in race["active_tasks"]:
+                if t.get("status") in ("downloading", "paused"):
+                    self._hub_cancel_gid(hub_base_url, str(t.get("gid") or ""), cancel_fn=cancel_fn)
+        with self._lock, self._connect() as conn:
+            cur = conn.execute("DELETE FROM download_races WHERE race_id = ?", (race_id,))
+        return int(cur.rowcount or 0) > 0

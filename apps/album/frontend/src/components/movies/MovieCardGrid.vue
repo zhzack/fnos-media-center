@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import type { MovieDownloadItem, MovieItem, MovieLibrary } from '../../types';
+import type { DownloadRaceItem, MovieDownloadItem, MovieItem, MovieLibrary } from '../../types';
 import { categoryLabel, withPosterBust } from './movieUtils';
 
 const props = defineProps<{
   movies: MovieItem[];
   downloads?: MovieDownloadItem[];
+  races?: DownloadRaceItem[];
   libraries?: MovieLibrary[];
   groupBy?: string;
   cardDensity?: 'compact' | 'normal' | 'large' | 'list';
@@ -30,6 +31,10 @@ const emit = defineEmits<{
   (e: 'play-group', movies: MovieItem[]): void;
   (e: 'remove-download', dlId: string): void;
   (e: 'rescan-downloads'): void;
+  (e: 'keep-race-winner', raceId: string, gid: string): void;
+  (e: 'switch-race-source', raceId: string, gid: string): void;
+  (e: 'apply-race-replacement', raceId: string, gid?: string): void;
+  (e: 'cancel-race', raceId: string): void;
 }>();
 
 function detailHref(m: MovieItem): string {
@@ -191,7 +196,113 @@ function cardSubtitle(m: MovieItem): string {
 </script>
 
 <template>
-  <div v-if="!movies.length && !(downloads && downloads.length) && !loading" class="sentinel">
+  <div v-if="races && races.length" class="race-strip">
+    <div v-for="race in races" :key="race.race_id" class="race-card">
+      <div class="race-head">
+        <div class="race-head-left">
+          <img v-if="race.poster_url" :src="race.poster_url" class="race-thumb" />
+          <div style="min-width: 0;">
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              <strong style="color: var(--ui-text-bright); font-size: 13.5px;">
+                {{ race.target_movie_id ? '🔄 换源洗版' : '🏁 多源竞速' }} · {{ race.title }}
+              </strong>
+              <span class="tag art">
+                {{
+                  race.status === 'racing'
+                    ? `竞速中 (${race.concurrency} 源并发 · <${race.min_speed_kbps} KB/s 自动换源)`
+                    : race.status === 'ready_to_replace'
+                      ? '✅ 新片源就绪 · 待替换原片'
+                      : race.status === 'replaced'
+                        ? '🎉 已完成洗版替换'
+                        : race.status === 'completed'
+                          ? '✅ 竞速完成'
+                          : race.status
+                }}
+              </span>
+            </div>
+            <div v-if="race.logs && race.logs.length" class="race-last-log">
+              {{ race.logs[race.logs.length - 1] }}
+            </div>
+          </div>
+        </div>
+        <div style="display: flex; gap: 6px; align-items: center; flex-shrink: 0;">
+          <button
+            v-if="race.status === 'ready_to_replace'"
+            class="primary btn-sm"
+            @click="emit('apply-race-replacement', race.race_id, race.winner_gid)"
+          >
+            🔄 备份旧片并立即替换原片
+          </button>
+          <button
+            v-if="race.status === 'completed'"
+            class="primary btn-sm"
+            @click="emit('rescan-downloads')"
+          >
+            🍿 扫描入库
+          </button>
+          <button class="btn-sm" title="关闭并清理此竞速卡片" @click="emit('cancel-race', race.race_id)">
+            ✕
+          </button>
+        </div>
+      </div>
+
+      <div class="race-tasks-list">
+        <div v-for="t in race.active_tasks" :key="`${race.race_id}-${t.gid}-${t.candidate_index}`" class="race-task-row">
+          <div style="flex: 1; min-width: 0;">
+            <div style="display: flex; align-items: center; gap: 6px; font-size: 12px;">
+              <span class="tag">#{{ t.candidate_index + 1 }}</span>
+              <span class="race-task-title" :title="t.title">{{ t.title }}</span>
+              <span v-if="t.resolution" class="tag">{{ t.resolution }}</span>
+              <span
+                class="tag"
+                :style="
+                  t.status === 'completed'
+                    ? 'color:#4ade80;'
+                    : t.status === 'switched_slow' || t.status === 'cancelled_by_winner'
+                      ? 'opacity:0.65;'
+                      : 'color:#38bdf8;'
+                "
+              >
+                {{
+                  t.status === 'completed'
+                    ? '🏆 已完成'
+                    : t.status === 'switched_slow'
+                      ? '⚡ 低速已切换'
+                      : t.status === 'cancelled_by_winner'
+                        ? '🧹 已自动删除'
+                        : `${Math.round(t.progress || 0)}% · ${t.speed_str || '准备中'}`
+                }}
+              </span>
+              <span v-if="t.size_total" style="font-size: 11px; color: var(--muted);">
+                {{ t.size_done ? `${t.size_done} / ${t.size_total}` : t.size_total }}
+              </span>
+            </div>
+            <div v-if="t.status === 'downloading' || t.status === 'completed'" class="race-bar">
+              <span :style="{ width: `${t.status === 'completed' ? 100 : Math.max(3, t.progress || 0)}%` }"></span>
+            </div>
+          </div>
+          <div v-if="t.status === 'downloading' && race.status === 'racing'" style="display: flex; gap: 4px; flex-shrink: 0;">
+            <button
+              class="card-mini-btn"
+              title="速度太慢？立即删除此任务并切换下一条备用片源"
+              @click="emit('switch-race-source', race.race_id, t.gid)"
+            >
+              ⚡ 换备用源
+            </button>
+            <button
+              class="card-mini-btn"
+              title="只保留这条高速任务，立即删除同片的其他并发任务"
+              @click="emit('keep-race-winner', race.race_id, t.gid)"
+            >
+              🏆 留此删其余
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div v-if="!movies.length && !(downloads && downloads.length) && !(races && races.length) && !loading" class="sentinel">
     暂无影视作品，请点击上方「⚙️ 目录」添加电影目录后点击「扫描影视库」
   </div>
 
@@ -820,5 +931,93 @@ function cardSubtitle(m: MovieItem): string {
 
 .card-mini-danger {
   color: var(--ui-err-soft);
+}
+
+.race-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.race-card {
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.race-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.race-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.race-thumb {
+  width: 34px;
+  height: 50px;
+  object-fit: cover;
+  border-radius: 5px;
+  flex-shrink: 0;
+}
+
+.race-last-log {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.race-tasks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.race-task-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(30, 41, 59, 0.55);
+}
+
+.race-task-title {
+  color: var(--ui-text-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 360px;
+}
+
+.race-bar {
+  margin-top: 4px;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(148, 163, 184, 0.2);
+  overflow: hidden;
+}
+
+.race-bar > span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #38bdf8, #4ade80);
+  transition: width 0.3s ease;
 }
 </style>

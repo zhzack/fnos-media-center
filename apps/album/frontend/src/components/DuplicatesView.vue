@@ -25,6 +25,7 @@ const summary = ref<DuplicateSummary | null>(null);
 
 const selectedIds = ref<Set<number>>(new Set());
 const scanning = ref(false);
+const resolvingAll = ref(false);
 const scanStatusText = ref('');
 
 async function loadData(reset = false) {
@@ -82,7 +83,58 @@ function selectAllRedundant() {
       }
     });
   });
-  showToast(`已智能勾选全部 ${selectedIds.value.size} 张冗余副本（原图已自动保护）`, 'info');
+  showToast(`已勾选当前已加载 ${groups.value.length} 组中的 ${selectedIds.value.size} 张冗余副本（原图已自动保护）`, 'info');
+}
+
+async function handleResolveAll(permanent = false) {
+  if (!summary.value || summary.value.total_reclaimable_photos <= 0) {
+    showToast('当前没有可清理的冗余副本', 'info');
+    return;
+  }
+  const kindLabel =
+    kind.value === 'exact'
+      ? 'MD5 完全一致'
+      : kind.value === 'name_copy'
+        ? '衍生副本命名'
+        : '全部类型';
+  const countHint =
+    kind.value === 'all'
+      ? `${summary.value.total_reclaimable_photos.toLocaleString()} 张 / ${formatBytes(summary.value.total_reclaimable_bytes)}`
+      : kind.value === 'exact'
+        ? `${summary.value.exact_group_count.toLocaleString()} 组 / ${formatBytes(summary.value.exact_reclaimable_bytes)}`
+        : `${summary.value.name_copy_group_count.toLocaleString()} 组 / ${formatBytes(summary.value.name_copy_reclaimable_bytes)}`;
+  const msg = permanent
+    ? `⚠️ 危险操作：确认直接对整个数据库的【${kindLabel}】全部冗余副本（${countHint}）执行永久物理删除？\n每组推荐保留的原件将自动保护，但副本删除后无法恢复！`
+    : `🚀 确认一键将整个数据库的【${kindLabel}】全部冗余副本（${countHint}）移入回收站？\n每组「推荐保留」的原图都会自动跳过保护，移入回收站后仍可随时还原。`;
+  if (!confirm(msg)) return;
+
+  resolvingAll.value = true;
+  try {
+    const res = await api.resolveAllDuplicates(kind.value, permanent, true, false);
+    if (res.queued) {
+      showToast(
+        `🚀 已提交全库后台清理任务（共 ${res.target_count} 张 / ${res.group_count} 组，预计释放 ${formatBytes(res.reclaimable_bytes)}），可在右上角任务队列查看实时进度`,
+        'ok',
+        5000
+      );
+    } else {
+      const moved = res.result?.physical_moved ?? res.target_count;
+      showToast(
+        permanent
+          ? `✅ 已全库永久清理 ${moved} 张冗余副本（释放 ${formatBytes(res.reclaimable_bytes)}）`
+          : `✅ 已全库移入回收站 ${moved} 张冗余副本（释放 ${formatBytes(res.reclaimable_bytes)}）`,
+        'ok',
+        4000
+      );
+      selectedIds.value.clear();
+      await loadData(true);
+      emit('updated');
+    }
+  } catch (err: any) {
+    showToast('全库清理失败: ' + err.message, 'error');
+  } finally {
+    resolvingAll.value = false;
+  }
 }
 
 function clearSelection() {
@@ -178,8 +230,35 @@ function computeSelectedBytes() {
         <option value="name_copy">仅衍生副本命名 (_2 / 副本 / (1))</option>
       </select>
 
-      <button class="primary" @click="selectAllRedundant">
-        ✨ 智能勾选全部冗余副本
+      <select v-model.number="limit" title="每页加载的重复组数量" @change="loadData(true)">
+        <option :value="25">每次加载 25 组</option>
+        <option :value="100">每次加载 100 组</option>
+        <option :value="200">每次加载 200 组</option>
+        <option :value="500">每次加载 500 组</option>
+      </select>
+
+      <button
+        v-if="summary && summary.total_reclaimable_photos > 0"
+        class="primary"
+        :disabled="resolvingAll"
+        title="无需翻页，直接对整个数据库中的所有冗余副本移入回收站（每组原图自动保护）"
+        @click="handleResolveAll(false)"
+      >
+        {{ resolvingAll ? '⏳ 处理中...' : `🚀 一键全库移入回收站 (${summary.total_reclaimable_photos.toLocaleString()} 张 · ${formatBytes(summary.total_reclaimable_bytes)})` }}
+      </button>
+
+      <button
+        v-if="summary && summary.total_reclaimable_photos > 0"
+        class="danger"
+        :disabled="resolvingAll"
+        title="直接对全库所有冗余副本执行物理永久删除（每组原图自动保护）"
+        @click="handleResolveAll(true)"
+      >
+        🔥 全库永久清理
+      </button>
+
+      <button @click="selectAllRedundant">
+        ✨ 勾选已加载页 ({{ groups.length }} 组)
       </button>
 
       <button :disabled="scanning" @click="handleScanHashes">

@@ -26,6 +26,7 @@ const emit = defineEmits<{
   (e: 'add-to-queue', movie: MovieItem, epIdx: number): void;
   (e: 'auto-scrape', movie: MovieItem): void;
   (e: 'manual-match', movie: MovieItem): void;
+  (e: 'replace-movie', movie: MovieItem): void;
   (e: 'organize-jav', movie: MovieItem): void;
   (e: 'set-category', movie: MovieItem, category: string): void;
   (e: 'set-marks', movie: MovieItem, payload: { liked?: boolean; watched?: boolean; user_rating?: number }): void;
@@ -472,6 +473,13 @@ onBeforeUnmount(stopFanartTimer);
           </button>
           <button class="mdp-pill-btn" title="手动搜索候选匹配" @click="emit('manual-match', movie)">
             🔍 手动匹配
+          </button>
+          <button
+            class="mdp-pill-btn"
+            title="搜索更高质量的网络片源并安全替换当前本地视频文件（旧文件自动备份）"
+            @click="emit('replace-movie', movie)"
+          >
+            🔄 换源洗版
           </button>
 
           <!-- 外部硬解播放器菜单 -->

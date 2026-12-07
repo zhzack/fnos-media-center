@@ -366,7 +366,7 @@ def list_duplicates(
 
     all_groups.sort(key=lambda g: (g["reclaimable_size"], g["count"]), reverse=True)
 
-    clean_limit = max(1, min(limit, 100))
+    clean_limit = max(1, min(limit, 500))
     clean_offset = max(0, offset)
     page_groups = all_groups[clean_offset : clean_offset + clean_limit]
     has_more = (clean_offset + len(page_groups)) < len(all_groups)
@@ -380,4 +380,83 @@ def list_duplicates(
         "has_more": has_more,
         "next_offset": clean_offset + len(page_groups),
         "groups": page_groups,
+    }
+
+
+def collect_redundant_photo_ids(store: Any, kind: str = "all") -> dict[str, Any]:
+    """Collect ALL redundant duplicate photo IDs across the entire DB while protecting every group's suggested keep."""
+    clean_kind = kind if kind in ("all", "exact", "name_copy") else "all"
+    redundant_ids: list[int] = []
+    redundant_set: set[int] = set()
+    protected_keep_ids: set[int] = set()
+    reclaimable_bytes = 0
+    group_count = 0
+
+    with store._lock, store._connect() as conn:
+        if clean_kind in ("all", "exact"):
+            exact_rows = conn.execute(
+                """
+                SELECT p.*
+                FROM photos p
+                JOIN (
+                    SELECT file_size, content_hash
+                    FROM photos
+                    WHERE trashed = 0 AND file_size > 0 AND content_hash IS NOT NULL AND content_hash != ''
+                    GROUP BY file_size, content_hash
+                    HAVING COUNT(*) > 1
+                ) dup ON p.file_size = dup.file_size AND p.content_hash = dup.content_hash
+                WHERE p.trashed = 0
+                ORDER BY p.file_size DESC
+                """
+            ).fetchall()
+
+            exact_map: dict[tuple[int, str], list[dict[str, Any]]] = {}
+            for r in exact_rows:
+                d = dict(r)
+                _, tag = parse_name_copy_stem(str(d.get("stem") or "").lower())
+                d["copy_tag"] = tag
+                exact_map.setdefault((int(r["file_size"]), str(r["content_hash"])), []).append(d)
+
+            for rlist in exact_map.values():
+                if len(rlist) < 2:
+                    continue
+                group_count += 1
+                sorted_dicts = sorted(rlist, key=_photo_keep_priority, reverse=True)
+                protected_keep_ids.add(int(sorted_dicts[0]["photo_id"]))
+                for d in sorted_dicts[1:]:
+                    pid = int(d["photo_id"])
+                    if pid not in redundant_set:
+                        redundant_set.add(pid)
+                        redundant_ids.append(pid)
+                        reclaimable_bytes += int(d.get("file_size") or 0)
+
+        if clean_kind in ("all", "name_copy"):
+            name_groups = store._find_name_copy_groups(conn)
+            for grp in name_groups:
+                photos = grp.get("photos") or []
+                if len(photos) < 2:
+                    continue
+                keep_photo = next((p for p in photos if p.get("is_suggested_keep")), photos[0])
+                keep_id = int(keep_photo["photo_id"])
+                # Never mark every photo in a group redundant; only resolve name_copy group if its keeper survives
+                if keep_id in redundant_set:
+                    continue
+                protected_keep_ids.add(keep_id)
+                added_in_grp = False
+                for p in photos:
+                    pid = int(p["photo_id"])
+                    if pid == keep_id or pid in protected_keep_ids or pid in redundant_set:
+                        continue
+                    redundant_set.add(pid)
+                    redundant_ids.append(pid)
+                    reclaimable_bytes += int(p.get("file_size") or 0)
+                    added_in_grp = True
+                if added_in_grp:
+                    group_count += 1
+
+    return {
+        "kind": clean_kind,
+        "photo_ids": redundant_ids,
+        "group_count": group_count,
+        "reclaimable_bytes": reclaimable_bytes,
     }

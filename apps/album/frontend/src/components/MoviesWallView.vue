@@ -8,6 +8,7 @@ import { useToast } from '../composables/useToast';
 import type {
   CollectionMissingResult,
   DiscoverItem,
+  DownloadRaceItem,
   MovieCandidate,
   MovieDownloadItem,
   MovieItem,
@@ -25,6 +26,7 @@ import MovieLibraryModal from './movies/MovieLibraryModal.vue';
 import MovieMatchModal from './movies/MovieMatchModal.vue';
 import MovieMergeModal from './movies/MovieMergeModal.vue';
 import MoviePlayerPage from './movies/MoviePlayerPage.vue';
+import MovieReplaceModal from './movies/MovieReplaceModal.vue';
 import MoviesSidebar from './movies/MoviesSidebar.vue';
 import MoviesToolbar from './movies/MoviesToolbar.vue';
 import PlaylistQueueModal from './movies/PlaylistQueueModal.vue';
@@ -46,6 +48,9 @@ const years = ref<string[]>([]);
 const countries = ref<string[]>([]);
 const collections = ref<string[]>([]);
 const downloadingItems = ref<MovieDownloadItem[]>([]);
+const downloadRaces = ref<DownloadRaceItem[]>([]);
+const showReplaceModal = ref(false);
+const replaceTarget = ref<MovieItem | null>(null);
 const categoryCounts = ref<Record<string, number>>({});
 const totalAll = ref(0);
 const totalFiltered = ref(0);
@@ -160,7 +165,10 @@ const matchYear = ref('');
 const matchSource = ref('auto');
 const matchLoading = ref(false);
 const matchApplying = ref(false);
+const matchHasSearched = ref(false);
+const matchFromCache = ref(false);
 const matchCandidates = ref<MovieCandidate[]>([]);
+const matchHistory = ref<any[]>([]);
 
 // 目录管理与待播清单状态
 const showLibModal = ref(false);
@@ -1483,27 +1491,68 @@ async function handleAutoScrape(m: MovieItem) {
   }
 }
 
+async function loadMatchHistory(movieId: number) {
+  try {
+    const [forMovie, recent] = await Promise.all([
+      movieApi.getScrapeHistory({ movie_id: movieId, limit: 10 }),
+      movieApi.getScrapeHistory({ limit: 12 }),
+    ]);
+    const seen = new Set<number>();
+    const merged: any[] = [];
+    for (const h of [...(forMovie.items || []), ...(recent.items || [])]) {
+      if (!seen.has(h.history_id)) {
+        seen.add(h.history_id);
+        merged.push(h);
+      }
+    }
+    matchHistory.value = merged.slice(0, 14);
+  } catch {
+    matchHistory.value = [];
+  }
+}
+
 function openManualMatch(m: MovieItem) {
   matchTarget.value = m;
   matchQuery.value = m.title || '';
   matchYear.value = m.year || '';
   matchSource.value = !appSettings.value.hide_jav && m.category === 'jav' ? 'jav' : 'auto';
   matchCandidates.value = [];
+  matchHasSearched.value = false;
+  matchFromCache.value = false;
   showMatchModal.value = true;
-  void searchMatchCandidates();
+  // 打开手动匹配默认不自动触发联网搜索，仅拉取本地数据库中的历史搜刮缓存供用户参考
+  void loadMatchHistory(m.movie_id);
 }
 
-async function searchMatchCandidates() {
-  if (!matchTarget.value) return;
+function loadHistoryMatchItem(item: any) {
+  matchQuery.value = item.query || item.matched_title || matchQuery.value;
+  matchYear.value = item.year || '';
+  if (item.source && (!appSettings.value.hide_jav || item.source !== 'jav')) {
+    matchSource.value = item.source === 'tmdb' || item.source === 'bangumi' || item.source === 'douban' || item.source === 'tvmaze' || item.source === 'itunes' || item.source === 'jikan' ? item.source : 'auto';
+  }
+  if (Array.isArray(item.candidates) && item.candidates.length) {
+    matchCandidates.value = item.candidates;
+    matchHasSearched.value = true;
+    matchFromCache.value = true;
+    showToast(`💾 已从数据库历史载入「${item.matched_title || item.query}」的 ${item.candidates.length} 条候选`, 'info', 2200);
+  }
+}
+
+async function searchMatchCandidates(refresh: boolean = false) {
+  if (!matchTarget.value || !matchQuery.value.trim()) return;
   matchLoading.value = true;
+  matchHasSearched.value = true;
   try {
     const res = await movieApi.getMovieCandidates(
       matchTarget.value.movie_id,
       matchQuery.value.trim(),
       matchYear.value.trim(),
-      matchSource.value
+      matchSource.value,
+      refresh
     );
     matchCandidates.value = res.items || [];
+    matchFromCache.value = Boolean(res.from_cache);
+    void loadMatchHistory(matchTarget.value.movie_id);
   } catch (err: any) {
     showToast('搜索网络候选失败: ' + err.message, 'error');
   } finally {
@@ -1800,9 +1849,17 @@ async function loadDownloads() {
     const prevDownloading = new Set(
       downloadingItems.value.filter((d) => d.status === 'downloading').map((d) => d.id)
     );
-    const res = await movieApi.getDownloads();
-    const list = res.items || [];
+    const prevRacing = new Set(
+      downloadRaces.value.filter((r) => r.status === 'racing').map((r) => r.race_id)
+    );
+    const [dlRes, raceRes] = await Promise.all([
+      movieApi.getDownloads(),
+      movieApi.getDownloadRaces(true).catch(() => ({ items: [] as DownloadRaceItem[] })),
+    ]);
+    const list = dlRes.items || [];
+    const races = raceRes.items || [];
     downloadingItems.value = list;
+    downloadRaces.value = races;
 
     const newlyCompleted = list.filter((d) => d.status === 'completed' && prevDownloading.has(d.id));
     if (newlyCompleted.length) {
@@ -1810,7 +1867,19 @@ async function loadDownloads() {
       void handleRescanDownloads();
     }
 
-    const hasActive = list.some((d) => d.status === 'downloading');
+    const newlyReplaced = races.filter((r) => r.status === 'replaced' && prevRacing.has(r.race_id));
+    if (newlyReplaced.length) {
+      showToast(`🔄「${newlyReplaced[0].title}」已完成洗版替换（旧文件已备份）`, 'ok', 4500);
+      void loadMovies(true);
+    }
+
+    const newlyReadyReplace = races.filter((r) => r.status === 'ready_to_replace' && prevRacing.has(r.race_id));
+    if (newlyReadyReplace.length) {
+      showToast(`🏆「${newlyReadyReplace[0].title}」新片源已就绪，请在影视墙顶部点击确认替换原片`, 'ok', 5000);
+    }
+
+    const hasActive =
+      list.some((d) => d.status === 'downloading') || races.some((r) => r.status === 'racing');
     if (hasActive && dlPollTimer === null) {
       dlPollTimer = window.setInterval(() => {
         void loadDownloads();
@@ -1819,6 +1888,66 @@ async function loadDownloads() {
       stopDownloadPolling();
     }
   } catch {}
+}
+
+function openReplaceModal(m: MovieItem) {
+  replaceTarget.value = m;
+  showReplaceModal.value = true;
+}
+
+function onRaceStarted(race: DownloadRaceItem) {
+  downloadRaces.value = [race, ...downloadRaces.value.filter((r) => r.race_id !== race.race_id)];
+  void loadDownloads();
+}
+
+async function handleKeepRaceWinner(raceId: string, gid: string) {
+  try {
+    const res = await movieApi.keepRaceWinner(raceId, gid, true);
+    if (res.race) {
+      downloadRaces.value = downloadRaces.value.map((r) => (r.race_id === raceId ? res.race : r));
+    }
+    showToast('🏆 已保留所选高速任务并删除其余并发竞争任务', 'ok', 2800);
+  } catch (err: any) {
+    showToast('操作失败: ' + err.message, 'error');
+  }
+}
+
+async function handleSwitchRaceSource(raceId: string, gid: string) {
+  try {
+    const res = await movieApi.switchRaceSource(raceId, gid);
+    if (res.race) {
+      downloadRaces.value = downloadRaces.value.map((r) => (r.race_id === raceId ? res.race : r));
+    }
+    showToast('⚡ 已放弃慢速链接并切换至下一条备用片源', 'ok', 2800);
+  } catch (err: any) {
+    showToast('切换备用源失败: ' + err.message, 'warn');
+  }
+}
+
+async function handleApplyRaceReplacement(raceId: string, gid: string = '') {
+  if (!confirm('确认将已下载完成的新片源替换本地影片？旧视频文件将自动安全移动到 replaced_backup/ 目录，海报、NFO 和观影进度均会保留。')) {
+    return;
+  }
+  try {
+    const res = await movieApi.applyRaceReplacement(raceId, gid);
+    if (res.race) {
+      downloadRaces.value = downloadRaces.value.map((r) => (r.race_id === raceId ? res.race : r));
+    }
+    if (res.movie) applyUpdatedMovieToLists(res.movie);
+    showToast(`🎉 洗版替换完成！旧片已安全备份至 ${res.backup_dir || 'replaced_backup'}`, 'ok', 4500);
+  } catch (err: any) {
+    showToast('替换本地影片失败: ' + err.message, 'error');
+  }
+}
+
+async function handleCancelRace(raceId: string) {
+  try {
+    await movieApi.cancelDownloadRace(raceId, true);
+    downloadRaces.value = downloadRaces.value.filter((r) => r.race_id !== raceId);
+    showToast('已关闭并清理该竞速任务', 'info', 2200);
+  } catch (err: any) {
+    showToast('取消竞速失败: ' + err.message, 'error');
+  }
 }
 
 async function handleRemoveDownload(dlId: string) {
@@ -2122,6 +2251,7 @@ onUnmounted(() => {
           <MovieCardGrid
             :movies="movies"
             :downloads="downloadingItems"
+            :races="downloadRaces"
             :libraries="libraries"
             :group-by="groupBy"
             :card-density="cardDensity"
@@ -2135,6 +2265,10 @@ onUnmounted(() => {
             @open-actor="openActorPage($event, null)"
             @remove-download="handleRemoveDownload"
             @rescan-downloads="handleRescanDownloads"
+            @keep-race-winner="handleKeepRaceWinner"
+            @switch-race-source="handleSwitchRaceSource"
+            @apply-race-replacement="handleApplyRaceReplacement"
+            @cancel-race="handleCancelRace"
             @toggle-like="handleSetMarks($event, { liked: !$event.liked })"
             @toggle-watched="handleSetMarks($event, { watched: !($event.watched || $event.watch?.completed) })"
             @auto-scrape="handleAutoScrape"
@@ -2173,6 +2307,7 @@ onUnmounted(() => {
       @add-to-queue="addMovieToQueue"
       @auto-scrape="handleAutoScrape"
       @manual-match="openManualMatch"
+      @replace-movie="openReplaceModal"
       @organize-jav="handleOrganizeJav"
       @set-category="handleSetMovieCategory"
       @set-marks="handleSetMarks"
@@ -2293,11 +2428,15 @@ onUnmounted(() => {
       v-model:source="matchSource"
       :loading="matchLoading"
       :applying="matchApplying"
+      :has-searched="matchHasSearched"
+      :from-cache="matchFromCache"
       :candidates="matchCandidates"
+      :history="matchHistory"
       :hide-jav="appSettings.hide_jav"
       @close="showMatchModal = false"
-      @search="searchMatchCandidates"
+      @search="(refresh) => searchMatchCandidates(Boolean(refresh))"
       @apply="applyMatchCandidate"
+      @load-history="loadHistoryMatchItem"
     />
 
     <MovieMergeModal
@@ -2307,6 +2446,14 @@ onUnmounted(() => {
       :busy="mergeBusy"
       @close="showMergeModal = false"
       @confirm="confirmMergeMovies"
+    />
+
+    <MovieReplaceModal
+      :visible="showReplaceModal"
+      :movie="replaceTarget"
+      :hide-jav="appSettings.hide_jav"
+      @close="showReplaceModal = false"
+      @started="onRaceStarted"
     />
   </div>
 </template>

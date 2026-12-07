@@ -26,7 +26,8 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 
 # 全局 schema 版本。每次改动 DDL 或 post 钩子都要 +1，并说明升级方式。
-SCHEMA_VERSION = 1
+# v2: 影视域新增 scrape_cache（统一网络刮削/合集/分集/演员缓存）、scrape_history（统一搜刮历史）与 download_races（多源竞速与洗版替换）。
+SCHEMA_VERSION = 2
 
 # 域 → 拥有的表。CI 用它判断"新表有没有主"，运行时用它做归属断言。
 DOMAIN_TABLES: dict[str, tuple[str, ...]] = {
@@ -41,7 +42,15 @@ DOMAIN_TABLES: dict[str, tuple[str, ...]] = {
         "ro_pending_deletes",
         "mounts",
     ),
-    "movies": ("movie_libraries", "movies", "watch_history", "playlist_items"),
+    "movies": (
+        "movie_libraries",
+        "movies",
+        "watch_history",
+        "playlist_items",
+        "scrape_cache",
+        "scrape_history",
+        "download_races",
+    ),
     "nodes": ("compute_nodes", "node_tokens"),
     "tasks": ("app_tasks",),
 }
@@ -234,9 +243,64 @@ CREATE TABLE IF NOT EXISTS playlist_items (
     sort_order INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS scrape_cache (
+    cache_kind TEXT NOT NULL,
+    cache_key TEXT NOT NULL,
+    query_norm TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'auto',
+    payload_json TEXT NOT NULL,
+    hit_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (cache_kind, cache_key)
+);
+CREATE TABLE IF NOT EXISTS scrape_history (
+    history_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    movie_id INTEGER,
+    folder_path TEXT NOT NULL DEFAULT '',
+    query TEXT NOT NULL,
+    year TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'auto',
+    action TEXT NOT NULL DEFAULT 'search',
+    matched_title TEXT NOT NULL DEFAULT '',
+    matched_source TEXT NOT NULL DEFAULT '',
+    matched_source_id TEXT NOT NULL DEFAULT '',
+    candidate_count INTEGER NOT NULL DEFAULT 0,
+    candidates_json TEXT NOT NULL DEFAULT '[]',
+    is_jav INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS download_races (
+    race_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    original_title TEXT NOT NULL DEFAULT '',
+    poster_url TEXT NOT NULL DEFAULT '',
+    year TEXT NOT NULL DEFAULT '',
+    media_type TEXT NOT NULL DEFAULT 'movie',
+    category TEXT NOT NULL DEFAULT 'movie',
+    target_movie_id INTEGER,
+    replace_mode TEXT NOT NULL DEFAULT 'none',
+    concurrency INTEGER NOT NULL DEFAULT 2,
+    min_speed_kbps REAL NOT NULL DEFAULT 150.0,
+    stall_timeout_sec INTEGER NOT NULL DEFAULT 90,
+    auto_cancel_others INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'racing',
+    winner_gid TEXT NOT NULL DEFAULT '',
+    winner_path TEXT NOT NULL DEFAULT '',
+    backup_dir TEXT NOT NULL DEFAULT '',
+    candidates_json TEXT NOT NULL DEFAULT '[]',
+    active_tasks_json TEXT NOT NULL DEFAULT '[]',
+    logs_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_movies_lib ON movies(library_id, title);
 CREATE INDEX IF NOT EXISTS idx_movies_year ON movies(year DESC, rating DESC);
 CREATE INDEX IF NOT EXISTS idx_watch_recent ON watch_history(last_watched_at DESC);
+CREATE INDEX IF NOT EXISTS idx_scrape_cache_updated ON scrape_cache(cache_kind, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_scrape_history_movie ON scrape_history(movie_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_scrape_history_recent ON scrape_history(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_download_races_status ON download_races(status, updated_at DESC);
 """
 
 NODES_DDL = """
