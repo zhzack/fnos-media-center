@@ -20,6 +20,7 @@ import httpx
 
 logger = logging.getLogger("spatial_album.scraper")
 
+from media_asset import run_ffprobe_json
 from media_clients.tmdb import (
     TMDB_IMAGE_BASE_ORIGINAL as TMDB_ORIGINAL,
     TMDB_IMAGE_BASE_POSTER as TMDB_POSTER,
@@ -142,39 +143,23 @@ _EMBEDDED_TEXT_SUB_CODECS = {"subrip", "srt", "ass", "ssa", "webvtt", "mov_text"
 
 def probe_embedded_subtitles(video_path: Path | None) -> list[dict[str, Any]]:
     """Inspect text subtitle streams embedded inside MKV/MP4 using ffprobe."""
-    if not video_path or not video_path.is_file():
+    if not video_path:
         return []
-    ffprobe = shutil.which("ffprobe")
-    if not ffprobe:
+    data = run_ffprobe_json(
+        video_path,
+        show_format=False,
+        show_streams=False,
+        extra_args=[
+            "-select_streams",
+            "s",
+            "-show_entries",
+            "stream=index,codec_name:stream_tags=language,title",
+        ],
+        timeout=5,
+    )
+    if not data:
         return []
-    try:
-        import subprocess
-
-        proc = subprocess.run(
-            [
-                ffprobe,
-                "-v",
-                "quiet",
-                "-print_format",
-                "json",
-                "-select_streams",
-                "s",
-                "-show_entries",
-                "stream=index,codec_name:stream_tags=language,title",
-                str(video_path),
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=5,
-            check=False,
-        )
-        if proc.returncode != 0 or not proc.stdout.strip():
-            return []
-        streams = (json.loads(proc.stdout) or {}).get("streams") or []
-    except Exception:
-        return []
+    streams = data.get("streams") or []
 
     out: list[dict[str, Any]] = []
     for pos, s in enumerate(streams):

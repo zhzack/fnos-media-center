@@ -31,6 +31,7 @@ spatial-lab = "spatial_lab.cli:main"
 "" = "apps/studio3d/src"
 media_core = "packages/media_core"
 media_clients = "packages/media_clients"
+media_asset = "packages/media_asset"
 
 [tool.setuptools.packages.find]
 where = ["apps/studio3d/src", "packages"]

@@ -12,7 +12,6 @@ import re
 import shutil
 import sqlite3
 import stat
-import subprocess
 import threading
 import time
 from urllib.parse import quote
@@ -20,6 +19,7 @@ import uuid
 from typing import Any
 import xml.etree.ElementTree as ET
 
+from media_asset import get_or_build_video_poster, parse_ffprobe_fps, run_ffprobe_json
 from media_clients.tmdb import normalize_country_csv
 from media_core.codes import parse_jav_code
 from media_core.titles import strip_ad_prefix, suggest_clean_video_filename
@@ -560,69 +560,56 @@ class MovieStore:
         elif re.search(r"\baac\b", hint, re.I):
             audio_sp = "AAC"
 
-        ffprobe_bin = shutil.which("ffprobe")
-        if ffprobe_bin and vpath.is_file():
-            try:
-                proc = subprocess.run(
-                    [ffprobe_bin, "-v", "quiet", "-print_format", "json", "-show_streams", str(vpath)],
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=4,
-                    check=False,
-                )
-                if proc.returncode == 0 and proc.stdout.strip():
-                    streams = json.loads(proc.stdout).get("streams") or []
-                    v_stream = next(
-                        (s for s in streams if str(s.get("codec_type") or "").lower() == "video" and not (s.get("disposition") or {}).get("attached_pic")),
-                        None,
-                    )
-                    a_stream = next((s for s in streams if str(s.get("codec_type") or "").lower() == "audio"), None)
-                    if v_stream:
-                        w = int(v_stream.get("width") or 0)
-                        h = int(v_stream.get("height") or 0)
-                        if w >= 3600 or h >= 2000:
-                            res_tier = "4K"
-                        elif w >= 1800 or h >= 1000:
-                            res_tier = "1080P"
-                        elif w >= 1200 or h >= 700:
-                            res_tier = "720P"
-                        elif h >= 400:
-                            res_tier = "480P"
-                        elif h > 0:
-                            res_tier = "other"
+        probe = run_ffprobe_json(vpath, show_format=False, show_streams=True, timeout=4)
+        if probe:
+            streams = probe.get("streams") or []
+            v_stream = next(
+                (s for s in streams if str(s.get("codec_type") or "").lower() == "video" and not (s.get("disposition") or {}).get("attached_pic")),
+                None,
+            )
+            a_stream = next((s for s in streams if str(s.get("codec_type") or "").lower() == "audio"), None)
+            if v_stream:
+                w = int(v_stream.get("width") or 0)
+                h = int(v_stream.get("height") or 0)
+                if w >= 3600 or h >= 2000:
+                    res_tier = "4K"
+                elif w >= 1800 or h >= 1000:
+                    res_tier = "1080P"
+                elif w >= 1200 or h >= 700:
+                    res_tier = "720P"
+                elif h >= 400:
+                    res_tier = "480P"
+                elif h > 0:
+                    res_tier = "other"
 
-                        transfer = str(v_stream.get("color_transfer") or "").lower()
-                        primaries = str(v_stream.get("color_primaries") or "").lower()
-                        side_data = json.dumps(v_stream.get("side_data_list") or []).lower()
-                        if "dovi" in side_data or "dolby" in side_data:
-                            dyn_range = "DV"
-                        elif transfer in {"smpte2084", "arib-std-b67"} or "2020" in primaries:
-                            dyn_range = dyn_range or "HDR10"
-                        else:
-                            dyn_range = dyn_range or "SDR"
+                transfer = str(v_stream.get("color_transfer") or "").lower()
+                primaries = str(v_stream.get("color_primaries") or "").lower()
+                side_data = json.dumps(v_stream.get("side_data_list") or []).lower()
+                if "dovi" in side_data or "dolby" in side_data:
+                    dyn_range = "DV"
+                elif transfer in {"smpte2084", "arib-std-b67"} or "2020" in primaries:
+                    dyn_range = dyn_range or "HDR10"
+                else:
+                    dyn_range = dyn_range or "SDR"
 
-                    if a_stream and not audio_sp:
-                        ac = str(a_stream.get("codec_name") or "").lower()
-                        ch = int(a_stream.get("channels") or 0)
-                        profile = str(a_stream.get("profile") or "").lower()
-                        if "atmos" in profile:
-                            audio_sp = "Atmos"
-                        elif "truehd" in ac:
-                            audio_sp = "TrueHD"
-                        elif "dts" in ac:
-                            audio_sp = "DTS"
-                        elif "ac3" in ac or "eac3" in ac:
-                            audio_sp = "DD+" if "eac3" in ac else "DD"
-                        elif "aac" in ac:
-                            audio_sp = "AAC"
-                        elif ch == 2:
-                            audio_sp = "Stereo"
-                        elif ac:
-                            audio_sp = "Other"
-            except Exception:
-                pass
+            if a_stream and not audio_sp:
+                ac = str(a_stream.get("codec_name") or "").lower()
+                ch = int(a_stream.get("channels") or 0)
+                profile = str(a_stream.get("profile") or "").lower()
+                if "atmos" in profile:
+                    audio_sp = "Atmos"
+                elif "truehd" in ac:
+                    audio_sp = "TrueHD"
+                elif "dts" in ac:
+                    audio_sp = "DTS"
+                elif "ac3" in ac or "eac3" in ac:
+                    audio_sp = "DD+" if "eac3" in ac else "DD"
+                elif "aac" in ac:
+                    audio_sp = "AAC"
+                elif ch == 2:
+                    audio_sp = "Stereo"
+                elif ac:
+                    audio_sp = "Other"
         return res_tier or "", dyn_range or "", audio_sp or ""
 
     def rescan(self, library_id: str | None = None, progress_cb: Any = None) -> dict[str, Any]:
@@ -1944,22 +1931,9 @@ class MovieStore:
             return Path(img_str)
 
         video_str = row["primary_video_path"]
-        if not video_str or not Path(video_str).is_file():
+        if not video_str:
             return None
-        key = hashlib.sha1(video_str.encode("utf-8")).hexdigest()
-        out = self.thumbs_dir / f"{key}.jpg"
-        if out.is_file():
-            return out
-        for seek in ("15", "2", "0"):
-            proc = subprocess.run(
-                ["ffmpeg", "-y", "-v", "error", "-ss", seek, "-i", video_str, "-frames:v", "1", "-vf", "scale=480:-1", str(out)],
-                capture_output=True,
-                timeout=15,
-                check=False,
-            )
-            if proc.returncode == 0 and out.is_file() and out.stat().st_size > 100:
-                return out
-        return None
+        return get_or_build_video_poster(Path(video_str), self.thumbs_dir)
 
     def _collect_fanart_paths(self, movie_id: int) -> list[Path]:
         """Collect all landscape/fanart images for a movie in deterministic display order."""
@@ -2119,20 +2093,7 @@ class MovieStore:
 
     @staticmethod
     def _parse_ffprobe_fps(raw_rate: str) -> float:
-        text = str(raw_rate or "").strip()
-        if not text or text == "0/0":
-            return 0.0
-        if "/" in text:
-            num, den = text.split("/", 1)
-            try:
-                d = float(den)
-                return round(float(num) / d, 2) if d > 0 else 0.0
-            except ValueError:
-                return 0.0
-        try:
-            return round(float(text), 2)
-        except ValueError:
-            return 0.0
+        return parse_ffprobe_fps(raw_rate)
 
     def get_movie_mediainfo(self, movie_id: int, episode_index: int = 0) -> dict[str, Any] | None:
         """Probe detailed container, video, audio, and file metadata for a movie episode."""
@@ -2180,28 +2141,9 @@ class MovieStore:
             "modified_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(timespec="seconds"),
         }
 
-        ffprobe_bin = shutil.which("ffprobe") or "ffprobe"
-        try:
-            proc = subprocess.run(
-                [
-                    ffprobe_bin,
-                    "-v",
-                    "quiet",
-                    "-print_format",
-                    "json",
-                    "-show_format",
-                    "-show_streams",
-                    str(vpath),
-                ],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=6,
-                check=False,
-            )
-            if proc.returncode == 0 and proc.stdout.strip():
-                probe = json.loads(proc.stdout)
+        probe = run_ffprobe_json(vpath, show_format=True, show_streams=True, timeout=6)
+        if probe:
+            try:
                 fmt = probe.get("format") or {}
                 if fmt.get("duration"):
                     info["duration_sec"] = round(float(fmt["duration"]), 2)
@@ -2272,8 +2214,8 @@ class MovieStore:
                 info["audio_tracks"] = audio_tracks
                 info["audio"] = audio_tracks[0] if audio_tracks else None
                 info["subtitle_streams"] = subtitle_streams
-        except Exception as exc:
-            logger.debug("ffprobe mediainfo failed for %s: %s", vpath, exc)
+            except Exception as exc:
+                logger.debug("ffprobe mediainfo failed for %s: %s", vpath, exc)
 
         with self._lock:
             if len(self._mediainfo_cache) >= 256:
