@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import re
@@ -24,11 +25,13 @@ import shlex
 import shutil
 import subprocess
 import sys
-from typing import NoReturn
+import tarfile
+import tempfile
 import time
 import urllib.error
 import urllib.request
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from typing import NoReturn
 
 APP_DIR = Path(__file__).resolve().parents[1]              # apps/album
 FRONTEND = APP_DIR / "frontend"
@@ -48,6 +51,7 @@ REMOTE_STATIC = f"{REMOTE_SERVER}/static"
 REMOTE_DATA = "/vol1/@appdata/spatial_album"
 APPCENTER_CLI = "/usr/trim/bin/appcenter-cli"
 DOCKER_IMAGE = "alpine:3.19"
+SKIP_DIRS = {"__pycache__", ".pytest_cache", "static"}
 
 # 仓库根标记：同时具备这些条目才认为是 spatial-3d-lab 根目录。
 # 用「向上查找」代替 `APP_DIR.parents[N]`，因为后者把目录层数当成契约：
@@ -247,94 +251,180 @@ def collect_assets() -> tuple[list[Path], list[str]]:
 
 # ---------------------------------------------------------------- 上传
 
-def local_modules() -> list[Path]:
-    """枚举待发布的后端模块（替代原 SERVER_PY 白名单）。
+def _is_skipped(rel_parts: tuple[str, ...]) -> bool:
+    return any(part in SKIP_DIRS or part.startswith(".") for part in rel_parts)
 
-    白名单最坏的情况不是报错，而是「少传一个文件却显示成功」：新增模块忘了登记，
-    上传日志一切正常，远端仍是旧文件，症状是「代码明明改了，线上没变」。
-    改为按目录枚举：目录里有什么就传什么，传完再和远端做集合比对。
-    """
-    mods = sorted(p for p in SERVER_DIR.glob("*.py") if p.is_file())
+
+def module_relpath(path: Path, root: Path) -> str:
+    return path.relative_to(root).as_posix()
+
+
+def payload_bytes(path: Path) -> bytes:
+    """上传到 Linux 前把 .py 的 CRLF 归一成 LF，避免跨平台行尾差异。"""
+    data = path.read_bytes()
+    if path.suffix == ".py":
+        return data.replace(b"\r\n", b"\n")
+    return data
+
+
+def packages_root() -> Path:
+    return lab_root() / "packages"
+
+
+def local_modules() -> list[Path]:
+    """递归枚举待发布的后端模块（含子包，跳过缓存与 static 目录）。"""
+    mods = sorted(
+        (
+            p
+            for p in SERVER_DIR.rglob("*.py")
+            if p.is_file() and not _is_skipped(p.relative_to(SERVER_DIR).parts)
+        ),
+        key=lambda p: module_relpath(p, SERVER_DIR),
+    )
     if not mods:
         fail(f"后端模块目录为空：{SERVER_DIR}")
-    empty = [p.name for p in mods if p.stat().st_size == 0]
+    empty = [module_relpath(p, SERVER_DIR) for p in mods if p.stat().st_size == 0]
     if empty:
         fail(f"存在空模块，拒绝发布：{', '.join(empty)}")
     return mods
 
 
 def local_shared_packages() -> dict[str, list[Path]]:
-    """收集需随相册后端一起同步到 REMOTE_APP/server/ 的共享包（media_core / media_clients）。"""
-    pkg_root = lab_root() / "packages"
+    """自动发现并递归收集需随相册后端同步到 REMOTE_APP/server/ 的共享包。"""
+    pkg_root = packages_root()
+    if not pkg_root.is_dir():
+        fail(f"缺少共享包目录：{pkg_root}")
+    pkg_dirs = sorted(
+        p
+        for p in pkg_root.iterdir()
+        if p.is_dir() and not _is_skipped((p.name,)) and (p / "__init__.py").is_file()
+    )
+    if not pkg_dirs:
+        fail(f"未发现任何共享包（需含 __init__.py）：{pkg_root}")
+
     out: dict[str, list[Path]] = {}
-    for pkg in ("media_core", "media_clients"):
-        pkg_dir = pkg_root / pkg
-        files = sorted(p for p in pkg_dir.glob("*.py") if p.is_file())
+    for pkg_dir in pkg_dirs:
+        pkg = pkg_dir.name
+        files = sorted(
+            (
+                p
+                for p in pkg_dir.rglob("*.py")
+                if p.is_file() and not _is_skipped(p.relative_to(pkg_dir).parts)
+            ),
+            key=lambda p: module_relpath(p, pkg_dir),
+        )
         if not files:
             fail(f"共享包目录为空：{pkg_dir}")
-        empty = [p.name for p in files if p.stat().st_size == 0]
+        empty = [module_relpath(p, pkg_dir) for p in files if p.stat().st_size == 0]
         if empty:
             fail(f"共享包 {pkg} 存在空模块，拒绝发布：{', '.join(empty)}")
         out[pkg] = files
     return out
 
 
-def upload(keep: list[Path], mods: list[Path]) -> None:
-    log("upload", f"静态资源 {len(keep) + 1} 个 → {REMOTE_STATIC}")
-    targets = [STATIC_DIR / "index.html", *keep]
-    for p in targets:
-        scp_down_up([p], "/tmp/")
+def _shared_pkg_relpath(path: Path, pkg: str, pkg_root: Path) -> str:
+    candidate_dir = pkg_root / pkg
+    try:
+        return module_relpath(path, candidate_dir)
+    except ValueError:
+        parts = path.parts
+        for idx in range(len(parts) - 1, -1, -1):
+            if parts[idx] == pkg:
+                return Path(*parts[idx + 1 :]).as_posix()
+        return path.name
 
+
+def build_payload_archive(
+    keep: list[Path],
+    mods: list[Path],
+    shared_pkgs: dict[str, list[Path]],
+) -> tuple[bytes, list[str]]:
+    """把静态产物、后端模块（含子包）与共享包打成单一 .tar.gz，保持 POSIX 路径与 0664 权限。"""
+    buf = io.BytesIO()
+    members: list[str] = []
+    pkg_root = packages_root()
+
+    def add_entry(arcname: str, data: bytes) -> None:
+        assert "\\" not in arcname, f"归档路径含反斜杠：{arcname}"
+        info = tarfile.TarInfo(name=arcname)
+        info.size = len(data)
+        info.mode = 0o664
+        tf.addfile(info, io.BytesIO(data))
+        members.append(arcname)
+
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        index_html = STATIC_DIR / "index.html"
+        if index_html.is_file():
+            add_entry("spatial_album/static/index.html", payload_bytes(index_html))
+        for p in keep:
+            add_entry(f"spatial_album/static/assets/{p.name}", payload_bytes(p))
+        for p in mods:
+            rel = module_relpath(p, SERVER_DIR)
+            add_entry(f"spatial_album/{rel}", payload_bytes(p))
+        for pkg, files in sorted(shared_pkgs.items()):
+            for p in files:
+                rel = _shared_pkg_relpath(p, pkg, pkg_root)
+                add_entry(f"{pkg}/{rel}", payload_bytes(p))
+
+    return buf.getvalue(), members
+
+
+def upload(keep: list[Path], mods: list[Path]) -> None:
     shared_pkgs = local_shared_packages()
     shared_count = sum(len(v) for v in shared_pkgs.values())
-    log("upload", f"后端 {len(mods)} 个 .py → {REMOTE_SERVER}，共享包 {shared_count} 个 .py → {REMOTE_APP}/server/")
-    for p in mods:
-        scp_down_up([p], "/tmp/")
+    archive_bytes, members = build_payload_archive(keep, mods, shared_pkgs)
+    static_count = sum(1 for m in members if m.startswith("spatial_album/static/"))
+    log(
+        "upload",
+        f"打包 {len(members)} 项（静态 {static_count} · 后端 {len(mods)} · 共享包 {shared_count}）→ {REMOTE_APP}/server",
+    )
 
-    names_py = " ".join(p.name for p in mods)
-    names_static = " ".join(p.name for p in targets)
-    pkg_cmds: list[str] = []
-    pkg_tmp_files: list[str] = []
-    for pkg, files in shared_pkgs.items():
-        remote_pkg = f"{REMOTE_APP}/server/{pkg}"
-        pkg_cmds.append(f"mkdir -p {remote_pkg}")
-        for p in files:
-            tmp_name = f"_pkg_{pkg}__{p.name}"
-            scp_down_up([p], f"/tmp/{tmp_name}")
-            pkg_tmp_files.append(tmp_name)
-            pkg_cmds.append(f"cp -f \"/tmp/{tmp_name}\" \"{remote_pkg}/{p.name}\"")
-        pkg_cmds.append(f"chmod 0664 {remote_pkg}/*.py")
+    with tempfile.NamedTemporaryFile(suffix=".tar.gz", delete=False) as tmp:
+        tmp.write(archive_bytes)
+        tmp_path = Path(tmp.name)
 
-    pkg_shell = "; ".join(pkg_cmds)
-    rm_tmp = " ".join(pkg_tmp_files)
+    try:
+        scp_down_up([tmp_path], "/tmp/_spatial_album_payload.tar.gz")
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
     root_sh(
-        f"set -e; "
-        f"cd /tmp; "
-        f"mkdir -p {REMOTE_STATIC}/assets; "
-        f"for f in {names_static}; do "
-        f"  if [ \"$f\" = index.html ]; then cp -f \"$f\" {REMOTE_STATIC}/index.html; "
-        f"  else cp -f \"$f\" {REMOTE_STATIC}/assets/; fi; "
-        f"done; "
-        f"for f in {names_py}; do cp -f \"$f\" {REMOTE_SERVER}/; done; "
-        f"{pkg_shell}; "
-        f"chmod 0664 {REMOTE_STATIC}/index.html {REMOTE_STATIC}/assets/* {REMOTE_SERVER}/*.py; "
-        f"rm -f {names_static} {names_py} {rm_tmp} /tmp/index-*.js /tmp/index-*.css /tmp/es-*.js; "
+        f"set -e; umask 0022; "
+        f"mkdir -p {REMOTE_APP}/server {REMOTE_STATIC}/assets; "
+        f"tar -xzf /tmp/_spatial_album_payload.tar.gz -C {REMOTE_APP}/server; "
+        f"rm -f /tmp/_spatial_album_payload.tar.gz; "
         f"echo uploaded"
     )
 
 
+def _list_remote_py(remote_dir: str) -> set[str]:
+    out = root_sh(
+        f"cd {remote_dir} 2>/dev/null && find . -type f -name '*.py' | sed 's|^\\./||' | sort || true"
+    )
+    rels: set[str] = set()
+    for ln in out.splitlines():
+        rel = ln.strip()
+        if rel.startswith("./"):
+            rel = rel[2:]
+        if not rel.endswith(".py"):
+            continue
+        if _is_skipped(PurePosixPath(rel).parts):
+            continue
+        rels.add(rel)
+    return rels
+
+
 def remote_module_names() -> set[str]:
-    out = root_sh(f"cd {REMOTE_SERVER} && ls -1 *.py 2>/dev/null")
-    return {ln.strip() for ln in out.splitlines() if ln.strip().endswith(".py")}
+    return _list_remote_py(REMOTE_SERVER)
 
 
 def compare_shared_packages(*, strict: bool = True) -> None:
-    """比对本地 packages/media_* 与远端 REMOTE_APP/server/media_* 的文件集合。"""
+    """比对本地 packages/* 与远端 REMOTE_APP/server/* 的递归模块集合。"""
     step = "verify" if strict else "check"
+    pkg_root = packages_root()
     for pkg, files in local_shared_packages().items():
-        local = {p.name for p in files}
-        out = root_sh(f"cd {REMOTE_APP}/server/{pkg} 2>/dev/null && ls -1 *.py 2>/dev/null || true")
-        remote = {ln.strip() for ln in out.splitlines() if ln.strip().endswith(".py")}
+        local = {module_relpath(p, pkg_root / pkg) for p in files}
+        remote = _list_remote_py(f"{REMOTE_APP}/server/{pkg}")
         missing = sorted(local - remote)
         if missing:
             msg = f"远端共享包 {pkg} 缺少模块：{missing}（本地 {len(local)} / 远端 {len(remote)}）"
@@ -346,8 +436,8 @@ def compare_shared_packages(*, strict: bool = True) -> None:
 
 
 def compare_modules(mods: list[Path], *, strict: bool = True) -> None:
-    """比对本地与远端的模块集合。strict=False 时只报告差异（用于 --check-only）。"""
-    local = {p.name for p in mods}
+    """比对本地与远端的模块集合（按 POSIX 相对路径）。strict=False 时只报告差异（用于 --check-only）。"""
+    local = {module_relpath(p, SERVER_DIR) for p in mods}
     remote = remote_module_names()
     missing = sorted(local - remote)
     extra = sorted(remote - local)
@@ -365,7 +455,7 @@ def compare_modules(mods: list[Path], *, strict: bool = True) -> None:
 
 
 def verify_remote_import() -> None:
-    """在 NAS 上真实 import 一次：语法错、循环导入、漏传文件都会在这里暴露。
+    """在 NAS 上执行全包编译检查与真实 import：语法错、循环导入、漏传文件都会在这里暴露。
 
     必须在重启之前做：此时旧进程仍在内存里跑旧代码，导入失败只会让本次部署中止，
     不会把服务换成起不来的版本。
@@ -374,15 +464,21 @@ def verify_remote_import() -> None:
     probe = (
         f"cd {REMOTE_APP}/server && "
         f"PYTHONPATH=. SPATIAL_ALBUM_DATA_DIR=$(mktemp -d) timeout 60 {py} "
-        f"-c 'import spatial_album.app' 2>&1 | tail -5"
+        f"-c 'import compileall, sys; "
+        f"sys.exit(0 if compileall.compile_dir(\"spatial_album\", quiet=1) else 1)' && "
+        f"PYTHONPATH=. SPATIAL_ALBUM_DATA_DIR=$(mktemp -d) timeout 60 {py} "
+        f"-c 'import spatial_album.app'"
     )
-    out = root_sh(f"if [ ! -x {py} ]; then echo NO_VENV; exit 0; fi; {probe} && echo IMPORT_OK || echo IMPORT_FAIL")
+    out = root_sh(
+        f"if [ ! -x {py} ]; then echo NO_VENV; exit 0; fi; "
+        f"out=$({probe} 2>&1) && echo IMPORT_OK || {{ printf '%s\\n' \"$out\" | tail -10; echo IMPORT_FAIL; }}"
+    )
     if "NO_VENV" in out:
         log("verify", f"⚠ 未找到 {py}，跳过远端导入自检")
         return
     if "IMPORT_OK" not in out:
         fail(f"远端导入自检失败，已中止（未重启，旧进程仍在服务）：\n{out}")
-    log("verify", "远端 import spatial_album.app 通过")
+    log("verify", "远端 compileall + import spatial_album.app 通过")
 
 
 def cleanup_remote_assets(keep: list[Path]) -> list[str]:
@@ -492,7 +588,7 @@ def main() -> None:
     started = time.time()
     mods = local_modules()
     log("check", f"仓库根 {lab_root()}")
-    log("check", f"后端模块 {len(mods)} 个：{', '.join(p.name for p in mods)}")
+    log("check", f"后端模块 {len(mods)} 个：{', '.join(module_relpath(p, SERVER_DIR) for p in mods)}")
 
     if args.check_only:
         compare_modules(mods, strict=False)

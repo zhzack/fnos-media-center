@@ -53,14 +53,14 @@ python apps/album/scripts/deploy.py --bump none    # 不改版本号，只重新
 
 1. `sync_version` 把 `VERSION` 写进 `manifest` / `app.py`（FastAPI + health）/ `package.json`；
 2. `npm run build`，然后 `collect_assets` 只保留 `index.html` 引用到的产物（含 chunk 闭包），历史 hash 就地删除；
-3. 上传 `index.html` + 资源 + **目录里所有 `*.py`**（不再是白名单）；
-4. 断言远端模块集合与本地一致，不一致直接失败；
-5. **重启前**在 NAS 上真实 `import spatial_album.app`，导入失败就中止——此时旧进程还在内存里跑旧代码，服务不会被打断；
+3. 递归收集 `spatial_album/` 与 `packages/*/`（自动发现含 `__init__.py` 的共享包）下所有 `*.py`，连同 `index.html` 及构建产物一起打成单一 `.tar.gz` 上传并在远端解压（上传前自动将 `.py` 的 CRLF 归一为 LF）；
+4. 通过 `find` 按 POSIX 相对路径集合断言远端模块与共享包跟本地完全一致，不一致直接失败；
+5. **重启前**在 NAS 上依次执行 `compileall.compile_dir("spatial_album")` 与 `import spatial_album.app`，任一步失败即中止——此时旧进程仍在内存里跑旧代码，服务不会被打断；
 6. `appcenter-cli stop/start`，然后等 `/api/v1/health` 的 `version` 变成新版本，再逐个请求首页引用的资源确认 200。
 
-改动要点（T0-06）：
+改动要点（T0-06 & v2 M0）：
 
-- 模块清单由 `SERVER_PY` 白名单改为 `local_modules()` 目录枚举。旧行为最坏的情况不是报错，而是**新增模块漏登记时上传显示成功、远端仍是旧文件**。
+- 模块清单由 `SERVER_PY` 白名单升级为递归枚举（`local_modules()` / `local_shared_packages()`）+ 单一 `.tar.gz` 传输（`build_payload_archive()`），彻底支持子包拆分与共享包自动发现。旧行为最坏的情况不是报错，而是**新增模块或子包漏传时上传显示成功、远端仍是旧文件**。
 - 仓库根由 `APP_DIR.parents[1]` 改为 `lab_root()` 向上查找 `pyproject.toml` + `AGENTS.md`。`parents[N]` 把目录层数当契约，包一挪就静默指错——M7a 把 `fnos-apps/spatial_album` 搬到 `apps/album` 时层数恰好没变（都是 2 层），属于运气，不是设计。
 - `index.html` 响应带 `Cache-Control: no-store`（`app.py`）。否则部署换了 hash、删了旧 chunk，浏览器仍拿旧页面去请求已删除的 bundle。
 
