@@ -1,4 +1,14 @@
-import type { ActorProfile, MovieDownloadItem, MovieLibrary, MovieMediaInfo, SearchHistoryEntry } from '../types';
+import type {
+  ActorProfile,
+  CollectionMissingResult,
+  DiscoverItem,
+  EpisodeMetaItem,
+  MovieDownloadItem,
+  MovieLibrary,
+  MovieMediaInfo,
+  SearchHistoryEntry,
+  WatchlistItem,
+} from '../types';
 import { apiRequest, postJson } from './http';
 
 /** Movie wall, scraping, watch history, subtitles, and persistent watch queue. */
@@ -135,6 +145,51 @@ export const movieApi = {
       `/api/v1/movies/backfill-metadata${includeCollections ? '?include_collections=true' : ''}`,
       {}
     ),
+
+  setSkipIntro: (movieId: number, seconds: number) =>
+    apiRequest<{ ok: boolean; movie_id: number; skip_intro_sec: number }>(
+      `/api/v1/movies/${movieId}/skip-intro`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ seconds }),
+      }
+    ),
+
+  getEpisodeMeta: (movieId: number, season: number = 1) =>
+    apiRequest<{ movie_id: number; season: number; tmdb_id: number; episodes: EpisodeMetaItem[] }>(
+      `/api/v1/movies/${movieId}/episode-meta?season=${season}`
+    ),
+
+  mergeMovies: (primaryId: number, secondaryIds: number[]) =>
+    postJson<{ ok: boolean; movie: any; rescan: any }>('/api/v1/movies/merge', {
+      primary_id: primaryId,
+      secondary_ids: secondaryIds,
+    }),
+
+  unmergeMovie: (movieId: number) =>
+    apiRequest<{ ok: boolean; unmerged: boolean; rescan: any }>(`/api/v1/movies/merge/${movieId}`, {
+      method: 'DELETE',
+    }),
+
+  getDiscover: (kind: string = 'trending', page: number = 1) =>
+    apiRequest<{ kind: string; page: number; items: DiscoverItem[] }>(
+      `/api/v1/movies/discover?kind=${encodeURIComponent(kind)}&page=${page}`
+    ),
+
+  getWatchlist: () =>
+    apiRequest<{ items: WatchlistItem[] }>('/api/v1/movies/watchlist'),
+
+  addWatchlist: (payload: Partial<WatchlistItem> & { title: string }) =>
+    postJson<{ ok: boolean; item: WatchlistItem; items: WatchlistItem[] }>('/api/v1/movies/watchlist', payload),
+
+  removeWatchlist: (itemId: string) =>
+    apiRequest<{ items: WatchlistItem[] }>(`/api/v1/movies/watchlist?item_id=${encodeURIComponent(itemId)}`, {
+      method: 'DELETE',
+    }),
+
+  getCollectionMissing: (name: string) =>
+    apiRequest<CollectionMissingResult>(`/api/v1/movies/collection-missing?name=${encodeURIComponent(name)}`),
 
   deleteMovie: (movieId: number, deleteFiles: boolean = false) =>
     apiRequest<{ deleted: boolean; movie_id: number; deleted_files: boolean }>(

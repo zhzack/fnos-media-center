@@ -544,3 +544,61 @@ def get_or_build_video_stream(src_path: Path, cache_dir: Path) -> tuple[Path, st
     if src_path.stat().st_size <= 150 * 1024 * 1024:
         return get_or_build_live_mp4(src_path, cache_dir)
     return src_path, "application/octet-stream"
+
+
+BROWSER_INCOMPATIBLE_AUDIO_CODECS = {
+    "DTS", "DCA", "TRUEHD", "MLP", "AC3", "EAC3", "FLAC", "ALAC",
+    "PCM_S16LE", "PCM_S24LE", "PCM_S16BE", "PCM_S24BE", "PCM_BLURAY",
+}
+
+
+def iter_live_remux_mp4(
+    src_path: Path,
+    *,
+    audio_index: int = 0,
+    start_sec: float = 0.0,
+    transcode_video: bool = False,
+):
+    """Stream on-the-fly fragmented MP4 with selected audio track transcoded to AAC.
+
+    Uses `-c:v copy` by default for near-zero CPU usage and lossless video quality;
+    set `transcode_video=True` to fallback to H.264 8-bit when browser rejects HEVC 10-bit.
+    """
+    if not src_path.is_file():
+        raise FileNotFoundError(f"Video not found: {src_path}")
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("服务器未安装 ffmpeg，无法启用实时转封装")
+
+    cmd = [ffmpeg, "-hide_banner", "-v", "error"]
+    if start_sec > 0.5:
+        cmd.extend(["-ss", f"{start_sec:.2f}"])
+    cmd.extend(["-i", str(src_path), "-map", "0:v:0", "-map", f"0:a:{max(0, int(audio_index))}?"])
+    if transcode_video:
+        cmd.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"])
+    else:
+        cmd.extend(["-c:v", "copy"])
+    cmd.extend([
+        "-c:a", "aac",
+        "-ac", "2",
+        "-b:a", "192k",
+        "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+        "-f", "mp4",
+        "pipe:1",
+    ])
+
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=65536)
+    try:
+        assert proc.stdout is not None
+        while True:
+            chunk = proc.stdout.read(65536)
+            if not chunk:
+                break
+            yield chunk
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()

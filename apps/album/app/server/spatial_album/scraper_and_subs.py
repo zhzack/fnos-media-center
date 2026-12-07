@@ -132,14 +132,182 @@ def _fmt_vtt_ts(sec: float) -> str:
     return f"{h:02d}:{m:02d}:{s:02d}.{ms:03d}"
 
 
-def list_subtitles_for_dir(folder: Path, video_stem: str = "") -> list[dict[str, Any]]:
-    """Return subtitle files in `folder`, sorting stem-matching tracks first."""
-    if not folder.is_dir():
+_EMBEDDED_TEXT_SUB_CODECS = {"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text", "ttml"}
+
+
+def probe_embedded_subtitles(video_path: Path | None) -> list[dict[str, Any]]:
+    """Inspect text subtitle streams embedded inside MKV/MP4 using ffprobe."""
+    if not video_path or not video_path.is_file():
         return []
-    subs = [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in SUB_EXTS]
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return []
+    try:
+        import subprocess
+
+        proc = subprocess.run(
+            [
+                ffprobe,
+                "-v",
+                "quiet",
+                "-print_format",
+                "json",
+                "-select_streams",
+                "s",
+                "-show_entries",
+                "stream=index,codec_name:stream_tags=language,title",
+                str(video_path),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+            check=False,
+        )
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return []
+        streams = (json.loads(proc.stdout) or {}).get("streams") or []
+    except Exception:
+        return []
+
+    out: list[dict[str, Any]] = []
+    for pos, s in enumerate(streams):
+        codec = str(s.get("codec_name") or "").lower()
+        if codec not in _EMBEDDED_TEXT_SUB_CODECS:
+            continue
+        s_idx = int(s.get("index", pos))
+        tags = s.get("tags") or {}
+        lang = str(tags.get("language") or "").strip()
+        title = str(tags.get("title") or "").strip()
+        desc = title or lang or f"字幕轨 #{pos + 1}"
+        if title and lang and lang.lower() not in title.lower():
+            desc = f"{title} ({lang})"
+        out.append({
+            "label": f"[内封] {desc} ({codec.upper()})",
+            "name": f"embedded_{s_idx}.vtt",
+            "ext": f".{codec}",
+            "path": f"embedded:{s_idx}",
+            "embedded": True,
+            "stream_index": s_idx,
+            "language": lang,
+        })
+    return out
+
+
+def extract_embedded_subtitle_vtt(
+    video_path: Path,
+    stream_index: int,
+    cache_dir: Path,
+    offset_sec: float = 0.0,
+) -> str:
+    """Extract an embedded MKV/MP4 text subtitle track to cached WebVTT, applying time offset."""
+    if not video_path.is_file():
+        raise FileNotFoundError(f"Video not found: {video_path}")
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("服务器未安装 ffmpeg，无法提取内封字幕")
+    st = video_path.stat()
+    sub_cache = cache_dir / "subs"
+    sub_cache.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha1(f"{video_path}|{st.st_mtime_ns}|{st.st_size}|s:{stream_index}".encode("utf-8")).hexdigest()
+    cached_vtt = sub_cache / f"{key}.vtt"
+    if not (cached_vtt.is_file() and cached_vtt.stat().st_size > 12):
+        import subprocess
+
+        tmp_vtt = sub_cache / f".tmp_{key}.vtt"
+        proc = subprocess.run(
+            [
+                ffmpeg,
+                "-y",
+                "-v",
+                "error",
+                "-i",
+                str(video_path),
+                "-map",
+                f"0:{int(stream_index)}",
+                "-f",
+                "webvtt",
+                str(tmp_vtt),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=25,
+            check=False,
+        )
+        if proc.returncode != 0 or not tmp_vtt.is_file():
+            tmp_vtt.unlink(missing_ok=True)
+            raise RuntimeError(f"提取内封字幕失败: {(proc.stderr or '').strip()[:160]}")
+        tmp_vtt.replace(cached_vtt)
+    return render_subtitle_as_vtt(cached_vtt, offset_sec=offset_sec)
+
+
+def list_subtitles_for_dir(
+    folder: Path,
+    video_stem: str = "",
+    *,
+    video_path: Path | None = None,
+    include_embedded: bool = True,
+) -> list[dict[str, Any]]:
+    """Return external subtitles (episode dir, Subs/, show root) + embedded MKV subtitle tracks."""
+    search_dirs: list[Path] = []
+    if video_path is not None:
+        vp_dir = video_path.parent
+        search_dirs.extend([vp_dir, vp_dir / "Subs", vp_dir / "Subtitles"])
+    search_dirs.extend([folder, folder / "Subs", folder / "Subtitles"])
+
+    seen_files: set[str] = set()
+    subs: list[Path] = []
+    for d in search_dirs:
+        if not d.is_dir():
+            continue
+        try:
+            for p in d.iterdir():
+                if not p.is_file() or p.suffix.lower() not in SUB_EXTS:
+                    continue
+                rk = str(p.resolve())
+                if rk not in seen_files:
+                    seen_files.add(rk)
+                    subs.append(p)
+        except OSError:
+            continue
+
     stem_low = video_stem.lower()
-    subs.sort(key=lambda p: (0 if stem_low and p.stem.lower().startswith(stem_low) else 1, p.name.lower()))
-    return [{"index": idx, "label": p.name, "name": p.name, "ext": p.suffix.lower(), "path": str(p)} for idx, p in enumerate(subs)]
+    ep_dir_low = str(video_path.parent.resolve()).lower() if video_path is not None and video_path.parent.is_dir() else ""
+
+    def _sub_rank(p: Path) -> tuple[int, int, str]:
+        p_stem = p.stem.lower()
+        exact_stem = 0 if (stem_low and p_stem.startswith(stem_low)) else 1
+        same_dir = 0 if (ep_dir_low and str(p.parent.resolve()).lower() == ep_dir_low) else 1
+        return (exact_stem, same_dir, p.name.lower())
+
+    subs.sort(key=_sub_rank)
+    items: list[dict[str, Any]] = [
+        {
+            "index": idx,
+            "label": p.name,
+            "name": p.name,
+            "ext": p.suffix.lower(),
+            "path": str(p),
+            "embedded": False,
+        }
+        for idx, p in enumerate(subs)
+    ]
+
+    if include_embedded and video_path is not None:
+        embedded = probe_embedded_subtitles(video_path)
+        # Prioritize Chinese tracks first among embedded tracks
+        def _emb_rank(item: dict[str, Any]) -> tuple[int, int]:
+            lbl = (item.get("label") or "").lower()
+            is_zh = 0 if any(k in lbl for k in ("zh", "chi", "chs", "cht", "简", "繁", "中", "sc", "tc")) else 1
+            return (is_zh, int(item.get("stream_index") or 0))
+
+        embedded.sort(key=_emb_rank)
+        for item in embedded:
+            item["index"] = len(items)
+            items.append(item)
+
+    return items
 
 
 def render_subtitle_as_vtt(sub_path: Path, offset_sec: float = 0.0) -> str:

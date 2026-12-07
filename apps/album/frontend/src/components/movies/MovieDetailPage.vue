@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { movieApi } from '../../api/movieApi';
 import { useToast } from '../../composables/useToast';
 import { formatBytes, formatDuration } from '../../composables/useFormat';
-import type { MovieItem, MovieMediaInfo } from '../../types';
+import type { EpisodeMetaItem, MovieItem, MovieMediaInfo } from '../../types';
 import { categoryLabel, withPosterBust } from './movieUtils';
 
 const props = defineProps<{
@@ -36,6 +36,8 @@ const emit = defineEmits<{
   (e: 'clear-actor'): void;
   (e: 'open-actor-movie', movie: MovieItem): void;
   (e: 'remove-episode', movie: MovieItem, epPath: string, epIdx: number, deleteFile: boolean): void;
+  (e: 'open-merge', movie: MovieItem): void;
+  (e: 'unmerge-movie', movie: MovieItem): void;
   (e: 'update:autoPlayNext', val: boolean): void;
 }>();
 
@@ -48,9 +50,59 @@ const fanartAutoPlay = ref(true);
 const mediaInfo = ref<MovieMediaInfo | null>(null);
 const moreMenuOpen = ref(false);
 const ratingOpen = ref(false);
+const extMenuOpen = ref(false);
 const selectedSeason = ref<number | null>(null);
 const showEpFileRows = ref(false);
+const episodeMetaMap = ref<Record<number, EpisodeMetaItem>>({});
+const episodeMetaLoading = ref(false);
 let fanartTimer: number | null = null;
+
+function epProgressFor(vpath: string) {
+  return props.movie.episode_progress?.[vpath] || null;
+}
+
+function epMetaFor(v: MovieItem['videos'][number], origIdx: number): EpisodeMetaItem | null {
+  const epNum = typeof v.episode === 'number' && v.episode > 0 ? v.episode : origIdx + 1;
+  return episodeMetaMap.value[epNum] || null;
+}
+
+const hasEpisodeMeta = computed(() => Object.keys(episodeMetaMap.value).length > 0);
+
+async function loadEpisodeMeta(movieId: number, seasonNum: number | null) {
+  episodeMetaMap.value = {};
+  if (seasonNum === null || (props.movie.videos?.length || 0) <= 1) return;
+  episodeMetaLoading.value = true;
+  try {
+    const res = await movieApi.getEpisodeMeta(movieId, seasonNum);
+    if (props.movie.movie_id !== movieId) return;
+    const map: Record<number, EpisodeMetaItem> = {};
+    for (const ep of res.episodes || []) {
+      if (ep.episode > 0) map[ep.episode] = ep;
+    }
+    episodeMetaMap.value = map;
+  } catch {
+  } finally {
+    episodeMetaLoading.value = false;
+  }
+}
+
+function openExternalFromDetail(kind: 'potplayer' | 'iina' | 'mpv' | 'infuse' | 'm3u') {
+  extMenuOpen.value = false;
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const url = `${origin}/api/v1/movies/${props.movie.movie_id}/stream?index=${props.activeEpIdx}`;
+  if (kind === 'm3u') {
+    window.open(`/api/v1/movies/${props.movie.movie_id}/playlist.m3u?index=${props.activeEpIdx}`, '_blank');
+    return;
+  }
+  const map: Record<string, string> = {
+    potplayer: `potplayer://${url}`,
+    iina: `iina://weblink?url=${encodeURIComponent(url)}`,
+    mpv: `mpv://${url}`,
+    infuse: `infuse://x-callback-url/play?url=${encodeURIComponent(url)}`,
+  };
+  window.location.href = map[kind];
+  showToast(`正在唤起 ${kind.toUpperCase()}...`, 'info', 2500);
+}
 
 const isWatched = computed(() => Boolean(props.movie.watched || props.movie.watch?.completed));
 const ratingScores = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
@@ -246,6 +298,14 @@ watch(
 );
 
 watch(
+  () => [props.movie.movie_id, activeSeasonNum.value] as const,
+  ([mid, sNum]) => {
+    void loadEpisodeMeta(mid, sNum);
+  },
+  { immediate: true }
+);
+
+watch(
   () => [fanartAutoPlay.value, fanartHovered.value, fanartList.value.length],
   syncFanartTimer
 );
@@ -254,7 +314,7 @@ onBeforeUnmount(stopFanartTimer);
 </script>
 
 <template>
-  <div class="mdp-shell" @click="moreMenuOpen = false; ratingOpen = false">
+  <div class="mdp-shell" @click="moreMenuOpen = false; ratingOpen = false; extMenuOpen = false">
     <!-- 全宽横版背景海报舞台（类似飞牛影视全屏页头 + 多张轮播） -->
     <section
       class="mdp-hero"
@@ -413,6 +473,26 @@ onBeforeUnmount(stopFanartTimer);
           <button class="mdp-pill-btn" title="手动搜索候选匹配" @click="emit('manual-match', movie)">
             🔍 手动匹配
           </button>
+
+          <!-- 外部硬解播放器菜单 -->
+          <div class="mdp-more-wrap" @click.stop>
+            <button
+              class="mdp-pill-btn"
+              title="用本地 PotPlayer / IINA / MPV / Infuse 或 .m3u 播放"
+              @click="extMenuOpen = !extMenuOpen; moreMenuOpen = false; ratingOpen = false"
+            >
+              📺 外部播放
+            </button>
+            <div v-if="extMenuOpen" class="mdp-more-menu">
+              <div class="mdp-menu-title">外部硬解播放器</div>
+              <button class="mdp-menu-item" @click="openExternalFromDetail('potplayer')">🎬 PotPlayer (Win)</button>
+              <button class="mdp-menu-item" @click="openExternalFromDetail('iina')">🍏 IINA (macOS)</button>
+              <button class="mdp-menu-item" @click="openExternalFromDetail('mpv')">⚡ MPV</button>
+              <button class="mdp-menu-item" @click="openExternalFromDetail('infuse')">📱 Infuse</button>
+              <div class="mdp-menu-divider"></div>
+              <button class="mdp-menu-item" @click="openExternalFromDetail('m3u')">📥 下载 .m3u 全季列表</button>
+            </div>
+          </div>
           <button
             v-if="!hideJav && movie.category === 'jav'"
             class="mdp-pill-btn"
@@ -444,6 +524,21 @@ onBeforeUnmount(stopFanartTimer);
                 <option v-if="!hideJav" value="jav">🔞 JAV</option>
               </select>
               <div class="mdp-menu-divider"></div>
+              <button
+                class="mdp-menu-item"
+                title="把同部剧的其他并列文件夹（如 S02 / 第2季）合并为同一部多季剧集"
+                @click="moreMenuOpen = false; emit('open-merge', movie)"
+              >
+                🔗 合并同剧其他目录
+              </button>
+              <button
+                v-if="(movie.merged_count || 0) > 0"
+                class="mdp-menu-item"
+                title="撤销跨目录合并并恢复独立卡片"
+                @click="moreMenuOpen = false; emit('unmerge-movie', movie)"
+              >
+                ↩️ 解除跨目录合并 ({{ movie.merged_count }})
+              </button>
               <button
                 class="mdp-menu-item"
                 title="移除视频文件名中的网站广告前缀（如 4k688.com@）"
@@ -610,17 +705,69 @@ onBeforeUnmount(stopFanartTimer);
           </div>
         </div>
 
-        <!-- 紧凑剧集网格按钮 -->
-        <div v-if="!showEpFileRows && visibleEpisodes.length > 1" class="mdp-ep-pills">
+        <!-- 剧集图文分集卡片（TMDB 剧照/标题/简介 + 单集已看进度） -->
+        <div v-if="!showEpFileRows && visibleEpisodes.length > 1 && hasEpisodeMeta" class="mdp-ep-rich-grid">
+          <button
+            v-for="{ v, origIdx } in visibleEpisodes"
+            :key="v.path"
+            class="mdp-ep-rich-card"
+            :class="{ active: origIdx === activeEpIdx, watched: epProgressFor(v.path)?.completed }"
+            :title="v.name"
+            @click="emit('play-episode', origIdx)"
+          >
+            <div class="mdp-ep-still-wrap">
+              <img
+                v-if="epMetaFor(v, origIdx)?.still_url"
+                :src="epMetaFor(v, origIdx)!.still_url"
+                loading="lazy"
+                :alt="epMetaFor(v, origIdx)?.name || v.name"
+              />
+              <div v-else class="mdp-ep-still-fallback">▶ {{ formatEpChip(v, origIdx) }}</div>
+              <span v-if="epProgressFor(v.path)?.completed" class="mdp-ep-done-badge">✓ 已看</span>
+              <span v-else-if="epMetaFor(v, origIdx)?.runtime" class="mdp-ep-dur-badge">
+                {{ epMetaFor(v, origIdx)!.runtime }}m
+              </span>
+              <div
+                v-if="(epProgressFor(v.path)?.percent || 0) > 1"
+                class="mdp-ep-prog-bar"
+              >
+                <div class="mdp-ep-prog-fill" :style="{ width: `${epProgressFor(v.path)!.percent}%` }"></div>
+              </div>
+            </div>
+            <div class="mdp-ep-rich-body">
+              <div class="mdp-ep-rich-title">
+                <span class="mdp-ep-rich-num">{{ formatEpChip(v, origIdx) }}</span>
+                <span class="mdp-ep-rich-name">{{ epMetaFor(v, origIdx)?.name || v.name }}</span>
+              </div>
+              <p v-if="epMetaFor(v, origIdx)?.overview" class="mdp-ep-rich-ov">
+                {{ epMetaFor(v, origIdx)!.overview }}
+              </p>
+              <div class="mdp-ep-rich-meta">
+                <span v-if="epMetaFor(v, origIdx)?.air_date">{{ epMetaFor(v, origIdx)!.air_date }}</span>
+                <span>{{ formatBytes(v.size) }}</span>
+              </div>
+            </div>
+          </button>
+        </div>
+
+        <!-- 紧凑剧集网格按钮（含单集观看进度条与已看勾标） -->
+        <div v-else-if="!showEpFileRows && visibleEpisodes.length > 1" class="mdp-ep-pills">
           <button
             v-for="{ v, origIdx } in visibleEpisodes"
             :key="v.path"
             class="mdp-ep-pill"
-            :class="{ active: origIdx === activeEpIdx }"
+            :class="{ active: origIdx === activeEpIdx, watched: epProgressFor(v.path)?.completed }"
             :title="v.name"
             @click="emit('play-episode', origIdx)"
           >
-            {{ formatEpChip(v, origIdx) }}
+            <span>{{ formatEpChip(v, origIdx) }}</span>
+            <span v-if="epProgressFor(v.path)?.completed" class="mdp-pill-done">✓</span>
+            <span
+              v-else-if="(epProgressFor(v.path)?.percent || 0) > 2"
+              class="mdp-pill-prog"
+            >
+              <span :style="{ width: `${epProgressFor(v.path)!.percent}%` }"></span>
+            </span>
           </button>
         </div>
 
@@ -1491,5 +1638,165 @@ onBeforeUnmount(stopFanartTimer);
     flex-direction: column;
     align-items: stretch;
   }
+}
+
+.mdp-ep-rich-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.mdp-ep-rich-card {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  padding: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  color: #e2e8f0;
+  transition: transform 0.16s ease, border-color 0.16s ease;
+}
+
+.mdp-ep-rich-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(96, 165, 250, 0.55);
+}
+
+.mdp-ep-rich-card.active {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.45);
+}
+
+.mdp-ep-still-wrap {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: #0f172a;
+  overflow: hidden;
+}
+
+.mdp-ep-still-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.mdp-ep-still-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.mdp-ep-done-badge,
+.mdp-ep-dur-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(15, 23, 42, 0.82);
+  color: #e2e8f0;
+}
+
+.mdp-ep-done-badge {
+  background: rgba(16, 185, 129, 0.88);
+  color: #fff;
+}
+
+.mdp-ep-prog-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.mdp-ep-prog-fill {
+  height: 100%;
+  background: #38bdf8;
+}
+
+.mdp-ep-rich-body {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mdp-ep-rich-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.mdp-ep-rich-num {
+  color: #60a5fa;
+  flex-shrink: 0;
+}
+
+.mdp-ep-rich-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mdp-ep-rich-ov {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.mdp-ep-rich-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: rgba(148, 163, 184, 0.75);
+}
+
+.mdp-ep-pill {
+  position: relative;
+  overflow: hidden;
+}
+
+.mdp-ep-pill.watched {
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #a7f3d0;
+}
+
+.mdp-pill-done {
+  margin-left: 4px;
+  font-size: 11px;
+  color: #34d399;
+}
+
+.mdp-pill-prog {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2.5px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.mdp-pill-prog > span {
+  display: block;
+  height: 100%;
+  background: #38bdf8;
 }
 </style>

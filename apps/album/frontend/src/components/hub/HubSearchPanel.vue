@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { api, movieApi } from '../../api/client';
 import { useToast } from '../../composables/useToast';
 import type { SearchHistoryEntry } from '../../types';
+import { pickBestTorrent } from '../movies/torrentSmartPick';
 
 const props = defineProps<{
   paths: any[];
@@ -185,10 +186,17 @@ async function handleSmartAutoDownload() {
     if (!results.value.length || query.value.trim() !== q) {
       await handleSearch();
     }
-    const best = results.value.find((x: any) => x.recommended) || results.value[0];
+    const picked = pickBestTorrent(results.value, {
+      preferChinese: preferChinese.value,
+      preferRes: resFilter.value,
+    });
+    const best = picked?.item || results.value[0];
     if (!best) {
       showToast('暂未找到可自动下载的健康种源', 'warn');
       return;
+    }
+    if (picked?.reasons?.length) {
+      showToast(`🎯 智能优选命中：${picked.reasons.join(' · ')}`, 'info', 2500);
     }
     await handleDownload(best);
   } finally {

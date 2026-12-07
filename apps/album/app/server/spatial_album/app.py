@@ -440,12 +440,39 @@ def create_album_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.get("/api/v1/photos/cameras")
+    def get_photo_cameras(
+        album_id: str = "all",
+        hide_paired_raw: bool = True,
+        media_type: str = "all",
+        library_id: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return store.list_cameras(
+                album_id=album_id,
+                hide_paired_raw=hide_paired_raw,
+                media_type=media_type,
+                library_id=library_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/v1/photos/on-this-day")
+    def get_photos_on_this_day(
+        month_day: str = "",
+        hide_paired_raw: bool = True,
+        limit: int = Query(default=36, ge=1, le=80),
+    ) -> dict[str, Any]:
+        return store.list_on_this_day(month_day=month_day, hide_paired_raw=hide_paired_raw, limit=limit)
+
     @app.get("/api/v1/albums/{album_id}/photos")
     def list_album_photos(
         album_id: str,
         year_month: str | None = None,
         photo_day: str | None = None,
         location: str | None = None,
+        camera_model: str | None = None,
+        focal_length: str | None = None,
         query: str = "",
         hide_paired_raw: bool = True,
         only_with_3d: bool = False,
@@ -461,6 +488,8 @@ def create_album_app(
                 year_month=year_month,
                 photo_day=photo_day,
                 location=location,
+                camera_model=camera_model,
+                focal_length=focal_length,
                 query=query,
                 hide_paired_raw=hide_paired_raw,
                 only_with_3d=only_with_3d,
@@ -479,6 +508,8 @@ def create_album_app(
         year_month: str | None = None,
         photo_day: str | None = None,
         location: str | None = None,
+        camera_model: str | None = None,
+        focal_length: str | None = None,
         query: str = "",
         hide_paired_raw: bool = True,
         only_with_3d: bool = False,
@@ -493,6 +524,8 @@ def create_album_app(
             year_month=year_month,
             photo_day=photo_day,
             location=location,
+            camera_model=camera_model,
+            focal_length=focal_length,
             query=query,
             hide_paired_raw=hide_paired_raw,
             only_with_3d=only_with_3d,
@@ -837,6 +870,41 @@ def create_album_app(
         app.mount("/assets", StaticFiles(directory=str(static_dir / "assets")), name="assets")
     if static_dir.is_dir():
         app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+
+    @app.get("/manifest.webmanifest")
+    def serve_pwa_manifest() -> Response:
+        manifest = {
+            "name": "飞牛空间相册 & 影视中心",
+            "short_name": "飞牛空间",
+            "description": "个人 NAS 空间相册、3D 影像与影视中心",
+            "start_url": "/",
+            "display": "standalone",
+            "background_color": "#0b1120",
+            "theme_color": "#0f172a",
+            "icons": [
+                {"src": "/pwa-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"},
+            ],
+        }
+        return Response(
+            content=json.dumps(manifest, ensure_ascii=False),
+            media_type="application/manifest+json; charset=utf-8",
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
+
+    @app.get("/pwa-icon.svg")
+    def serve_pwa_icon() -> Response:
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">'
+            '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
+            '<stop offset="0%" stop-color="#2563eb"/><stop offset="100%" stop-color="#7c3aed"/>'
+            '</linearGradient></defs>'
+            '<rect width="512" height="512" rx="112" fill="url(#g)"/>'
+            '<circle cx="256" cy="240" r="108" fill="none" stroke="#fff" stroke-width="26"/>'
+            '<circle cx="256" cy="240" r="44" fill="#38bdf8"/>'
+            '<rect x="148" y="378" width="216" height="32" rx="16" fill="#fff" opacity="0.9"/>'
+            '</svg>'
+        )
+        return Response(content=svg, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
 
     @app.get("/splat-viewer", response_class=HTMLResponse)
     @app.get("/splat-viewer.html", response_class=HTMLResponse)

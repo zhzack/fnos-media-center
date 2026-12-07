@@ -14,11 +14,13 @@ _COUNTRY_ZH_MAP = {
     "CN": "中国大陆",
     "HK": "中国香港",
     "TW": "中国台湾",
+    "MO": "中国澳门",
     "US": "美国",
     "GB": "英国",
     "UK": "英国",
     "JP": "日本",
     "KR": "韩国",
+    "KP": "朝鲜",
     "FR": "法国",
     "DE": "德国",
     "CA": "加拿大",
@@ -26,15 +28,137 @@ _COUNTRY_ZH_MAP = {
     "NZ": "新西兰",
     "IT": "意大利",
     "ES": "西班牙",
+    "PT": "葡萄牙",
     "IN": "印度",
     "TH": "泰国",
     "RU": "俄罗斯",
+    "SU": "苏联",
     "NL": "荷兰",
     "FI": "芬兰",
     "CZ": "捷克",
+    "PL": "波兰",
+    "HU": "匈牙利",
+    "SE": "瑞典",
+    "NO": "挪威",
+    "DK": "丹麦",
+    "BE": "比利时",
+    "CH": "瑞士",
+    "AT": "奥地利",
+    "IE": "爱尔兰",
+    "IS": "冰岛",
+    "GR": "希腊",
+    "RO": "罗马尼亚",
+    "BG": "保加利亚",
+    "UA": "乌克兰",
+    "TR": "土耳其",
+    "IL": "以色列",
     "IR": "伊朗",
     "ZA": "南非",
+    "MX": "墨西哥",
+    "BR": "巴西",
+    "AR": "阿根廷",
+    "CL": "智利",
+    "CO": "哥伦比亚",
+    "SG": "新加坡",
+    "MY": "马来西亚",
+    "PH": "菲律宾",
+    "ID": "印度尼西亚",
+    "VN": "越南",
+    "EG": "埃及",
+    "AE": "阿联酋",
+    "SA": "沙特阿拉伯",
+    "XG": "东德",
+    "XC": "捷克斯洛伐克",
+    "YU": "南斯拉夫",
 }
+
+_COUNTRY_EN_ZH_MAP = {
+    "united states": "美国",
+    "united states of america": "美国",
+    "usa": "美国",
+    "united kingdom": "英国",
+    "great britain": "英国",
+    "japan": "日本",
+    "south korea": "韩国",
+    "korea": "韩国",
+    "china": "中国大陆",
+    "hong kong": "中国香港",
+    "taiwan": "中国台湾",
+    "france": "法国",
+    "germany": "德国",
+    "west germany": "德国",
+    "east germany": "德国",
+    "canada": "加拿大",
+    "australia": "澳大利亚",
+    "new zealand": "新西兰",
+    "italy": "意大利",
+    "spain": "西班牙",
+    "portugal": "葡萄牙",
+    "india": "印度",
+    "thailand": "泰国",
+    "russia": "俄罗斯",
+    "russian federation": "俄罗斯",
+    "soviet union": "苏联",
+    "ussr": "苏联",
+    "netherlands": "荷兰",
+    "finland": "芬兰",
+    "czech republic": "捷克",
+    "czechia": "捷克",
+    "czechoslovakia": "捷克斯洛伐克",
+    "poland": "波兰",
+    "hungary": "匈牙利",
+    "sweden": "瑞典",
+    "norway": "挪威",
+    "denmark": "丹麦",
+    "belgium": "比利时",
+    "switzerland": "瑞士",
+    "austria": "奥地利",
+    "ireland": "爱尔兰",
+    "iceland": "冰岛",
+    "greece": "希腊",
+    "romania": "罗马尼亚",
+    "bulgaria": "保加利亚",
+    "ukraine": "乌克兰",
+    "turkey": "土耳其",
+    "israel": "以色列",
+    "iran": "伊朗",
+    "south africa": "南非",
+    "mexico": "墨西哥",
+    "brazil": "巴西",
+    "argentina": "阿根廷",
+    "chile": "智利",
+    "singapore": "新加坡",
+    "malaysia": "马来西亚",
+    "philippines": "菲律宾",
+    "indonesia": "印度尼西亚",
+    "vietnam": "越南",
+    "egypt": "埃及",
+}
+
+
+def normalize_country_token(token: str) -> str:
+    """Normalize an ISO country code or English country name into a canonical Chinese label."""
+    t = str(token or "").strip()
+    if not t:
+        return ""
+    up = t.upper()
+    if up in _COUNTRY_ZH_MAP:
+        return _COUNTRY_ZH_MAP[up]
+    low = t.lower()
+    if low in _COUNTRY_EN_ZH_MAP:
+        return _COUNTRY_EN_ZH_MAP[low]
+    return t
+
+
+def normalize_country_csv(raw: str) -> str:
+    """Normalize a comma/slash-separated country field into deduplicated Chinese country names."""
+    parts = [p.strip() for p in str(raw or "").replace("、", ",").replace("/", ",").split(",") if p.strip()]
+    out: list[str] = []
+    for p in parts:
+        c = normalize_country_token(p)
+        if c and c not in out:
+            out.append(c)
+    return ", ".join(out)
 
 
 class TmdbClient:
@@ -294,13 +418,12 @@ class TmdbClient:
         countries: list[str] = []
         for pc in det.get("production_countries") or []:
             iso = str(pc.get("iso_3166_1") or "").upper()
-            cname = _COUNTRY_ZH_MAP.get(iso) or str(pc.get("name") or iso).strip()
+            cname = normalize_country_token(iso) if iso in _COUNTRY_ZH_MAP else normalize_country_token(str(pc.get("name") or iso))
             if cname and cname not in countries:
                 countries.append(cname)
         if not countries:
             for oc in det.get("origin_country") or []:
-                iso = str(oc).upper()
-                cname = _COUNTRY_ZH_MAP.get(iso) or iso
+                cname = normalize_country_token(str(oc))
                 if cname and cname not in countries:
                     countries.append(cname)
 
@@ -337,4 +460,148 @@ class TmdbClient:
             "tmdb_seasons": tmdb_seasons,
             "poster_url": f"{TMDB_IMAGE_BASE_POSTER}{poster_p}" if poster_p else cand.get("poster_url", ""),
             "fanart_url": f"{TMDB_IMAGE_BASE_ORIGINAL}{back_p}" if back_p else cand.get("fanart_url", ""),
+        }
+
+    def get_tv_season_episodes(
+        self,
+        tv_id: int | str,
+        season_number: int = 1,
+        *,
+        language: str = "zh-CN",
+    ) -> list[dict[str, Any]]:
+        """Fetch episode titles, stills, air dates, and overviews for a TMDB TV season."""
+        if not self.api_key or not tv_id:
+            return []
+        url = (
+            f"https://api.themoviedb.org/3/tv/{tv_id}/season/{int(season_number)}"
+            f"?api_key={self.api_key}&language={language}"
+        )
+        data = self._fetch_json(url)
+        if not isinstance(data, dict) or not data.get("episodes"):
+            return []
+        out: list[dict[str, Any]] = []
+        for ep in data.get("episodes") or []:
+            still_p = ep.get("still_path")
+            out.append({
+                "season": int(ep.get("season_number") if ep.get("season_number") is not None else season_number),
+                "episode": int(ep.get("episode_number") or 0),
+                "name": str(ep.get("name") or "").strip(),
+                "overview": str(ep.get("overview") or "").strip(),
+                "air_date": str(ep.get("air_date") or "").strip(),
+                "runtime": int(ep.get("runtime") or 0),
+                "rating": round(float(ep.get("vote_average") or 0), 1),
+                "still_url": f"{TMDB_IMAGE_BASE_POSTER}{still_p}" if still_p else "",
+            })
+        return out
+
+    def get_discover_list(
+        self,
+        kind: str = "trending",
+        *,
+        page: int = 1,
+        language: str = "zh-CN",
+    ) -> list[dict[str, Any]]:
+        """Fetch TMDB trending, popular movies/TV, seasonal anime, or top-rated works."""
+        if not self.api_key:
+            return []
+        p = max(1, min(int(page or 1), 10))
+        k = (kind or "trending").strip().lower()
+        if k == "popular_movie":
+            url = f"https://api.themoviedb.org/3/movie/popular?api_key={self.api_key}&language={language}&page={p}"
+            default_type = "movie"
+        elif k == "popular_tv":
+            url = f"https://api.themoviedb.org/3/tv/popular?api_key={self.api_key}&language={language}&page={p}"
+            default_type = "tv"
+        elif k == "anime":
+            url = (
+                f"https://api.themoviedb.org/3/discover/tv?api_key={self.api_key}&language={language}&page={p}"
+                f"&with_genres=16&with_origin_country=JP&sort_by=popularity.desc"
+            )
+            default_type = "tv"
+        elif k == "top_rated":
+            url = f"https://api.themoviedb.org/3/movie/top_rated?api_key={self.api_key}&language={language}&page={p}"
+            default_type = "movie"
+        else:
+            url = f"https://api.themoviedb.org/3/trending/all/week?api_key={self.api_key}&language={language}&page={p}"
+            default_type = ""
+
+        data = self._fetch_json(url)
+        if not isinstance(data, dict):
+            return []
+        out: list[dict[str, Any]] = []
+        for item in data.get("results") or []:
+            mtype = str(item.get("media_type") or default_type or "")
+            if mtype not in ("movie", "tv"):
+                continue
+            tid = item.get("id")
+            if not tid:
+                continue
+            title = str(item.get("title") or item.get("name") or "").strip()
+            if not title:
+                continue
+            rdate = str(item.get("release_date") or item.get("first_air_date") or "")
+            pp = item.get("poster_path")
+            bp = item.get("backdrop_path")
+            out.append({
+                "tmdb_id": int(tid),
+                "media_type": mtype,
+                "title": title,
+                "original_title": str(item.get("original_title") or item.get("original_name") or "").strip(),
+                "year": rdate[:4] if len(rdate) >= 4 else "",
+                "rating": round(float(item.get("vote_average") or 0), 1),
+                "vote_count": int(item.get("vote_count") or 0),
+                "overview": str(item.get("overview") or "").strip(),
+                "poster_url": f"{TMDB_IMAGE_BASE_POSTER}{pp}" if pp else "",
+                "fanart_url": f"{TMDB_IMAGE_BASE_ORIGINAL}{bp}" if bp else "",
+            })
+        return out
+
+    def search_collection(self, query: str, *, language: str = "zh-CN") -> dict[str, Any] | None:
+        """Find a TMDB collection by name and return its full parts list."""
+        q = (query or "").strip()
+        if not self.api_key or not q:
+            return None
+        for lang in (language, "en-US"):
+            url = f"https://api.themoviedb.org/3/search/collection?api_key={self.api_key}&query={quote(q)}&language={lang}"
+            data = self._fetch_json(url)
+            results = (data or {}).get("results") or []
+            if results and results[0].get("id"):
+                return self.get_collection(int(results[0]["id"]), language=language)
+        return None
+
+    def get_collection(self, collection_id: int | str, *, language: str = "zh-CN") -> dict[str, Any] | None:
+        """Fetch TMDB collection details and ordered installment parts."""
+        if not self.api_key or not collection_id:
+            return None
+        url = f"https://api.themoviedb.org/3/collection/{collection_id}?api_key={self.api_key}&language={language}"
+        data = self._fetch_json(url)
+        if not isinstance(data, dict) or not data.get("id"):
+            return None
+        parts: list[dict[str, Any]] = []
+        for p in data.get("parts") or []:
+            tid = p.get("id")
+            if not tid:
+                continue
+            rdate = str(p.get("release_date") or "")
+            pp = p.get("poster_path")
+            parts.append({
+                "tmdb_id": int(tid),
+                "media_type": "movie",
+                "title": str(p.get("title") or p.get("original_title") or "").strip(),
+                "original_title": str(p.get("original_title") or "").strip(),
+                "year": rdate[:4] if len(rdate) >= 4 else "",
+                "rating": round(float(p.get("vote_average") or 0), 1),
+                "overview": str(p.get("overview") or "").strip(),
+                "poster_url": f"{TMDB_IMAGE_BASE_POSTER}{pp}" if pp else "",
+            })
+        parts.sort(key=lambda x: (x["year"] or "9999", x["title"]))
+        cp = data.get("poster_path")
+        bp = data.get("backdrop_path")
+        return {
+            "collection_id": int(data["id"]),
+            "name": str(data.get("name") or "").strip(),
+            "overview": str(data.get("overview") or "").strip(),
+            "poster_url": f"{TMDB_IMAGE_BASE_POSTER}{cp}" if cp else "",
+            "backdrop_url": f"{TMDB_IMAGE_BASE_ORIGINAL}{bp}" if bp else "",
+            "parts": parts,
         }

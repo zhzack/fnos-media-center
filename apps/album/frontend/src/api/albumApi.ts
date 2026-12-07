@@ -1,10 +1,13 @@
 import type {
   Album,
   Artifact,
+  CameraFacet,
   DuplicateGroup,
   DuplicateSummary,
+  FocalFacet,
   LibraryItem,
   LocationItem,
+  OnThisDayData,
   Photo,
   Stats,
   TimelineData,
@@ -28,6 +31,16 @@ export const albumApi = {
   getLocations: (albumId: string = 'all', hidePairedRaw: boolean = true, mediaType: string = 'all', libraryId: string = '') =>
     apiRequest<{ total_with_location: number; unknown_count: number; locations: LocationItem[] }>(
       `/api/v1/locations?album_id=${encodeURIComponent(albumId)}&hide_paired_raw=${hidePairedRaw}&media_type=${encodeURIComponent(mediaType)}${libraryId ? `&library_id=${encodeURIComponent(libraryId)}` : ''}`
+    ),
+
+  getCameras: (albumId: string = 'all', hidePairedRaw: boolean = true, mediaType: string = 'all', libraryId: string = '') =>
+    apiRequest<{ cameras: CameraFacet[]; focal_lengths: FocalFacet[] }>(
+      `/api/v1/photos/cameras?album_id=${encodeURIComponent(albumId)}&hide_paired_raw=${hidePairedRaw}&media_type=${encodeURIComponent(mediaType)}${libraryId ? `&library_id=${encodeURIComponent(libraryId)}` : ''}`
+    ),
+
+  getOnThisDay: (hidePairedRaw: boolean = true, monthDay: string = '') =>
+    apiRequest<OnThisDayData>(
+      `/api/v1/photos/on-this-day?hide_paired_raw=${hidePairedRaw}${monthDay ? `&month_day=${encodeURIComponent(monthDay)}` : ''}`
     ),
 
   getPhotos: (albumId: string, params: Record<string, string>) =>

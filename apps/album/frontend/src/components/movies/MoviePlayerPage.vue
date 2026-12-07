@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { movieApi } from '../../api/movieApi';
+import { useToast } from '../../composables/useToast';
 import { formatBytes, formatDuration } from '../../composables/useFormat';
 import type { MovieItem, MovieMediaInfo, PlaylistItem } from '../../types';
 import ProVideoPlayer from '../ProVideoPlayer.vue';
 import PlaylistSidePane from './PlaylistSidePane.vue';
 import { withPosterBust } from './movieUtils';
+
+const { showToast } = useToast();
 
 const props = defineProps<{
   movie: MovieItem;
@@ -51,8 +54,20 @@ const emit = defineEmits<{
 const playerRef = ref<InstanceType<typeof ProVideoPlayer> | null>(null);
 const theaterMode = ref(false);
 const showMediaInfo = ref(false);
+const showAudioMenu = ref(false);
+const showExternalMenu = ref(false);
 const mediaInfo = ref<MovieMediaInfo | null>(null);
 const mediaInfoLoading = ref(false);
+
+const remuxMode = ref(false);
+const selectedAudioIdx = ref(0);
+const transcodeVideo = ref(false);
+const remuxStartSec = ref(0);
+
+const skipIntroSec = ref<number>(props.movie.skip_intro_sec ?? 85);
+const liveCurSec = ref(0);
+const liveDurSec = ref(0);
+const outroDismissed = ref(false);
 
 const currentEp = computed(() => props.movie.videos?.[props.activeEpIdx]);
 const displayTitle = computed(() => {
@@ -61,6 +76,123 @@ const displayTitle = computed(() => {
   }
   return props.movie.title;
 });
+
+const audioTracksList = computed(() => mediaInfo.value?.audio_tracks || []);
+const needsAudioRemuxHint = computed(() => {
+  const first = audioTracksList.value[selectedAudioIdx.value] || audioTracksList.value[0];
+  return Boolean(first?.needs_remux && !remuxMode.value);
+});
+
+const streamSrc = computed(() => {
+  const params = new URLSearchParams({ index: String(props.activeEpIdx) });
+  if (remuxMode.value || selectedAudioIdx.value > 0 || transcodeVideo.value) {
+    params.set('remux', '1');
+    if (selectedAudioIdx.value > 0) params.set('audio', String(selectedAudioIdx.value));
+    if (transcodeVideo.value) params.set('transcode_video', '1');
+    if (remuxStartSec.value > 2) params.set('start', String(Math.floor(remuxStartSec.value)));
+  }
+  return `/api/v1/movies/${props.movie.movie_id}/stream?${params.toString()}`;
+});
+
+const absoluteDirectStreamUrl = computed(() => {
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  return `${origin}/api/v1/movies/${props.movie.movie_id}/stream?index=${props.activeEpIdx}`;
+});
+
+const m3uDownloadUrl = computed(
+  () => `/api/v1/movies/${props.movie.movie_id}/playlist.m3u?index=${props.activeEpIdx}`
+);
+
+const outroRemainingSec = computed(() => {
+  if (
+    outroDismissed.value ||
+    !props.autoPlayNext ||
+    (props.movie.episode_count || 0) <= 1 ||
+    props.activeEpIdx >= (props.movie.videos?.length || 1) - 1
+  ) {
+    return 0;
+  }
+  const dur = liveDurSec.value;
+  const cur = liveCurSec.value;
+  if (dur < 120 || cur < 30) return 0;
+  const rem = dur - cur;
+  return rem > 0.5 && rem <= 15 ? Math.ceil(rem) : 0;
+});
+
+const showSkipIntroBtn = computed(
+  () => skipIntroSec.value > 0 && liveCurSec.value < Math.max(skipIntroSec.value + 45, 180)
+);
+
+function formatTrackLabel(t: MovieMediaInfo['audio_tracks'][number], idx: number): string {
+  const parts = [t.title || t.language || `音轨 ${idx + 1}`, t.codec];
+  if (t.channels) parts.push(`${t.channels}ch`);
+  return parts.filter(Boolean).join(' · ');
+}
+
+function switchStreamMode(nextRemux: boolean, nextAudio = selectedAudioIdx.value, nextTranscode = transcodeVideo.value) {
+  const cur = playerRef.value?.getCurrentTime?.() || liveCurSec.value || 0;
+  remuxStartSec.value = nextRemux || nextAudio > 0 || nextTranscode ? Math.floor(cur) : 0;
+  remuxMode.value = nextRemux || nextAudio > 0 || nextTranscode;
+  selectedAudioIdx.value = nextAudio;
+  transcodeVideo.value = nextTranscode;
+  showAudioMenu.value = false;
+  showToast(
+    remuxMode.value
+      ? `已切换兼容流式转码（音轨 #${nextAudio + 1}${nextTranscode ? ' + H.264 视频' : ' · 视频无损直通'}）`
+      : '已切回直接播放模式',
+    'info',
+    2600
+  );
+}
+
+function handleSkipIntro() {
+  const cur = playerRef.value?.getCurrentTime?.() || liveCurSec.value || 0;
+  const target = cur < 15 ? skipIntroSec.value : cur + skipIntroSec.value;
+  playerRef.value?.seekTo(target);
+  showToast(`⏩ 已跳过片头 (+${skipIntroSec.value}s)`, 'ok', 1600);
+}
+
+async function editSkipIntroSec() {
+  const raw = prompt('设置本片/本剧「跳过片头」秒数（例如番剧通常为 85 或 90 秒）：', String(skipIntroSec.value));
+  if (raw === null) return;
+  const num = Math.max(0, Math.min(600, Math.round(Number(raw))));
+  if (!Number.isFinite(num)) return;
+  skipIntroSec.value = num;
+  try {
+    await movieApi.setSkipIntro(props.movie.movie_id, num);
+    showToast(`已保存跳过片头时长：${num} 秒`, 'ok', 1800);
+  } catch {}
+}
+
+function openExternalPlayer(kind: 'potplayer' | 'iina' | 'mpv' | 'infuse' | 'copy' | 'm3u') {
+  showExternalMenu.value = false;
+  const url = absoluteDirectStreamUrl.value;
+  if (kind === 'copy') {
+    navigator.clipboard?.writeText(url).then(
+      () => showToast('已复制视频直链，可粘贴至任意播放器', 'ok', 2200),
+      () => showToast('复制失败，请手动复制', 'warn')
+    );
+    return;
+  }
+  if (kind === 'm3u') {
+    window.open(m3uDownloadUrl.value, '_blank');
+    return;
+  }
+  const schemeMap: Record<string, string> = {
+    potplayer: `potplayer://${url}`,
+    iina: `iina://weblink?url=${encodeURIComponent(url)}`,
+    mpv: `mpv://${url}`,
+    infuse: `infuse://x-callback-url/play?url=${encodeURIComponent(url)}`,
+  };
+  window.location.href = schemeMap[kind];
+  showToast(`正在唤起 ${kind.toUpperCase()}...（若未响应可下载 .m3u 文件打开）`, 'info', 3000);
+}
+
+function onPlayerTimeUpdate(c: number, d: number) {
+  liveCurSec.value = c;
+  liveDurSec.value = d;
+  emit('timeupdate', c, d);
+}
 
 function formatBitrate(kbps?: number): string {
   if (!kbps || kbps <= 0) return '-';
@@ -85,6 +217,14 @@ async function fetchMediaInfo(movieId: number, epIdx: number) {
 watch(
   () => [props.movie.movie_id, props.activeEpIdx] as const,
   ([mid, ep]) => {
+    remuxMode.value = false;
+    selectedAudioIdx.value = 0;
+    transcodeVideo.value = false;
+    remuxStartSec.value = 0;
+    outroDismissed.value = false;
+    liveCurSec.value = 0;
+    liveDurSec.value = 0;
+    skipIntroSec.value = props.movie.skip_intro_sec ?? 85;
     void fetchMediaInfo(mid, ep);
   },
   { immediate: true }
@@ -116,6 +256,77 @@ defineExpose({
 
       <div class="mpp-top-right">
         <span v-if="queuePositionLabel" class="mpp-queue-badge">{{ queuePositionLabel }}</span>
+
+        <!-- 音轨与兼容转码菜单 -->
+        <div class="mpp-pop-wrap">
+          <button
+            class="btn-sm"
+            :class="{ primary: remuxMode, 'mpp-warn-btn': needsAudioRemuxHint }"
+            title="选择多音轨或开启 DTS/TrueHD/HEVC 实时兼容转码"
+            @click="showAudioMenu = !showAudioMenu; showExternalMenu = false; showMediaInfo = false"
+          >
+            {{ remuxMode ? `🔊 转码音轨 #${selectedAudioIdx + 1}` : (needsAudioRemuxHint ? '⚠️ 开启音频兼容' : '🔊 音轨/解码') }}
+          </button>
+          <div v-if="showAudioMenu" class="mpp-dropdown">
+            <div class="mpp-dd-title">播放模式（解决 MKV 无声 / 卡顿）</div>
+            <button
+              class="mpp-dd-item"
+              :class="{ active: !remuxMode }"
+              @click="switchStreamMode(false, 0, false)"
+            >
+              ⚡ 直接播放（原画无转码）
+            </button>
+            <button
+              class="mpp-dd-item"
+              :class="{ active: remuxMode && !transcodeVideo }"
+              @click="switchStreamMode(true, selectedAudioIdx, false)"
+            >
+              🔊 音频转 AAC（视频无损直通，解 DTS/TrueHD 无声）
+            </button>
+            <button
+              class="mpp-dd-item"
+              :class="{ active: remuxMode && transcodeVideo }"
+              @click="switchStreamMode(true, selectedAudioIdx, true)"
+            >
+              🎞️ 全兼容转码（H.264 + AAC，解 10bit HEVC 黑屏）
+            </button>
+            <template v-if="audioTracksList.length > 1">
+              <div class="mpp-dd-divider"></div>
+              <div class="mpp-dd-title">切换音轨 ({{ audioTracksList.length }})</div>
+              <button
+                v-for="(trk, idx) in audioTracksList"
+                :key="idx"
+                class="mpp-dd-item"
+                :class="{ active: selectedAudioIdx === idx && (remuxMode || idx === 0) }"
+                @click="switchStreamMode(true, idx, transcodeVideo)"
+              >
+                🎵 {{ formatTrackLabel(trk, idx) }}
+              </button>
+            </template>
+          </div>
+        </div>
+
+        <!-- 外部播放器直链与 M3U -->
+        <div class="mpp-pop-wrap">
+          <button
+            class="btn-sm"
+            title="使用本地 PotPlayer / IINA / MPV / Infuse 硬件解码播放"
+            @click="showExternalMenu = !showExternalMenu; showAudioMenu = false; showMediaInfo = false"
+          >
+            📺 外部播放器
+          </button>
+          <div v-if="showExternalMenu" class="mpp-dropdown">
+            <div class="mpp-dd-title">本地硬解播放器（4K 杜比/原盘推荐）</div>
+            <button class="mpp-dd-item" @click="openExternalPlayer('potplayer')">🎬 PotPlayer (Windows)</button>
+            <button class="mpp-dd-item" @click="openExternalPlayer('iina')">🍏 IINA (macOS)</button>
+            <button class="mpp-dd-item" @click="openExternalPlayer('mpv')">⚡ MPV</button>
+            <button class="mpp-dd-item" @click="openExternalPlayer('infuse')">📱 Infuse (iOS/macOS)</button>
+            <div class="mpp-dd-divider"></div>
+            <button class="mpp-dd-item" @click="openExternalPlayer('m3u')">📥 下载 .m3u 剧集播放列表</button>
+            <button class="mpp-dd-item" @click="openExternalPlayer('copy')">🔗 复制当前集直链 URL</button>
+          </div>
+        </div>
+
         <button
           class="btn-sm"
           :class="{ primary: theaterMode }"
@@ -136,7 +347,7 @@ defineExpose({
           class="mpp-info-icon"
           :class="{ active: showMediaInfo }"
           title="查看播放与媒体源技术信息"
-          @click="showMediaInfo = !showMediaInfo"
+          @click="showMediaInfo = !showMediaInfo; showAudioMenu = false; showExternalMenu = false"
         >
           ⓘ
         </button>
@@ -211,11 +422,11 @@ defineExpose({
       <div class="mpp-video-box">
         <ProVideoPlayer
           ref="playerRef"
-          :src="`/api/v1/movies/${movie.movie_id}/stream?index=${activeEpIdx}`"
+          :src="streamSrc"
           media-kind="movie"
           :media-id="movie.movie_id"
           :episode-index="activeEpIdx"
-          :initial-time="initialSeekTime"
+          :initial-time="remuxMode ? 0 : initialSeekTime"
           :poster="withPosterBust(movie.fanart_url || movie.poster_url, movie.movie_id, posterBump)"
           :title="movie.title"
           :autoplay="true"
@@ -223,7 +434,7 @@ defineExpose({
           :playlist-open="stageFullscreen && showPlayerPlaylist"
           :show-theater-button="true"
           :theater-mode="theaterMode"
-          @timeupdate="(c, d) => emit('timeupdate', c, d)"
+          @timeupdate="onPlayerTimeUpdate"
           @pause="(c, d) => emit('pause', c, d)"
           @ended="(d) => emit('ended', d)"
           @prev="emit('prev')"
@@ -231,12 +442,28 @@ defineExpose({
           @toggle-playlist="emit('toggle-playlist')"
           @toggle-theater="theaterMode = !theaterMode"
         />
+
+        <!-- 片尾倒计时自动切下一集浮条 -->
+        <div v-if="outroRemainingSec > 0" class="mpp-outro-overlay">
+          <span>⏭ {{ outroRemainingSec }} 秒后自动播放下一集</span>
+          <button class="btn-sm primary" @click="emit('next')">立即播放</button>
+          <button class="btn-sm" @click="outroDismissed = true">取消</button>
+        </div>
       </div>
 
       <div class="mpp-below-col">
         <div class="mpp-nav-bar">
           <button class="btn-sm" title="上一个 (PageUp / B)" @click="emit('prev')">⏮ 上一个</button>
           <button class="btn-sm" title="下一个 (PageDown / N)" @click="emit('next')">⏭ 下一个</button>
+          <button
+            v-if="showSkipIntroBtn"
+            class="btn-sm mpp-skip-btn"
+            :title="`快进 ${skipIntroSec} 秒跳过片头`"
+            @click="handleSkipIntro"
+          >
+            ⏩ 跳过片头 (+{{ skipIntroSec }}s)
+          </button>
+          <button class="btn-sm" title="自定义本剧跳过片头秒数" @click="editSkipIntroSec">⏱️ 设片头</button>
           <span class="mpp-pl-counter">{{ queuePositionLabel }}</span>
           <button class="btn-sm" :title="repeatLabel" @click="emit('cycle-repeat')">{{ repeatLabel }}</button>
           <button
@@ -669,5 +896,91 @@ defineExpose({
   .mpp-stage {
     padding: 8px 12px 20px;
   }
+}
+
+.mpp-pop-wrap {
+  position: relative;
+}
+
+.mpp-warn-btn {
+  border-color: rgba(251, 191, 36, 0.55) !important;
+  background: rgba(245, 158, 11, 0.18) !important;
+  color: #fde68a !important;
+}
+
+.mpp-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 260px;
+  padding: 8px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.96);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  z-index: 60;
+}
+
+.mpp-dd-title {
+  font-size: 11px;
+  color: var(--muted);
+  padding: 4px 8px;
+}
+
+.mpp-dd-divider {
+  height: 1px;
+  background: rgba(148, 163, 184, 0.16);
+  margin: 4px 0;
+}
+
+.mpp-dd-item {
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #e2e8f0;
+  font-size: 12.5px;
+}
+
+.mpp-dd-item:hover {
+  background: rgba(148, 163, 184, 0.14);
+}
+
+.mpp-dd-item.active {
+  background: rgba(37, 99, 235, 0.28);
+  border-color: rgba(96, 165, 250, 0.5);
+  color: #fff;
+}
+
+.mpp-video-box {
+  position: relative;
+}
+
+.mpp-outro-overlay {
+  position: absolute;
+  right: 18px;
+  bottom: 72px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(96, 165, 250, 0.5);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  font-size: 13px;
+  color: #f8fafc;
+}
+
+.mpp-skip-btn {
+  border-color: rgba(56, 189, 248, 0.5) !important;
+  background: rgba(14, 165, 233, 0.2) !important;
+  color: #bae6fd !important;
 }
 </style>

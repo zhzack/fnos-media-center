@@ -387,6 +387,12 @@ class AlbumStore:
     def list_timeline(self, **kwargs: Any) -> dict[str, Any]:
         return album_queries.list_timeline(self, **kwargs)
 
+    def list_cameras(self, **kwargs: Any) -> dict[str, Any]:
+        return album_queries.list_cameras(self, **kwargs)
+
+    def list_on_this_day(self, **kwargs: Any) -> dict[str, Any]:
+        return album_queries.list_on_this_day(self, **kwargs)
+
     def list_photos(self, **kwargs: Any) -> dict[str, Any]:
         return album_queries.list_photos(self, **kwargs)
 

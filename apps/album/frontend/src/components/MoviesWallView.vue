@@ -1,22 +1,35 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { api } from '../api/client';
 import { movieApi } from '../api/movieApi';
 import { useInfiniteScroll } from '../composables/useInfiniteScroll';
 import { useSettings } from '../composables/useSettings';
 import { useToast } from '../composables/useToast';
-import type { MovieCandidate, MovieDownloadItem, MovieItem, MovieLibrary, PlaylistItem } from '../types';
+import type {
+  CollectionMissingResult,
+  DiscoverItem,
+  MovieCandidate,
+  MovieDownloadItem,
+  MovieItem,
+  MovieLibrary,
+  PlaylistItem,
+  WatchlistItem,
+} from '../types';
 import ProVideoPlayer from './ProVideoPlayer.vue';
 import ContinueWatchingStrip from './movies/ContinueWatchingStrip.vue';
 import MovieActorPage from './movies/MovieActorPage.vue';
 import MovieCardGrid from './movies/MovieCardGrid.vue';
 import MovieDetailPage from './movies/MovieDetailPage.vue';
+import MovieDiscoverView from './movies/MovieDiscoverView.vue';
 import MovieLibraryModal from './movies/MovieLibraryModal.vue';
 import MovieMatchModal from './movies/MovieMatchModal.vue';
+import MovieMergeModal from './movies/MovieMergeModal.vue';
 import MoviePlayerPage from './movies/MoviePlayerPage.vue';
 import MoviesSidebar from './movies/MoviesSidebar.vue';
 import MoviesToolbar from './movies/MoviesToolbar.vue';
 import PlaylistQueueModal from './movies/PlaylistQueueModal.vue';
 import { categoryLabel, type PlayEntry } from './movies/movieUtils';
+import { pickBestTorrent } from './movies/torrentSmartPick';
 
 const emit = defineEmits<{
   (e: 'open-tasks'): void;
@@ -40,6 +53,15 @@ const likedCount = ref(0);
 const browseScrollY = ref(0);
 const activeActorPage = ref('');
 const actorReturnMovie = ref<MovieItem | null>(null);
+const activeSubPage = ref<'' | 'discover' | 'watchlist'>('');
+const watchlist = ref<WatchlistItem[]>([]);
+const collectionMissing = ref<CollectionMissingResult | null>(null);
+const collectionMissingLoading = ref(false);
+const missingDlBusy = ref('');
+const showMergeModal = ref(false);
+const mergePrimary = ref<MovieItem | null>(null);
+const mergeBusy = ref(false);
+const mergeCandidatesPool = ref<MovieItem[]>([]);
 
 const HIDDEN_HISTORY_KEY = 'spatial_album_hidden_history';
 const HISTORY_CATEGORY_KEY = 'spatial_album_history_category';
@@ -1163,6 +1185,7 @@ function stopProgressTicker() {
 }
 
 function selectAllSidebar() {
+  activeSubPage.value = '';
   activeActorPage.value = '';
   actorReturnMovie.value = null;
   libraryId.value = 'all';
@@ -1172,6 +1195,158 @@ function selectAllSidebar() {
   onlyLiked.value = false;
   watchState.value = 'all';
   void loadMovies(true);
+}
+
+async function loadWatchlist() {
+  try {
+    const res = await movieApi.getWatchlist();
+    watchlist.value = res.items || [];
+  } catch {}
+}
+
+function openSubPage(page: 'discover' | 'watchlist') {
+  activeActorPage.value = '';
+  actorReturnMovie.value = null;
+  if (activeMovie.value) {
+    stopProgressTicker();
+    activeMovie.value = null;
+    isPlaying.value = false;
+  }
+  activeSubPage.value = page;
+  if (page === 'watchlist') void loadWatchlist();
+  void nextTick(() => window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior }));
+}
+
+watch(collection, async (val) => {
+  collectionMissing.value = null;
+  const clean = (val || '').trim();
+  if (!clean) return;
+  collectionMissingLoading.value = true;
+  try {
+    const res = await movieApi.getCollectionMissing(clean);
+    if (collection.value.trim() === clean && res.total_parts > 0) {
+      collectionMissing.value = res;
+    }
+  } catch {
+  } finally {
+    collectionMissingLoading.value = false;
+  }
+});
+
+async function smartDownloadMissingPart(part: DiscoverItem) {
+  missingDlBusy.value = `${part.tmdb_id}`;
+  try {
+    const q = `${part.original_title || part.title} ${part.year || ''}`.trim();
+    const res = await api.hubSearch({ query: q, type: 'movie', chinese: true, min_seeds: 1, sort: 'smart' });
+    const picked = pickBestTorrent(res.results || [], { preferChinese: true });
+    if (!picked) {
+      showToast(`暂未自动搜到「${part.title}」的健康片源，建议到聚合中心手动检索`, 'warn', 3200);
+      return;
+    }
+    const pathsRes = await api.hubPaths();
+    const firstDir = (pathsRes.paths || []).find((p: any) => !appSettings.value.hide_jav || !/jav|番号/i.test(String(p.label || p.path || '')))?.path || '';
+    const dlRes = await api.hubDownload({
+      magnet: picked.item.magnet,
+      title: picked.item.title || part.title,
+      dir: firstDir,
+      torrent_url: picked.item.torrent_url || '',
+      type: 'movie',
+      size: picked.item.size || '',
+      seeders: picked.item.seeders || 0,
+      resolution: picked.item.resolution || '',
+      source: picked.item.source || '',
+      hash: picked.item.hash || '',
+      tags: picked.item.tags || [],
+      record_history: true,
+    });
+    if (!dlRes.success) throw new Error(dlRes.error || '添加下载失败');
+    await movieApi.trackDownload({
+      title: part.title,
+      original_title: part.original_title || '',
+      poster_url: part.poster_url || '',
+      year: part.year || '',
+      category: 'movie',
+      gid: String(dlRes.gid || ''),
+      info_hash: String(picked.item.hash || ''),
+      save_dir: firstDir,
+      client: 'aria2',
+      status: 'downloading',
+      progress: 0,
+      size_total: picked.item.size || '',
+      speed_str: '已推入 Aria2',
+    });
+    await loadDownloads();
+    showToast(`🎯 已智能选优补齐下载「${part.title}」（${picked.reasons.join(' · ') || '最佳种源'}）`, 'ok', 3800);
+  } catch (err: any) {
+    showToast('补全下载失败: ' + err.message, 'error');
+  } finally {
+    missingDlBusy.value = '';
+  }
+}
+
+async function addMissingPartToWatchlist(part: DiscoverItem) {
+  try {
+    const res = await movieApi.addWatchlist({
+      tmdb_id: part.tmdb_id,
+      media_type: part.media_type || 'movie',
+      title: part.title,
+      original_title: part.original_title || '',
+      year: part.year || '',
+      rating: part.rating || 0,
+      poster_url: part.poster_url || '',
+      overview: part.overview || '',
+    });
+    watchlist.value = res.items || [];
+    part.in_watchlist = true;
+    showToast(`📌 已将缺片「${part.title}」加入想看清单`, 'ok', 2200);
+  } catch (err: any) {
+    showToast('加入想看失败: ' + err.message, 'error');
+  }
+}
+
+async function openMergeModal(m: MovieItem) {
+  mergePrimary.value = m;
+  showMergeModal.value = true;
+  try {
+    const res = await movieApi.getMovies({ library_id: m.library_id, limit: '300' });
+    mergeCandidatesPool.value = res.movies || [];
+  } catch {
+    mergeCandidatesPool.value = movies.value;
+  }
+}
+
+async function confirmMergeMovies(secondaryIds: number[]) {
+  if (!mergePrimary.value || !secondaryIds.length) return;
+  mergeBusy.value = true;
+  try {
+    const res = await movieApi.mergeMovies(mergePrimary.value.movie_id, secondaryIds);
+    showMergeModal.value = false;
+    if (res.movie) {
+      activeMovie.value = res.movie;
+      applyUpdatedMovieToLists(res.movie);
+    }
+    await loadLibraries();
+    await loadMovies(true);
+    showToast(`✅ 已成功合并 ${secondaryIds.length} 个目录为同一多季剧集`, 'ok', 3200);
+  } catch (err: any) {
+    showToast('合并目录失败: ' + err.message, 'error');
+  } finally {
+    mergeBusy.value = false;
+  }
+}
+
+async function handleUnmergeMovie(m: MovieItem) {
+  if (!confirm(`确认解除「${m.title}」的跨目录合并并恢复为独立作品卡片？`)) return;
+  try {
+    await movieApi.unmergeMovie(m.movie_id);
+    await loadLibraries();
+    await loadMovies(true);
+    const refreshed = await movieApi.getMovie(m.movie_id);
+    if (refreshed?.movie) activeMovie.value = refreshed.movie;
+    showToast('已解除跨目录合并并刷新剧集', 'ok', 2600);
+  } catch (err: any) {
+    showToast('解除合并失败: ' + err.message, 'error');
+  }
 }
 
 function resetFilters() {
@@ -1193,6 +1368,7 @@ function resetFilters() {
 }
 
 function toggleOnlyLiked() {
+  activeSubPage.value = '';
   activeActorPage.value = '';
   actorReturnMovie.value = null;
   onlyLiked.value = !onlyLiked.value;
@@ -1201,6 +1377,7 @@ function toggleOnlyLiked() {
 }
 
 function toggleOnlyWatched() {
+  activeSubPage.value = '';
   activeActorPage.value = '';
   actorReturnMovie.value = null;
   onlyWatched.value = !onlyWatched.value;
@@ -1671,7 +1848,7 @@ onMounted(async () => {
   window.addEventListener('pointerup', onStagePointerUp, { capture: true, passive: true });
   window.addEventListener('pointercancel', onStagePointerUp, { capture: true, passive: true });
 
-  await Promise.all([loadLibraries(), loadPlaylist(), loadDownloads()]);
+  await Promise.all([loadLibraries(), loadPlaylist(), loadDownloads(), loadWatchlist()]);
 
   const restoredDirect = await restoreRouteFromHash();
   let savedScrollY = 0;
@@ -1764,18 +1941,33 @@ onUnmounted(() => {
         :total-all="totalAll"
         :liked-count="likedCount"
         :playlist-count="playlist.length"
+        :watchlist-count="watchlist.length"
+        :active-sub-page="activeSubPage"
         :hide-jav="appSettings.hide_jav"
         @select-all="selectAllSidebar"
+        @open-discover="openSubPage('discover')"
+        @open-watchlist="openSubPage('watchlist')"
         @toggle-liked="toggleOnlyLiked"
         @toggle-watched="toggleOnlyWatched"
-        @filter-change="activeActorPage = ''; actorReturnMovie = null; loadMovies(true)"
+        @filter-change="activeSubPage = ''; activeActorPage = ''; actorReturnMovie = null; loadMovies(true)"
         @open-playlist="showPlaylistModal = true"
         @open-libraries="showLibModal = true"
       />
 
       <div class="mw-browse-main">
+        <MovieDiscoverView
+          v-if="activeSubPage"
+          :mode="activeSubPage"
+          :watchlist="watchlist"
+          :hide-jav="appSettings.hide_jav"
+          @back="activeSubPage = ''"
+          @open-movie-id="openMovieById"
+          @download-started="loadDownloads"
+          @watchlist-updated="watchlist = $event"
+        />
+
         <MovieActorPage
-          v-if="activeActorPage"
+          v-else-if="activeActorPage"
           :actor-name="activeActorPage"
           :poster-bump="posterBump"
           :hide-jav="appSettings.hide_jav"
@@ -1844,6 +2036,53 @@ onUnmounted(() => {
             @restore-history="restoreHistory"
           />
 
+          <!-- 合集/系列缺片检测条（选中系列合集时自动对照 TMDB 提示缺失续集） -->
+          <div
+            v-if="collection && (collectionMissingLoading || (collectionMissing && collectionMissing.total_parts > 0))"
+            class="mw-missing-box"
+          >
+            <div class="mw-missing-head">
+              <div>
+                <strong>📦 {{ collection }} · 合集完整度检测</strong>
+                <span v-if="collectionMissingLoading" class="mw-missing-sub">⏳ 正在对照 TMDB 核对系列作品...</span>
+                <span v-else-if="collectionMissing" class="mw-missing-sub">
+                  已收藏 {{ collectionMissing.owned_count }} / {{ collectionMissing.total_parts }} 部
+                  <template v-if="collectionMissing.missing.length"> · 还缺 {{ collectionMissing.missing.length }} 部</template>
+                  <template v-else> · 🎉 已全套收齐！</template>
+                </span>
+              </div>
+              <button class="btn-sm" @click="collection = ''; loadMovies(true)">✕ 退出系列</button>
+            </div>
+            <div v-if="collectionMissing?.missing?.length" class="mw-missing-strip">
+              <div v-for="mp in collectionMissing.missing" :key="mp.tmdb_id" class="mw-missing-card">
+                <div class="mw-missing-poster">
+                  <img v-if="mp.poster_url" :src="mp.poster_url" loading="lazy" :alt="mp.title" />
+                  <div v-else class="mw-missing-ph">🎞️</div>
+                  <span class="mw-missing-tag">缺片</span>
+                </div>
+                <div class="mw-missing-title" :title="mp.title">{{ mp.title }}</div>
+                <div class="mw-missing-yr">{{ mp.year || '待定' }} · ★{{ mp.rating || '-' }}</div>
+                <div class="mw-missing-btns">
+                  <button
+                    class="btn-sm primary"
+                    :disabled="missingDlBusy === String(mp.tmdb_id)"
+                    @click="smartDownloadMissingPart(mp)"
+                  >
+                    {{ missingDlBusy === String(mp.tmdb_id) ? '⏳' : '🎯 补齐' }}
+                  </button>
+                  <button
+                    class="btn-sm"
+                    :disabled="mp.in_watchlist"
+                    title="加入想看清单"
+                    @click="addMissingPartToWatchlist(mp)"
+                  >
+                    {{ mp.in_watchlist ? '📌' : '☆' }}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <MovieCardGrid
             :movies="movies"
             :downloads="downloadingItems"
@@ -1907,6 +2146,8 @@ onUnmounted(() => {
       @clear-actor="activeActor = ''; actorMovies = []"
       @open-actor-movie="openMovie($event, false)"
       @remove-episode="handleRemoveEpisode"
+      @open-merge="openMergeModal"
+      @unmerge-movie="handleUnmergeMovie"
     />
 
     <!-- 视图 3：飞牛风格独立全页播放器（带右上角媒体信息浮窗 + 影院宽屏 + 播放队列） -->
@@ -2021,6 +2262,15 @@ onUnmounted(() => {
       @search="searchMatchCandidates"
       @apply="applyMatchCandidate"
     />
+
+    <MovieMergeModal
+      :visible="showMergeModal"
+      :primary="mergePrimary"
+      :all-movies="mergeCandidatesPool"
+      :busy="mergeBusy"
+      @close="showMergeModal = false"
+      @confirm="confirmMergeMovies"
+    />
   </div>
 </template>
 
@@ -2037,6 +2287,108 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.mw-missing-box {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(96, 165, 250, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mw-missing-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mw-missing-sub {
+  margin-left: 10px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.mw-missing-strip {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.mw-missing-card {
+  width: 124px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px dashed rgba(148, 163, 184, 0.28);
+}
+
+.mw-missing-poster {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  border-radius: 7px;
+  overflow: hidden;
+  background: #0f172a;
+}
+
+.mw-missing-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: grayscale(65%) opacity(0.78);
+}
+
+.mw-missing-ph {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+}
+
+.mw-missing-tag {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(245, 158, 11, 0.9);
+  color: #111827;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.mw-missing-title {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mw-missing-yr {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.mw-missing-btns {
+  display: flex;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.mw-missing-btns > .primary {
+  flex: 1;
 }
 
 @media (max-width: 980px) {

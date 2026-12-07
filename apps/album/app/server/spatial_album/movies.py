@@ -20,9 +20,10 @@ import uuid
 from typing import Any
 import xml.etree.ElementTree as ET
 
+from media_clients.tmdb import normalize_country_csv
 from media_core.titles import strip_ad_prefix, suggest_clean_video_filename
 from spatial_album import migrations
-from spatial_album.thumbs import VIDEO_EXTS
+from spatial_album.thumbs import BROWSER_INCOMPATIBLE_AUDIO_CODECS, VIDEO_EXTS
 
 logger = logging.getLogger("spatial_album.movies")
 
@@ -194,7 +195,7 @@ def _parse_nfo(nfo_path: Path) -> dict[str, Any]:
         "runtime_min": runtime_min,
         "plot": txt("plot") or txt("outline"),
         "genres": genres,
-        "country": ", ".join(countries),
+        "country": normalize_country_csv(", ".join(countries)),
         "collection_name": collection_name,
         "director": ", ".join(directors),
         "actors": actors,
@@ -294,6 +295,10 @@ class MovieStore:
         self.ignored_paths_file = self.db_path.parent / "ignored_movie_paths.json"
         self.search_history_file = self.db_path.parent / "movie_search_history.json"
         self.downloads_file = self.db_path.parent / "movie_downloads.json"
+        self.watchlist_file = self.db_path.parent / "movie_watchlist.json"
+        self.episode_progress_file = self.db_path.parent / "movie_episode_progress.json"
+        self.movie_merges_file = self.db_path.parent / "movie_merges.json"
+        self.episode_meta_cache_file = self.thumbs_dir / "episode_meta_cache.json"
         self._lock = threading.RLock()
         self._mediainfo_cache: dict[tuple[str, int, int], dict[str, Any]] = {}
         self._init_schema()
@@ -863,6 +868,89 @@ class MovieStore:
                     _normalize_collection_name(meta.get("collection_name", "")),
                 ))
 
+        # Apply manual cross-folder show merges (e.g. parallel S01/S02 folders combined into one multi-season card)
+        merges = self._read_json_dict(self.movie_merges_file)
+        if records and merges:
+            by_norm: dict[str, int] = {self._norm_path_key(str(rec[1])): idx for idx, rec in enumerate(records)}
+            consumed_idxs: set[int] = set()
+            for prim_path, sec_list in merges.items():
+                p_key = self._norm_path_key(prim_path)
+                p_idx = by_norm.get(p_key)
+                if p_idx is None or not isinstance(sec_list, list):
+                    continue
+                p_rec = list(records[p_idx])
+                p_vids: list[dict[str, Any]] = json.loads(p_rec[15] or "[]")
+                p_seasons: list[dict[str, Any]] = json.loads(p_rec[22] or "[]")
+                p_total_size = int(p_rec[17] or 0)
+                existing_seasons = {
+                    int(v.get("season")) for v in p_vids if v.get("season") is not None
+                }
+                next_auto_s = max([s for s in existing_seasons if s > 0], default=1) + 1
+                merged_any = False
+                for sec_path in sec_list:
+                    s_key = self._norm_path_key(str(sec_path))
+                    s_idx = by_norm.get(s_key)
+                    if s_idx is None or s_idx == p_idx or s_idx in consumed_idxs:
+                        continue
+                    s_rec = records[s_idx]
+                    s_vids: list[dict[str, Any]] = json.loads(s_rec[15] or "[]")
+                    if not s_vids:
+                        continue
+                    # Detect season number from folder name or video metadata; assign next_auto_s if colliding
+                    s_folder_name = Path(str(s_rec[1])).name
+                    inferred_s = _parse_season_dir(s_folder_name)
+                    if inferred_s is None:
+                        sm = re.search(r"(?:\bS0?(\d{1,2})\b|Season\s*(\d{1,2})|第\s*([一二三四五六七八九十\d]+)\s*季)", s_folder_name, re.I)
+                        if sm:
+                            inferred_s = _to_season_int(sm.group(1) or sm.group(2) or sm.group(3) or "")
+                    sec_seasons = {int(v.get("season")) for v in s_vids if v.get("season") is not None}
+                    reassign_s: int | None = None
+                    if inferred_s is not None:
+                        reassign_s = inferred_s
+                    elif len(sec_seasons) == 1 and next(iter(sec_seasons)) in existing_seasons:
+                        reassign_s = next_auto_s
+                        next_auto_s += 1
+                    for sv in s_vids:
+                        item = dict(sv)
+                        if reassign_s is not None:
+                            item["season"] = reassign_s
+                        p_vids.append(item)
+                        if item.get("season") is not None:
+                            existing_seasons.add(int(item["season"]))
+                    p_total_size += int(s_rec[17] or 0)
+                    seen_folders.discard(str(s_rec[1]))
+                    consumed_idxs.add(s_idx)
+                    merged_any = True
+                if merged_any:
+                    p_vids.sort(key=lambda v: (
+                        0 if (1 if v.get("season") is None else int(v["season"])) > 0 else 1,
+                        1 if v.get("season") is None else int(v["season"]),
+                        99999 if v.get("episode") is None else int(v["episode"]),
+                        _natural_key(str(v.get("name") or "")),
+                    ))
+                    old_s_map = {int(s.get("season", 1)): s for s in p_seasons}
+                    sb: dict[int, int] = {}
+                    for v in p_vids:
+                        sn = 1 if v.get("season") is None else int(v["season"])
+                        sb[sn] = sb.get(sn, 0) + 1
+                    new_seasons = []
+                    for sn in sorted(sb, key=lambda x: (0 if x > 0 else 1, x)):
+                        prev_s = old_s_map.get(sn, {})
+                        new_seasons.append({
+                            "season": sn,
+                            "title": prev_s.get("title") or ("特别篇" if sn == 0 else f"第 {sn} 季"),
+                            "episode_count": sb[sn],
+                            "year": prev_s.get("year") or p_rec[4],
+                            "poster_path": prev_s.get("poster_path") or p_rec[12],
+                        })
+                    p_rec[15] = json.dumps(p_vids, ensure_ascii=False)
+                    p_rec[16] = p_vids[0]["path"]
+                    p_rec[17] = p_total_size
+                    p_rec[22] = json.dumps(new_seasons, ensure_ascii=False)
+                    records[p_idx] = tuple(p_rec)
+            if consumed_idxs:
+                records = [r for i, r in enumerate(records) if i not in consumed_idxs]
+
         # Infer sequel series (e.g. `钢铁侠` + `钢铁侠2` + `钢铁侠3` -> `钢铁侠系列`) when NFO lacks `<set>`
         if records:
             lib_cat_map = {l["library_id"]: str(l["category"] or "movie").lower() for l in libs}
@@ -973,6 +1061,16 @@ class MovieStore:
             })
         db_coll = str(r["collection_name"] or "") if "collection_name" in keys else ""
         collections = _compute_movie_collections(str(r["title"] or ""), str(r["original_title"] or ""), db_coll, effective_cat)
+        ep_store = self._read_json_dict(self.episode_progress_file)
+        ep_map = ep_store.get("episodes") if isinstance(ep_store.get("episodes"), dict) else {}
+        skip_map = ep_store.get("skip_intro") if isinstance(ep_store.get("skip_intro"), dict) else {}
+        movie_ep_progress: dict[str, Any] = {}
+        for v in videos:
+            vp = str(v.get("path") or "")
+            if vp and vp in ep_map:
+                movie_ep_progress[vp] = ep_map[vp]
+        merges_map = self._read_json_dict(self.movie_merges_file)
+        merged_sources = merges_map.get(r["folder_path"]) or []
         return {
             "movie_id": mid,
             "library_id": r["library_id"],
@@ -985,7 +1083,7 @@ class MovieStore:
             "runtime_min": int(r["runtime_min"] or 0),
             "plot": r["plot"],
             "genres": json.loads(r["genres_json"] or "[]"),
-            "country": r["country"] if "country" in keys else "",
+            "country": normalize_country_csv(r["country"]) if "country" in keys else "",
             "collection_name": collections[0] if collections else "",
             "collections": collections,
             "resolution_tier": r["resolution_tier"] if "resolution_tier" in keys else "",
@@ -1000,6 +1098,9 @@ class MovieStore:
             "fanart_url": f"/api/v1/movies/{mid}/fanart?v={ver}" if r["fanart_path"] else f"/api/v1/movies/{mid}/poster?v={ver}",
             "videos": videos,
             "episode_count": len(videos),
+            "episode_progress": movie_ep_progress,
+            "skip_intro_sec": int(skip_map.get(str(mid), 85)),
+            "merged_count": len(merged_sources) if isinstance(merged_sources, list) else 0,
             "file_size": int(r["file_size"] or 0),
             "liked": bool(r["liked"]) if "liked" in keys else False,
             "user_rating": float(r["user_rating"] or 0) if "user_rating" in keys else 0.0,
@@ -1273,7 +1374,8 @@ class MovieStore:
 
         country_counts: dict[str, int] = {}
         for cr_row in country_rows:
-            for part in str(cr_row["country"] or "").split(","):
+            norm_c = normalize_country_csv(str(cr_row["country"] or ""))
+            for part in norm_c.split(","):
                 c_part = part.strip()
                 if c_part:
                     country_counts[c_part] = country_counts.get(c_part, 0) + 1
@@ -1696,7 +1798,31 @@ class MovieStore:
                 """,
                 (movie_id, video_path, max(0.0, position_sec), max(0.0, duration_sec), 1 if is_done else 0, now),
             )
+            if video_path:
+                ep_store = self._read_json_dict(self.episode_progress_file)
+                ep_map = ep_store.get("episodes") if isinstance(ep_store.get("episodes"), dict) else {}
+                prev_ep = ep_map.get(video_path) if isinstance(ep_map.get(video_path), dict) else {}
+                eff_dur = max(0.0, duration_sec) if duration_sec > 0 else float(prev_ep.get("duration_sec") or 0.0)
+                ep_map[video_path] = {
+                    "position_sec": round(max(0.0, position_sec), 1),
+                    "duration_sec": round(eff_dur, 1),
+                    "percent": round(min(100.0, (position_sec / eff_dur) * 100.0), 1) if eff_dur > 0 else (100.0 if is_done else 0.0),
+                    "completed": bool(is_done),
+                    "updated_at": now,
+                }
+                ep_store["episodes"] = ep_map
+                self._write_json_dict(self.episode_progress_file, ep_store)
         return {"movie_id": movie_id, "position_sec": position_sec, "duration_sec": duration_sec, "completed": is_done, "last_watched_at": now}
+
+    def set_skip_intro(self, movie_id: int, seconds: int) -> int:
+        val = max(0, min(int(seconds), 600))
+        with self._lock:
+            ep_store = self._read_json_dict(self.episode_progress_file)
+            skip_map = ep_store.get("skip_intro") if isinstance(ep_store.get("skip_intro"), dict) else {}
+            skip_map[str(movie_id)] = val
+            ep_store["skip_intro"] = skip_map
+            self._write_json_dict(self.episode_progress_file, ep_store)
+        return val
 
     def get_season_poster_file(self, movie_id: int, season: int) -> Path | None:
         """Return season-specific poster file if present, falling back to main show poster."""
@@ -2021,9 +2147,13 @@ class MovieStore:
                         info["resolution"] = f"{w} x {h}" if w and h else ""
                     elif ctype == "audio":
                         tags = s.get("tags") or {}
+                        a_codec = str(s.get("codec_name") or "").upper()
                         audio_tracks.append(
                             {
-                                "codec": str(s.get("codec_name") or "").upper(),
+                                "index": len(audio_tracks),
+                                "stream_index": int(s.get("index", len(audio_tracks))),
+                                "codec": a_codec,
+                                "needs_remux": a_codec in BROWSER_INCOMPATIBLE_AUDIO_CODECS,
                                 "channels": int(s.get("channels") or 0),
                                 "channel_layout": str(s.get("channel_layout") or ""),
                                 "sample_rate": int(s.get("sample_rate") or 0),
@@ -2036,6 +2166,8 @@ class MovieStore:
                         tags = s.get("tags") or {}
                         subtitle_streams.append(
                             {
+                                "index": len(subtitle_streams),
+                                "stream_index": int(s.get("index", len(subtitle_streams))),
                                 "codec": str(s.get("codec_name") or "").upper(),
                                 "language": str(tags.get("language") or ""),
                                 "title": str(tags.get("title") or ""),
@@ -2699,3 +2831,293 @@ class MovieStore:
             items = [x for x in self._read_json_list(self.downloads_file) if str(x.get("id") or "") != dl_id]
             self._write_json_list(self.downloads_file, items)
             return items
+
+    # ================= Dict JSON Helpers, Watchlist, Merges, Episode Meta, Discover & Missing Parts =================
+
+    def _read_json_dict(self, path: Path) -> dict[str, Any]:
+        if not path.is_file():
+            return {}
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            return raw if isinstance(raw, dict) else {}
+        except Exception:
+            return {}
+
+    def _write_json_dict(self, path: Path, data: dict[str, Any]) -> None:
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(path)
+
+    # --- Watchlist (想看清单) ---
+
+    def list_watchlist(self, *, exclude_jav: bool = False) -> list[dict[str, Any]]:
+        with self._lock:
+            items = self._read_json_list(self.watchlist_file)
+        if exclude_jav:
+            items = [x for x in items if str(x.get("media_type") or "").lower() != "jav"]
+        return items
+
+    def add_watchlist_item(self, payload: dict[str, Any]) -> dict[str, Any]:
+        title = str(payload.get("title") or "").strip()
+        if not title:
+            raise ValueError("片名不能为空")
+        mtype = str(payload.get("media_type") or "movie").strip().lower()
+        tmdb_id = int(payload.get("tmdb_id") or 0)
+        wid = str(payload.get("id") or (f"tmdb_{mtype}_{tmdb_id}" if tmdb_id > 0 else hashlib.sha1(f"{mtype}:{title.lower()}".encode("utf-8")).hexdigest()[:12]))
+        now = _utc_now()
+        item = {
+            "id": wid,
+            "tmdb_id": tmdb_id,
+            "media_type": mtype,
+            "title": title,
+            "original_title": str(payload.get("original_title") or "").strip(),
+            "year": str(payload.get("year") or "").strip(),
+            "rating": float(payload.get("rating") or 0.0),
+            "poster_url": str(payload.get("poster_url") or "").strip(),
+            "overview": str(payload.get("overview") or "").strip(),
+            "added_at": str(payload.get("added_at") or now),
+        }
+        with self._lock:
+            items = self._read_json_list(self.watchlist_file)
+            items = [x for x in items if str(x.get("id") or "") != wid]
+            items.insert(0, item)
+            self._write_json_list(self.watchlist_file, items[:200])
+        return item
+
+    def remove_watchlist_item(self, item_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            items = [x for x in self._read_json_list(self.watchlist_file) if str(x.get("id") or "") != item_id]
+            self._write_json_list(self.watchlist_file, items)
+            return items
+
+    # --- Manual Cross-Folder Show Merge ---
+
+    def list_movie_merges(self) -> dict[str, list[str]]:
+        with self._lock:
+            raw = self._read_json_dict(self.movie_merges_file)
+        return {str(k): [str(x) for x in v] for k, v in raw.items() if isinstance(v, list) and v}
+
+    def merge_movies(self, primary_id: int, secondary_ids: list[int]) -> dict[str, Any]:
+        primary = self.get_raw_movie_row(primary_id)
+        if not primary:
+            raise FileNotFoundError("主作品不存在")
+        prim_path = str(primary["folder_path"])
+        sec_paths: list[str] = []
+        for sid in secondary_ids:
+            if int(sid) == int(primary_id):
+                continue
+            srow = self.get_raw_movie_row(int(sid))
+            if srow and str(srow["folder_path"]) != prim_path:
+                sec_paths.append(str(srow["folder_path"]))
+        if not sec_paths:
+            raise ValueError("请选择至少一部不同的作品进行合并")
+        with self._lock:
+            merges = self._read_json_dict(self.movie_merges_file)
+            existing = list(merges.get(prim_path) or [])
+            for sp in sec_paths:
+                if sp not in existing:
+                    existing.append(sp)
+                # Fold any transitive merges from secondary into primary
+                if sp in merges and isinstance(merges[sp], list):
+                    for sub_sp in merges.pop(sp):
+                        if sub_sp != prim_path and sub_sp not in existing:
+                            existing.append(sub_sp)
+            merges[prim_path] = existing
+            self._write_json_dict(self.movie_merges_file, merges)
+        scan = self.rescan(library_id=str(primary["library_id"]))
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT movie_id FROM movies WHERE folder_path = ?", (prim_path,)).fetchone()
+            new_mid = int(row["movie_id"]) if row else primary_id
+        return {"ok": True, "movie": self.get_movie(new_mid), "rescan": scan}
+
+    def unmerge_movie(self, primary_id: int) -> dict[str, Any]:
+        primary = self.get_raw_movie_row(primary_id)
+        if not primary:
+            raise FileNotFoundError("主作品不存在")
+        prim_path = str(primary["folder_path"])
+        with self._lock:
+            merges = self._read_json_dict(self.movie_merges_file)
+            removed = merges.pop(prim_path, None)
+            if removed is not None:
+                self._write_json_dict(self.movie_merges_file, merges)
+        scan = self.rescan(library_id=str(primary["library_id"]))
+        return {"ok": True, "unmerged": bool(removed), "rescan": scan}
+
+    # --- TMDB Episode Titles / Stills / Overviews ---
+
+    def get_episode_metadata(
+        self,
+        movie_id: int,
+        season: int = 1,
+        *,
+        tmdb_client: Any = None,
+    ) -> dict[str, Any]:
+        movie = self.get_movie(movie_id)
+        if not movie:
+            raise FileNotFoundError("影片不存在")
+        s_num = int(season)
+        cache_key = f"{movie_id}:s{s_num}"
+        with self._lock:
+            cache = self._read_json_dict(self.episode_meta_cache_file)
+            cached = cache.get(cache_key)
+        if isinstance(cached, dict) and cached.get("episodes"):
+            return cached
+        if tmdb_client is None:
+            return {"movie_id": movie_id, "season": s_num, "tmdb_id": 0, "episodes": []}
+
+        # Find TMDB TV ID via title/original_title
+        tv_id = 0
+        for q in (movie.get("title"), movie.get("original_title")):
+            q_clean = str(q or "").strip()
+            if not q_clean:
+                continue
+            cands = tmdb_client.search(q_clean, year=str(movie.get("year") or ""), endpoint="tv", limit=3)
+            if not cands:
+                cands = tmdb_client.search(q_clean, year="", endpoint="tv", limit=3)
+            if cands and cands[0].get("source_id"):
+                tv_id = int(cands[0]["source_id"])
+                break
+        if not tv_id:
+            return {"movie_id": movie_id, "season": s_num, "tmdb_id": 0, "episodes": []}
+
+        eps = tmdb_client.get_tv_season_episodes(tv_id, s_num)
+        payload = {
+            "movie_id": movie_id,
+            "season": s_num,
+            "tmdb_id": tv_id,
+            "episodes": eps,
+            "fetched_at": _utc_now(),
+        }
+        if eps:
+            with self._lock:
+                cache = self._read_json_dict(self.episode_meta_cache_file)
+                cache[cache_key] = payload
+                self._write_json_dict(self.episode_meta_cache_file, cache)
+        return payload
+
+    # --- Library Cross-Reference Helper ---
+
+    def _local_title_index(self, *, exclude_jav: bool = False) -> dict[str, int]:
+        jav_guard = " AND LOWER(COALESCE(NULLIF(m.category_override, ''), ml.category)) != 'jav'" if exclude_jav else ""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT m.movie_id, m.title, m.original_title FROM movies m JOIN movie_libraries ml ON ml.library_id = m.library_id WHERE 1=1{jav_guard}"
+            ).fetchall()
+        idx: dict[str, int] = {}
+        for r in rows:
+            mid = int(r["movie_id"])
+            for field in (r["title"], r["original_title"]):
+                norm = re.sub(r"[\s:：·\-—!！?？,，.。'\"()（）【】\[\]]+", "", str(field or "").lower())
+                if len(norm) >= 2:
+                    idx.setdefault(norm, mid)
+        return idx
+
+    @staticmethod
+    def _match_in_local(title: str, orig_title: str, local_idx: dict[str, int]) -> int | None:
+        for t in (title, orig_title):
+            norm = re.sub(r"[\s:：·\-—!！?？,，.。'\"()（）【】\[\]]+", "", str(t or "").lower())
+            if len(norm) >= 2 and norm in local_idx:
+                return local_idx[norm]
+        return None
+
+    # --- TMDB Discover / Trending Feed ---
+
+    def get_discover_feed(
+        self,
+        kind: str = "trending",
+        page: int = 1,
+        *,
+        exclude_jav: bool = False,
+        tmdb_client: Any = None,
+    ) -> dict[str, Any]:
+        items = tmdb_client.get_discover_list(kind=kind, page=page) if tmdb_client else []
+        local_idx = self._local_title_index(exclude_jav=exclude_jav)
+        wl_ids = {int(x.get("tmdb_id") or 0) for x in self.list_watchlist(exclude_jav=exclude_jav) if x.get("tmdb_id")}
+        enriched = []
+        for it in items:
+            mid = self._match_in_local(it.get("title", ""), it.get("original_title", ""), local_idx)
+            tid = int(it.get("tmdb_id") or 0)
+            enriched.append({
+                **it,
+                "in_library": mid is not None,
+                "local_movie_id": mid,
+                "in_watchlist": tid in wl_ids if tid > 0 else False,
+            })
+        return {"kind": kind, "page": page, "items": enriched}
+
+    # --- Collection Missing-Parts Detector ---
+
+    def get_collection_missing(
+        self,
+        collection_name: str,
+        *,
+        exclude_jav: bool = False,
+        tmdb_client: Any = None,
+    ) -> dict[str, Any]:
+        cname = str(collection_name or "").strip()
+        if not cname:
+            return {"collection_name": "", "total_parts": 0, "owned_count": 0, "owned": [], "missing": []}
+
+        local_idx = self._local_title_index(exclude_jav=exclude_jav)
+        wl_ids = {int(x.get("tmdb_id") or 0) for x in self.list_watchlist(exclude_jav=exclude_jav) if x.get("tmdb_id")}
+
+        parts: list[dict[str, Any]] = []
+        overview = ""
+        backdrop_url = ""
+        if tmdb_client:
+            # Special case: Marvel MCU has multiple TMDB sub-collections; query key MCU anchor collections
+            if cname == "漫威系列":
+                seen_tids: set[int] = set()
+                for sub_q in ("复仇者联盟", "钢铁侠", "美国队长", "雷神", "银河护卫队", "蜘蛛侠", "奇异博士"):
+                    coll = tmdb_client.search_collection(sub_q)
+                    if coll:
+                        for p in coll.get("parts") or []:
+                            tid = int(p.get("tmdb_id") or 0)
+                            if tid and tid not in seen_tids:
+                                seen_tids.add(tid)
+                                parts.append(p)
+                parts.sort(key=lambda x: (x.get("year") or "9999", x.get("title") or ""))
+            else:
+                q_base = re.sub(r"(?:（系列）|\(系列\)|系列|合集|作品集)$", "", cname).strip()
+                coll = tmdb_client.search_collection(cname) or (tmdb_client.search_collection(q_base) if q_base else None)
+                if not coll:
+                    # Fallback: inspect any local movie in this collection to discover its TMDB belongs_to_collection
+                    local_res = self.list_movies(collection=cname, exclude_jav=exclude_jav, limit=5).get("movies", [])
+                    for lm in local_res:
+                        cands = tmdb_client.search(str(lm.get("title") or ""), year=str(lm.get("year") or ""), endpoint="movie", limit=2)
+                        if cands and cands[0].get("source_id"):
+                            det = tmdb_client.get_details(cands[0]["source_id"], media_type="movie")
+                            btc = (det or {}).get("belongs_to_collection")
+                            if isinstance(btc, dict) and btc.get("id"):
+                                coll = tmdb_client.get_collection(int(btc["id"]))
+                                if coll:
+                                    break
+                if coll:
+                    overview = str(coll.get("overview") or "")
+                    backdrop_url = str(coll.get("backdrop_url") or "")
+                    parts = list(coll.get("parts") or [])
+
+        owned: list[dict[str, Any]] = []
+        missing: list[dict[str, Any]] = []
+        for p in parts:
+            mid = self._match_in_local(p.get("title", ""), p.get("original_title", ""), local_idx)
+            tid = int(p.get("tmdb_id") or 0)
+            entry = {
+                **p,
+                "in_library": mid is not None,
+                "local_movie_id": mid,
+                "in_watchlist": tid in wl_ids if tid > 0 else False,
+            }
+            if mid is not None:
+                owned.append(entry)
+            else:
+                missing.append(entry)
+        return {
+            "collection_name": cname,
+            "overview": overview,
+            "backdrop_url": backdrop_url,
+            "total_parts": len(parts),
+            "owned_count": len(owned),
+            "owned": owned,
+            "missing": missing,
+        }

@@ -13,6 +13,8 @@ const props = defineProps<{
   totalAll: number;
   likedCount: number;
   playlistCount: number;
+  watchlistCount?: number;
+  activeSubPage?: '' | 'discover' | 'watchlist';
   hideJav?: boolean;
 }>();
 
@@ -22,6 +24,8 @@ const emit = defineEmits<{
   (e: 'select-all'): void;
   (e: 'toggle-watched'): void;
   (e: 'toggle-liked'): void;
+  (e: 'open-discover'): void;
+  (e: 'open-watchlist'): void;
   (e: 'filter-change'): void;
   (e: 'open-playlist'): void;
   (e: 'open-libraries'): void;
@@ -95,7 +99,7 @@ function libIcon(cat?: string): string {
     <div class="sb-section">
       <button
         class="sb-item"
-        :class="{ active: libraryId === 'all' && category === '' && !onlyWatched && !onlyLiked }"
+        :class="{ active: !activeSubPage && libraryId === 'all' && category === '' && !onlyWatched && !onlyLiked }"
         @click="emit('select-all')"
       >
         <span class="sb-label">🏠 全部影视</span>
@@ -103,7 +107,22 @@ function libIcon(cat?: string): string {
       </button>
       <button
         class="sb-item"
-        :class="{ active: onlyLiked }"
+        :class="{ active: activeSubPage === 'discover' }"
+        @click="emit('open-discover')"
+      >
+        <span class="sb-label">🔥 发现热门</span>
+      </button>
+      <button
+        class="sb-item"
+        :class="{ active: activeSubPage === 'watchlist' }"
+        @click="emit('open-watchlist')"
+      >
+        <span class="sb-label">📌 想看清单</span>
+        <span v-if="(watchlistCount || 0) > 0" class="sb-count">{{ watchlistCount }}</span>
+      </button>
+      <button
+        class="sb-item"
+        :class="{ active: !activeSubPage && onlyLiked }"
         @click="emit('toggle-liked')"
       >
         <span class="sb-label">❤️ 喜欢 / 收藏</span>
@@ -111,7 +130,7 @@ function libIcon(cat?: string): string {
       </button>
       <button
         class="sb-item"
-        :class="{ active: onlyWatched }"
+        :class="{ active: !activeSubPage && onlyWatched }"
         @click="emit('toggle-watched')"
       >
         <span class="sb-label">🕒 观看记录</span>

@@ -118,6 +118,8 @@ def build_photo_where(
     only_live: bool = False,
     media_type: str = "all",
     library_id: str | None = None,
+    camera_model: str | None = None,
+    focal_length: str | None = None,
 ) -> tuple[str, str, list[Any]]:
     clauses = [f"p.trashed = {1 if trashed else 0}"]
     params: list[Any] = []
@@ -184,6 +186,12 @@ def build_photo_where(
         clauses.append("p.media_kind = 'video'")
     elif mt == "photo":
         clauses.append("p.media_kind IN ('image', 'raw')")
+    if camera_model and camera_model.strip():
+        clauses.append("p.camera_model = ?")
+        params.append(camera_model.strip())
+    if focal_length and focal_length.strip():
+        clauses.append("p.focal_length = ?")
+        params.append(focal_length.strip())
 
     return join_sql, "WHERE " + " AND ".join(clauses), params
 
@@ -213,6 +221,8 @@ def list_locations(
             SELECT COALESCE(NULLIF(p.city, ''), CASE WHEN p.latitude != '' THEN '仅含坐标' ELSE '' END) AS loc_city,
                    MAX(p.country_code) AS country_code,
                    MAX(p.geo_text) AS sample_geo,
+                   AVG(CASE WHEN p.latitude != '' AND CAST(p.latitude AS REAL) != 0 THEN CAST(p.latitude AS REAL) END) AS avg_lat,
+                   AVG(CASE WHEN p.longitude != '' AND CAST(p.longitude AS REAL) != 0 THEN CAST(p.longitude AS REAL) END) AS avg_lon,
                    COUNT(DISTINCT p.photo_id) AS cnt
             FROM photos p {join_sql} {where_sql}
             GROUP BY loc_city
@@ -231,11 +241,15 @@ def list_locations(
             unknown_count += cnt
         else:
             total_with_location += cnt
+            lat_val = round(float(r["avg_lat"]), 4) if r["avg_lat"] is not None else None
+            lon_val = round(float(r["avg_lon"]), 4) if r["avg_lon"] is not None else None
             locations.append(
                 {
                     "city": city_lbl,
                     "country_code": r["country_code"] or "",
                     "sample_geo": r["sample_geo"] or city_lbl,
+                    "lat": lat_val,
+                    "lon": lon_val,
                     "count": cnt,
                 }
             )
@@ -310,6 +324,108 @@ def list_timeline(
     return {"total_photos": total, "years": years, "months": months}
 
 
+def list_cameras(
+    store: Any,
+    *,
+    album_id: str | int | None = None,
+    hide_paired_raw: bool = True,
+    media_type: str = "all",
+    library_id: str | None = None,
+) -> dict[str, Any]:
+    """Return EXIF camera model and focal length facets with photo counts."""
+    join_sql, where_sql, params = store._build_photo_where(
+        album_id=album_id,
+        hide_paired_raw=hide_paired_raw,
+        trashed=False,
+        media_type=media_type,
+        library_id=library_id,
+    )
+    with store._lock, store._connect() as conn:
+        cam_rows = conn.execute(
+            f"""
+            SELECT p.camera_model AS model, COUNT(DISTINCT p.photo_id) AS cnt
+            FROM photos p {join_sql} {where_sql} AND p.camera_model != ''
+            GROUP BY p.camera_model
+            ORDER BY cnt DESC
+            LIMIT 60
+            """,
+            tuple(params),
+        ).fetchall()
+        fl_rows = conn.execute(
+            f"""
+            SELECT p.focal_length AS fl, COUNT(DISTINCT p.photo_id) AS cnt
+            FROM photos p {join_sql} {where_sql} AND p.focal_length != ''
+            GROUP BY p.focal_length
+            ORDER BY cnt DESC
+            LIMIT 50
+            """,
+            tuple(params),
+        ).fetchall()
+    return {
+        "cameras": [{"model": str(r["model"]), "count": int(r["cnt"] or 0)} for r in cam_rows],
+        "focal_lengths": [{"focal_length": str(r["fl"]), "count": int(r["cnt"] or 0)} for r in fl_rows],
+    }
+
+
+def list_on_this_day(
+    store: Any,
+    *,
+    month_day: str = "",
+    hide_paired_raw: bool = True,
+    limit: int = 36,
+) -> dict[str, Any]:
+    """Return photos captured on the same calendar date (or within ±3 days fallback) in prior years."""
+    from datetime import timedelta
+
+    now_local = datetime.now()
+    if month_day and len(month_day) == 5 and month_day[2] == "-":
+        try:
+            ref_dt = datetime(now_local.year, int(month_day[:2]), int(month_day[3:]))
+        except ValueError:
+            ref_dt = now_local
+    else:
+        ref_dt = now_local
+    cur_yr = str(now_local.year)
+    exact_md = ref_dt.strftime("%m-%d")
+    raw_clause = "AND p.media_kind != 'live_video' " + ("AND p.has_paired_primary = 0" if hide_paired_raw else "")
+
+    def _query_md_list(md_list: list[str]) -> list[sqlite3.Row]:
+        or_sql = " OR ".join("p.photo_day LIKE ?" for _ in md_list)
+        q_params = [f"%-{md}" for md in md_list] + [f"{cur_yr}-%", max(1, min(limit, 80))]
+        with store._lock, store._connect() as conn:
+            return conn.execute(
+                f"""
+                SELECT p.*,
+                       (SELECT COUNT(*) FROM artifacts art WHERE art.source_photo_id = p.photo_id) AS artifact_count
+                FROM photos p
+                WHERE p.trashed = 0 {raw_clause}
+                  AND ({or_sql})
+                  AND p.photo_day NOT LIKE ?
+                ORDER BY p.sort_key DESC, p.photo_id DESC
+                LIMIT ?
+                """,
+                tuple(q_params),
+            ).fetchall()
+
+    rows = _query_md_list([exact_md])
+    is_nearby = False
+    if not rows:
+        nearby = [(ref_dt + timedelta(days=d)).strftime("%m-%d") for d in (-3, -2, -1, 1, 2, 3)]
+        rows = _query_md_list(nearby)
+        is_nearby = bool(rows)
+
+    photos = [store._format_photo_dict(r) for r in rows]
+    years_present = sorted({str(p.get("photo_day") or "")[:4] for p in photos if len(str(p.get("photo_day") or "")) >= 4}, reverse=True)
+    return {
+        "month_day": exact_md,
+        "label": f"{ref_dt.month}月{ref_dt.day}日",
+        "is_nearby": is_nearby,
+        "years": years_present,
+        "total": len(photos),
+        "photos": photos,
+    }
+
+
 def list_photos(
     store: Any,
     *,
@@ -324,6 +440,8 @@ def list_photos(
     only_live: bool = False,
     media_type: str = "all",
     library_id: str | None = None,
+    camera_model: str | None = None,
+    focal_length: str | None = None,
     offset: int = 0,
     limit: int = 48,
 ) -> dict[str, Any]:
@@ -339,6 +457,8 @@ def list_photos(
         only_live=only_live,
         media_type=media_type,
         library_id=library_id,
+        camera_model=camera_model,
+        focal_length=focal_length,
     )
     clean_limit = max(1, min(limit, 200))
     clean_offset = max(0, offset)

@@ -84,6 +84,29 @@ export interface TimelineData {
 export interface LocationItem {
   city: string;
   count: number;
+  country_code?: string;
+  sample_geo?: string;
+  lat?: number | null;
+  lon?: number | null;
+}
+
+export interface CameraFacet {
+  model: string;
+  count: number;
+}
+
+export interface FocalFacet {
+  focal_length: string;
+  count: number;
+}
+
+export interface OnThisDayData {
+  month_day: string;
+  label: string;
+  is_nearby: boolean;
+  years: string[];
+  total: number;
+  photos: Photo[];
 }
 
 export interface DuplicateGroup {
@@ -218,6 +241,64 @@ export interface MovieSeasonInfo {
   poster_url: string;
 }
 
+export interface MovieEpisodeProgress {
+  position_sec: number;
+  duration_sec: number;
+  percent: number;
+  completed: boolean;
+  updated_at?: string;
+}
+
+export interface EpisodeMetaItem {
+  season: number;
+  episode: number;
+  name: string;
+  overview: string;
+  air_date: string;
+  runtime: number;
+  rating: number;
+  still_url: string;
+}
+
+export interface WatchlistItem {
+  id: string;
+  tmdb_id: number;
+  media_type: 'movie' | 'tv' | string;
+  title: string;
+  original_title: string;
+  year: string;
+  rating: number;
+  poster_url: string;
+  overview: string;
+  added_at?: string;
+}
+
+export interface DiscoverItem {
+  tmdb_id: number;
+  media_type: 'movie' | 'tv';
+  title: string;
+  original_title: string;
+  year: string;
+  rating: number;
+  vote_count?: number;
+  overview: string;
+  poster_url: string;
+  fanart_url?: string;
+  in_library: boolean;
+  local_movie_id?: number | null;
+  in_watchlist?: boolean;
+}
+
+export interface CollectionMissingResult {
+  collection_name: string;
+  overview?: string;
+  backdrop_url?: string;
+  total_parts: number;
+  owned_count: number;
+  owned: DiscoverItem[];
+  missing: DiscoverItem[];
+}
+
 export interface MovieItem {
   movie_id: number;
   library_id: string;
@@ -245,6 +326,9 @@ export interface MovieItem {
   fanart_url: string;
   videos: MovieVideoFile[];
   episode_count: number;
+  episode_progress?: Record<string, MovieEpisodeProgress>;
+  skip_intro_sec?: number;
+  merged_count?: number;
   file_size: number;
   liked?: boolean;
   user_rating?: number;
@@ -367,7 +451,10 @@ export interface MovieMediaInfo {
     title: string;
   } | null;
   audio_tracks: Array<{
+    index?: number;
+    stream_index?: number;
     codec: string;
+    needs_remux?: boolean;
     channels: number;
     channel_layout: string;
     sample_rate: number;
@@ -376,6 +463,8 @@ export interface MovieMediaInfo {
     title: string;
   }>;
   subtitle_streams: Array<{
+    index?: number;
+    stream_index?: number;
     codec: string;
     language: string;
     title: string;

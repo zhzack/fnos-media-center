@@ -279,6 +279,9 @@ const activeSubUrl = computed(() => {
       ? `/api/v1/movies/${props.mediaId}/subtitle`
       : `/api/v1/photos/${props.mediaId}/subtitle`;
   const params = new URLSearchParams({ path, offset_sec: String(subtitleOffset.value) });
+  if (props.mediaKind === 'movie') {
+    params.set('episode_index', String(props.episodeIndex ?? 0));
+  }
   return `${base}?${params.toString()}`;
 });
 
@@ -984,6 +987,12 @@ defineExpose({
   },
   pause() {
     videoRef.value?.pause();
+  },
+  getCurrentTime(): number {
+    return videoRef.value?.currentTime || currentTime.value || 0;
+  },
+  getDuration(): number {
+    return videoRef.value?.duration || duration.value || 0;
   },
 });
 </script>

@@ -134,16 +134,33 @@ def clean_release_title(raw: str) -> tuple[str, str, str]:
     if SEASON_RE.search(text):
         inferred_kind = inferred_kind or "tv"
 
-    # Extract year BEFORE stripping bracketed tokens like `[2024]` or `(2022)`
+    # Extract year BEFORE stripping bracketed tokens like `[2024]` or `(2022)` or glued `1983DTS`
     year_found = ""
     raw_sp = re.sub(r"[._\[\]【】()（）]+", " ", text)
+    raw_sp = re.sub(r"\b(19[4-9]\d|20[0-2]\d)(?=[A-Za-z])", r"\1 ", raw_sp)
     ym = re.findall(r"\b(19[4-9]\d|20[0-2]\d)\b", raw_sp)
     if ym:
         year_found = ym[-1]
 
     cleaned = re.sub(r"[\[【][^\]】]*[\]】]", " ", text)
     cleaned = re.sub(r"\((?!\d{4}\))[^)]*\)", " ", cleaned)
+    cleaned = re.sub(r"\b(19[4-9]\d|20[0-2]\d)(?=[A-Za-z])", r"\1 ", cleaned)
     cleaned = re.sub(r"[._]+", " ", cleaned)
+
+    # Handle all-bracketed fansub folder names like `[POPGO][Hagaren_FA][BDRip]` or `[KTXP][SLOW LOOP][01-12][1080p]`
+    if not cleaned.strip():
+        brackets = re.findall(r"[\[【]([^\]】]+)[\]】]", text)
+        tech_or_group_re = re.compile(
+            r"^(?:\d{1,3}(?:\s*-\s*\d{1,3})?|\d{3,4}[pi]|4k|bdrip|webrip|web-dl|hevc|avc|x26[45]|10bit|"
+            r"gb|big5|chs|cht|jp|jpsc|jptc|sub|ass|flac|aac|mp4|mkv|fin|complete|popgo|ktxp|vcb-studio|"
+            r"nekomoe\s*kissaten|lolihouse|sakurato|dbd-raws|dmhy|ank-raws|airota|sweetSub)$",
+            re.I,
+        )
+        for seg in brackets[1:] if len(brackets) > 1 else brackets:
+            s_clean = re.sub(r"[._]+", " ", seg).strip()
+            if s_clean and len(s_clean) >= 2 and not tech_or_group_re.match(s_clean):
+                cleaned = s_clean
+                break
 
     cut_m = re.search(
         r"(?:^|[\s._])(?:S\d{1,2}(?:NF|E\d{1,3})?|Season\s*\d+|第\s*[一二三四五六七八九十\d]+\s*季|"

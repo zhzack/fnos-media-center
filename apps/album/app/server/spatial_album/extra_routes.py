@@ -19,12 +19,13 @@ from spatial_album.scraper_and_subs import (
     ScraperConfig,
     apply_candidate_to_folder,
     configure_scraper,
+    extract_embedded_subtitle_vtt,
     list_subtitles_for_dir,
     organize_jav_movie,
     render_subtitle_as_vtt,
     search_network_candidates,
 )
-from spatial_album.thumbs import get_or_build_video_stream
+from spatial_album.thumbs import get_or_build_video_stream, iter_live_remux_mp4
 
 
 class MovieLibCreateReq(BaseModel):
@@ -60,6 +61,27 @@ class MovieMarksReq(BaseModel):
 
 class MovieClearScrapeReq(BaseModel):
     clear_artwork: bool = True
+
+
+class SkipIntroReq(BaseModel):
+    seconds: int = 85
+
+
+class MovieMergeReq(BaseModel):
+    primary_id: int
+    secondary_ids: list[int]
+
+
+class WatchlistAddReq(BaseModel):
+    id: str = ""
+    tmdb_id: int = 0
+    media_type: str = "movie"
+    title: str
+    original_title: str = ""
+    year: str = ""
+    rating: float = 0.0
+    poster_url: str = ""
+    overview: str = ""
 
 
 class MovieLibUpdateReq(BaseModel):
@@ -508,6 +530,59 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
         task = task_mgr.submit("movie_backfill", f"补全国家地区与系列合集 ({len(targets)} 部)", run_job, total=len(targets))
         return {"queued": True, "task": task, "target_count": len(targets)}
 
+    @app.get("/api/v1/movies/discover")
+    def discover_movies(
+        kind: str = Query(default="trending"),
+        page: int = Query(default=1, ge=1, le=10),
+    ) -> dict[str, Any]:
+        scraper_cfg = ScraperConfig.from_settings(store.get_settings())
+        tmdb_cli = TmdbClient(scraper_cfg.tmdb_api_key, proxy=scraper_cfg.http_proxy or None) if scraper_cfg.tmdb_api_key else None
+        return movie_store.get_discover_feed(kind=kind, page=page, exclude_jav=_hide_jav(), tmdb_client=tmdb_cli)
+
+    @app.get("/api/v1/movies/watchlist")
+    def get_movie_watchlist() -> dict[str, Any]:
+        return {"items": movie_store.list_watchlist(exclude_jav=_hide_jav())}
+
+    @app.post("/api/v1/movies/watchlist")
+    def add_movie_watchlist(req: WatchlistAddReq) -> dict[str, Any]:
+        if _hide_jav() and str(req.media_type or "").lower() == "jav":
+            raise HTTPException(status_code=403, detail="当前已开启隐藏 JAV 内容")
+        try:
+            item = movie_store.add_watchlist_item(req.model_dump())
+            return {"ok": True, "item": item, "items": movie_store.list_watchlist(exclude_jav=_hide_jav())}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/v1/movies/watchlist")
+    def delete_movie_watchlist(item_id: str) -> dict[str, Any]:
+        return {"items": movie_store.remove_watchlist_item(item_id)}
+
+    @app.get("/api/v1/movies/collection-missing")
+    def get_collection_missing_parts(name: str = Query(min_length=1)) -> dict[str, Any]:
+        scraper_cfg = ScraperConfig.from_settings(store.get_settings())
+        tmdb_cli = TmdbClient(scraper_cfg.tmdb_api_key, proxy=scraper_cfg.http_proxy or None) if scraper_cfg.tmdb_api_key else None
+        return movie_store.get_collection_missing(name, exclude_jav=_hide_jav(), tmdb_client=tmdb_cli)
+
+    @app.post("/api/v1/movies/merge")
+    def merge_movie_folders(req: MovieMergeReq) -> dict[str, Any]:
+        _get_visible_movie(req.primary_id)
+        for sid in req.secondary_ids:
+            _get_visible_movie(sid)
+        try:
+            return movie_store.merge_movies(req.primary_id, req.secondary_ids)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/v1/movies/merge/{movie_id}")
+    def unmerge_movie_folder(movie_id: int) -> dict[str, Any]:
+        _get_visible_movie(movie_id)
+        try:
+            return movie_store.unmerge_movie(movie_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
     @app.get("/api/v1/movies/ignored")
     def list_ignored_movies() -> dict[str, Any]:
         paths = movie_store.list_ignored_paths()
@@ -574,17 +649,79 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
         return get_movie_poster(movie_id)
 
     @app.get("/api/v1/movies/{movie_id}/stream")
-    def stream_movie(movie_id: int, request: Request, index: int = Query(default=0, ge=0)) -> Response:
+    def stream_movie(
+        movie_id: int,
+        request: Request,
+        index: int = Query(default=0, ge=0),
+        remux: bool = Query(default=False),
+        audio: int = Query(default=0, ge=0),
+        start: float = Query(default=0.0, ge=0.0),
+        transcode_video: bool = Query(default=False),
+    ) -> Response:
         m = _get_visible_movie(movie_id)
         videos = m.get("videos") or []
         if index >= len(videos):
             raise HTTPException(status_code=404, detail="分集不存在")
         src = Path(videos[index]["path"])
+        if remux or audio > 0 or transcode_video or start > 0.5:
+            try:
+                return StreamingResponse(
+                    iter_live_remux_mp4(
+                        src,
+                        audio_index=audio,
+                        start_sec=start,
+                        transcode_video=transcode_video,
+                    ),
+                    media_type="video/mp4",
+                    headers={"Cache-Control": "no-store"},
+                )
+            except FileNotFoundError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except RuntimeError as exc:
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
         try:
             vpath, mtype = get_or_build_video_stream(src, store.live_cache_dir)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return stream_file_with_range(vpath, mtype, request)
+
+    @app.get("/api/v1/movies/{movie_id}/playlist.m3u")
+    def download_movie_m3u(movie_id: int, request: Request, index: int = Query(default=0, ge=0)) -> Response:
+        """Generate an M3U playlist for PotPlayer / IINA / MPV / Infuse / VLC external playback."""
+        m = _get_visible_movie(movie_id)
+        videos = m.get("videos") or []
+        if not videos:
+            raise HTTPException(status_code=404, detail="无可用视频文件")
+        base_url = str(request.base_url).rstrip("/")
+        ordered = list(range(index, len(videos))) + list(range(0, min(index, len(videos))))
+        lines = ["#EXTM3U"]
+        title = str(m.get("title") or f"movie_{movie_id}")
+        for idx in ordered:
+            ep_name = str(videos[idx].get("name") or f"EP {idx + 1}")
+            lines.append(f"#EXTINF:-1,{title} - {ep_name}")
+            lines.append(f"{base_url}/api/v1/movies/{movie_id}/stream?index={idx}")
+        body = "\n".join(lines) + "\n"
+        return Response(
+            content=body.encode("utf-8"),
+            media_type="audio/x-mpegurl; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="movie_{movie_id}.m3u"'},
+        )
+
+    @app.put("/api/v1/movies/{movie_id}/skip-intro")
+    def update_skip_intro(movie_id: int, req: SkipIntroReq) -> dict[str, Any]:
+        _get_visible_movie(movie_id)
+        sec = movie_store.set_skip_intro(movie_id, req.seconds)
+        return {"ok": True, "movie_id": movie_id, "skip_intro_sec": sec}
+
+    @app.get("/api/v1/movies/{movie_id}/episode-meta")
+    def get_movie_episode_meta(movie_id: int, season: int = Query(default=1, ge=0)) -> dict[str, Any]:
+        _get_visible_movie(movie_id)
+        scraper_cfg = ScraperConfig.from_settings(store.get_settings())
+        tmdb_cli = TmdbClient(scraper_cfg.tmdb_api_key, proxy=scraper_cfg.http_proxy or None) if scraper_cfg.tmdb_api_key else None
+        try:
+            return movie_store.get_episode_metadata(movie_id, season=season, tmdb_client=tmdb_cli)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.post("/api/v1/movies/{movie_id}/progress")
     def update_watch_progress(movie_id: int, req: WatchProgressReq) -> dict[str, Any]:
@@ -617,12 +754,19 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
             video_path = raw_folder
         return folder, video_path, is_root_file
 
-    def _render_scoped_vtt(allowed_dir: Path, sub_path_str: str, offset_sec: float) -> PlainTextResponse:
+    def _render_scoped_vtt(allowed_dirs: list[Path], sub_path_str: str, offset_sec: float) -> PlainTextResponse:
         sub_path = Path(sub_path_str)
         try:
             resolved_sub = sub_path.resolve(strict=True)
-            resolved_dir = allowed_dir.resolve(strict=True)
-            if resolved_dir not in resolved_sub.parents and resolved_sub != resolved_dir:
+            allowed = False
+            for d in allowed_dirs:
+                if not d.exists():
+                    continue
+                resolved_dir = d.resolve(strict=True)
+                if resolved_dir in resolved_sub.parents or resolved_sub == resolved_dir:
+                    allowed = True
+                    break
+            if not allowed:
                 raise HTTPException(status_code=403, detail="Subtitle path outside media folder")
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail="Subtitle not found") from exc
@@ -632,12 +776,39 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
     @app.get("/api/v1/movies/{movie_id}/subtitles")
     def list_movie_subtitles(movie_id: int, episode_index: int = 0) -> dict[str, Any]:
         folder, video_path, _ = _resolve_movie_folder_and_video(movie_id, episode_index)
-        return {"items": list_subtitles_for_dir(folder, video_path.stem)}
+        return {
+            "items": list_subtitles_for_dir(
+                folder,
+                video_path.stem,
+                video_path=video_path if video_path.is_file() else None,
+                include_embedded=True,
+            )
+        }
 
     @app.get("/api/v1/movies/{movie_id}/subtitle")
-    def get_movie_subtitle_vtt(movie_id: int, path: str, offset_sec: float = 0.0) -> PlainTextResponse:
-        folder, _, _ = _resolve_movie_folder_and_video(movie_id, 0)
-        return _render_scoped_vtt(folder, path, offset_sec)
+    def get_movie_subtitle_vtt(
+        movie_id: int,
+        path: str,
+        offset_sec: float = 0.0,
+        episode_index: int = 0,
+    ) -> PlainTextResponse:
+        folder, video_path, _ = _resolve_movie_folder_and_video(movie_id, episode_index)
+        if path.startswith("embedded:"):
+            try:
+                stream_idx = int(path.split(":", 1)[1])
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="Invalid embedded subtitle track") from exc
+            try:
+                vtt = extract_embedded_subtitle_vtt(video_path, stream_idx, store.live_cache_dir, offset_sec=offset_sec)
+                return PlainTextResponse(vtt, media_type="text/vtt; charset=utf-8")
+            except FileNotFoundError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except RuntimeError as exc:
+                raise HTTPException(status_code=500, detail=str(exc)) from exc
+        allowed = [folder]
+        if video_path.parent != folder:
+            allowed.append(video_path.parent)
+        return _render_scoped_vtt(allowed, path, offset_sec)
 
     @app.get("/api/v1/photos/{photo_id}/subtitles")
     def list_photo_subtitles(photo_id: int) -> dict[str, Any]:
@@ -645,7 +816,7 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
         if rec is None or rec["trashed"]:
             raise HTTPException(status_code=404, detail="Photo not found")
         vp = Path(rec["file_path"])
-        return {"items": list_subtitles_for_dir(vp.parent, vp.stem)}
+        return {"items": list_subtitles_for_dir(vp.parent, vp.stem, video_path=vp if vp.is_file() else None)}
 
     @app.get("/api/v1/photos/{photo_id}/subtitle")
     def get_photo_subtitle_vtt(photo_id: int, path: str, offset_sec: float = 0.0) -> PlainTextResponse:
@@ -653,7 +824,14 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
         if rec is None or rec["trashed"]:
             raise HTTPException(status_code=404, detail="Photo not found")
         vp = Path(rec["file_path"])
-        return _render_scoped_vtt(vp.parent, path, offset_sec)
+        if path.startswith("embedded:"):
+            try:
+                stream_idx = int(path.split(":", 1)[1])
+                vtt = extract_embedded_subtitle_vtt(vp, stream_idx, store.live_cache_dir, offset_sec=offset_sec)
+                return PlainTextResponse(vtt, media_type="text/vtt; charset=utf-8")
+            except Exception as exc:
+                raise HTTPException(status_code=500, detail=str(exc)) from exc
+        return _render_scoped_vtt([vp.parent], path, offset_sec)
 
     @app.get("/api/v1/movies/{movie_id}/candidates")
     def get_movie_scrape_candidates(

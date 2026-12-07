@@ -4,7 +4,17 @@ import { api, apiRequest } from '../api/client';
 import { useToast } from '../composables/useToast';
 import { useInfiniteScroll } from '../composables/useInfiniteScroll';
 import { formatDateLabel, formatDuration } from '../composables/useFormat';
-import type { Photo, Album, TimelineYear, LocationItem, LibraryItem } from '../types';
+import type {
+  Album,
+  CameraFacet,
+  FocalFacet,
+  LibraryItem,
+  LocationItem,
+  OnThisDayData,
+  Photo,
+  TimelineYear,
+} from '../types';
+import PhotoMapModal from './PhotoMapModal.vue';
 import PhotoTransferModal from './PhotoTransferModal.vue';
 
 const props = defineProps<{
@@ -19,6 +29,9 @@ const emit = defineEmits<{
 }>();
 
 const showTransferModal = ref(false);
+const showMapModal = ref(false);
+const onThisDay = ref<OnThisDayData | null>(null);
+const onThisDayCollapsed = ref(false);
 
 const { showToast } = useToast();
 
@@ -28,6 +41,8 @@ const libraries = ref<LibraryItem[]>([]);
 const albums = ref<Album[]>([]);
 const yearMonth = ref('');
 const location = ref('');
+const cameraModel = ref('');
+const focalLength = ref('');
 const query = ref('');
 const mediaType = ref<'all' | 'photo' | 'video'>(props.mediaTypePreset || 'all');
 const hideRaw = ref(true);
@@ -40,6 +55,8 @@ const cardSize = ref(178);
 
 const timelineYears = ref<TimelineYear[]>([]);
 const locations = ref<LocationItem[]>([]);
+const cameras = ref<CameraFacet[]>([]);
+const focalLengths = ref<FocalFacet[]>([]);
 
 const photos = ref<Photo[]>([]);
 const offset = ref(0);
@@ -89,17 +106,35 @@ async function refreshFilters() {
       location: location.value,
     };
     if (libraryId.value) tlParams.library_id = libraryId.value;
-    const [albRes, locRes, tlRes, libRes] = await Promise.all([
+    const [albRes, locRes, tlRes, libRes, camRes] = await Promise.all([
       api.getAlbums(hideRaw.value),
       api.getLocations(albumId.value, hideRaw.value, mediaType.value, libraryId.value),
       api.getTimeline(tlParams),
       api.getLibraries(),
+      api.getCameras(albumId.value, hideRaw.value, mediaType.value, libraryId.value),
     ]);
     albums.value = albRes.albums || [];
     locations.value = locRes.locations || [];
     timelineYears.value = tlRes.years || [];
     libraries.value = libRes.libraries || [];
+    cameras.value = camRes.cameras || [];
+    focalLengths.value = camRes.focal_lengths || [];
   } catch {}
+}
+
+async function loadOnThisDay() {
+  try {
+    const res = await api.getOnThisDay(hideRaw.value);
+    onThisDay.value = res && res.total > 0 ? res : null;
+  } catch {
+    onThisDay.value = null;
+  }
+}
+
+function selectCityFromMap(city: string) {
+  location.value = city;
+  showMapModal.value = false;
+  void loadBatch(true);
 }
 
 function sourceKindIcon(kind?: string): string {
@@ -131,6 +166,8 @@ async function loadBatch(reset = false, initialLimit?: number) {
     };
     if (yearMonth.value) params.year_month = yearMonth.value;
     if (location.value) params.location = location.value;
+    if (cameraModel.value) params.camera_model = cameraModel.value;
+    if (focalLength.value) params.focal_length = focalLength.value;
     if (libraryId.value) params.library_id = libraryId.value;
 
     const res = await api.getPhotos(albumId.value, params);
@@ -163,6 +200,8 @@ function savePhotoBrowseState() {
         libraryId: libraryId.value,
         yearMonth: yearMonth.value,
         location: location.value,
+        cameraModel: cameraModel.value,
+        focalLength: focalLength.value,
         query: query.value,
         hideRaw: hideRaw.value,
         onlyLive: onlyLive.value,
@@ -206,6 +245,8 @@ async function restoreFromStorageAndHash() {
         if (typeof st.libraryId === 'string') libraryId.value = st.libraryId;
         if (typeof st.yearMonth === 'string') yearMonth.value = st.yearMonth;
         if (typeof st.location === 'string') location.value = st.location;
+        if (typeof st.cameraModel === 'string') cameraModel.value = st.cameraModel;
+        if (typeof st.focalLength === 'string') focalLength.value = st.focalLength;
         if (typeof st.query === 'string') query.value = st.query;
         if (typeof st.hideRaw === 'boolean') hideRaw.value = st.hideRaw;
         if (typeof st.onlyLive === 'boolean') onlyLive.value = st.onlyLive;
@@ -217,7 +258,7 @@ async function restoreFromStorageAndHash() {
     }
   } catch {}
 
-  await refreshFilters();
+  await Promise.all([refreshFilters(), loadOnThisDay()]);
   await loadBatch(true, savedCount);
   while (photos.value.length < savedCount && hasMore.value && photos.value.length < 2400) {
     const prevLen = photos.value.length;
@@ -412,6 +453,24 @@ async function open3dViewerForPhoto(p: Photo) {
         </option>
       </select>
 
+      <button v-if="locations.length" title="打开交互式城市足迹地图" @click="showMapModal = true">
+        🗺️ 足迹地图
+      </button>
+
+      <select v-if="cameras.length" v-model="cameraModel" title="按相机型号筛选 EXIF 照片" @change="loadBatch(true)">
+        <option value="">📷 全部相机</option>
+        <option v-for="c in cameras" :key="c.model" :value="c.model">
+          {{ c.model }} ({{ c.count }})
+        </option>
+      </select>
+
+      <select v-if="focalLengths.length" v-model="focalLength" title="按镜头焦段筛选 EXIF 照片" @change="loadBatch(true)">
+        <option value="">🔭 全部焦段</option>
+        <option v-for="f in focalLengths" :key="f.focal_length" :value="f.focal_length">
+          {{ f.focal_length }} ({{ f.count }})
+        </option>
+      </select>
+
       <input
         v-model="query"
         type="text"
@@ -470,6 +529,34 @@ async function open3dViewerForPhoto(p: Photo) {
       <div class="size-wrap" title="调整网格缩略图大小">
         <span>🔍</span>
         <input v-model.number="cardSize" type="range" min="130" max="260" step="10" />
+      </div>
+    </div>
+
+    <!-- 那年今日回忆条 -->
+    <div
+      v-if="onThisDay && onThisDay.photos.length && !query && !location && !cameraModel && !focalLength && !yearMonth"
+      class="otd-box"
+    >
+      <div class="otd-head">
+        <div class="otd-title">
+          <strong>📅 {{ onThisDay.is_nearby ? `往年此时 (${onThisDay.label} 前后)` : `那年今日 · ${onThisDay.label}` }}</strong>
+          <span class="otd-meta">跨越 {{ onThisDay.years.join(' / ') }} 年 · {{ onThisDay.total }} 张回忆</span>
+        </div>
+        <button class="btn-sm" @click="onThisDayCollapsed = !onThisDayCollapsed">
+          {{ onThisDayCollapsed ? '展开 ⌄' : '收起 ⌃' }}
+        </button>
+      </div>
+      <div v-if="!onThisDayCollapsed" class="otd-strip">
+        <button
+          v-for="(op, oIdx) in onThisDay.photos.slice(0, 18)"
+          :key="op.photo_id"
+          class="otd-card"
+          :title="`${op.photo_day} · ${op.file_name}`"
+          @click="emit('open-photo', op, onThisDay.photos, oIdx)"
+        >
+          <img :src="op.thumb_url" loading="lazy" :alt="op.file_name" />
+          <span class="otd-yr">{{ (op.photo_day || '').slice(0, 4) }}年</span>
+        </button>
       </div>
     </div>
 
@@ -563,6 +650,14 @@ async function open3dViewerForPhoto(p: Photo) {
       </button>
     </div>
 
+    <PhotoMapModal
+      :visible="showMapModal"
+      :locations="locations"
+      :active-city="location"
+      @close="showMapModal = false"
+      @select-city="selectCityFromMap"
+    />
+
     <PhotoTransferModal
       :visible="showTransferModal"
       :photo-ids="Array.from(selectedIds)"
@@ -572,3 +667,71 @@ async function open3dViewerForPhoto(p: Photo) {
     />
   </div>
 </template>
+
+<style scoped>
+.otd-box {
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.14), rgba(124, 58, 237, 0.12));
+  border: 1px solid rgba(96, 165, 250, 0.25);
+}
+
+.otd-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.otd-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.otd-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.otd-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  margin-top: 10px;
+  padding-bottom: 4px;
+}
+
+.otd-card {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  flex-shrink: 0;
+  padding: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: #0f172a;
+}
+
+.otd-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.otd-yr {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.85);
+  color: #f8fafc;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+</style>

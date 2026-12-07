@@ -699,5 +699,180 @@ def test_patch_movie_extra_metadata_and_complete_sync_and_qb_tasks(tmp_path: Pat
         assert client.get("/api/v1/movies/downloads").json()["items"] == []
 
 
+def test_country_norm_fansub_cleaning_season_subs_m3u_merge_watchlist_and_missing(tmp_path: Path):
+    from media_clients.tmdb import normalize_country_csv
+    from media_core.titles import clean_release_title
+
+    # 1. Country normalization & fansub / glued year cleaning
+    assert normalize_country_csv("Soviet Union, HU, PT, Poland, US") == "苏联, 匈牙利, 葡萄牙, 波兰, 美国"
+    c1, _, _ = clean_release_title("[POPGO][Hagaren_FA][BDRip]")
+    assert "Hagaren FA" in c1
+    c2, _, _ = clean_release_title("[KTXP][SLOW LOOP][01-12][GB][1080p][BDrip][HEVC]")
+    assert "SLOW LOOP" in c2
+    c3, yr3, _ = clean_release_title("Nostalghia 1983DTS 10017")
+    assert yr3 == "1983"
+    assert "Nostalghia" in c3
+
+    # 2. Multi-season episode subdir subtitles, M3U export, per-episode progress, skip-intro, and manual merge
+    anime_dir = tmp_path / "anime"
+    s1_dir = anime_dir / "恶魔召唤你 S01"
+    s2_dir = anime_dir / "恶魔召唤你 S02"
+    (s1_dir / "Subs").mkdir(parents=True)
+    s2_dir.mkdir(parents=True)
+    ep1 = s1_dir / "Azazel.S01E01.mkv"
+    ep1.write_bytes(b"\x00" * 128)
+    ep2 = s2_dir / "Azazel.S02E01.mkv"
+    ep2.write_bytes(b"\x00" * 128)
+    (s1_dir / "Subs" / "Azazel.S01E01.chs.srt").write_text(
+        "1\n00:00:01,000 --> 00:00:04,000\n你好世界\n",
+        encoding="utf-8",
+    )
+    (s1_dir / "tvshow.nfo").write_text(
+        "<tvshow><title>恶魔阿萨谢尔在召唤你</title><year>2011</year><country>Soviet Union, PT</country></tvshow>",
+        encoding="utf-8",
+    )
+    (s2_dir / "tvshow.nfo").write_text(
+        "<tvshow><title>恶魔阿萨谢尔在召唤你 Z</title><year>2013</year><country>JP</country></tvshow>",
+        encoding="utf-8",
+    )
+
+    store = AlbumStore(tmp_path / "data")
+    app = create_album_app(store, auto_scan_on_startup=False)
+    mstore: MovieStore = app.state.movie_store
+    mstore.add_library("动漫", str(anime_dir), "anime")
+    mstore.rescan()
+
+    with TestClient(app) as client:
+        all_res = client.get("/api/v1/movies?limit=50").json()
+        assert len(all_res["movies"]) == 2
+        assert "苏联" in all_res["countries"]
+        assert "葡萄牙" in all_res["countries"]
+        assert "Soviet Union" not in all_res["countries"]
+
+        by_path = {m["folder_path"]: m for m in all_res["movies"]}
+        m1 = by_path[str(s1_dir)]
+        m2 = by_path[str(s2_dir)]
+
+        # Merge S02 sibling folder into S01 -> becomes 1 multi-season card with 2 seasons!
+        mg = client.post("/api/v1/movies/merge", json={"primary_id": m1["movie_id"], "secondary_ids": [m2["movie_id"]]}).json()
+        assert mg["ok"] is True
+        merged = mg["movie"]
+        assert merged["episode_count"] == 2
+        assert [s["season"] for s in merged["seasons"]] == [1, 2]
+        assert merged["merged_count"] == 1
+        assert len(client.get("/api/v1/movies?limit=50").json()["movies"]) == 1
+
+        # Subs inside `Subs/` are discovered & rendered to VTT!
+        subs = client.get(f"/api/v1/movies/{merged['movie_id']}/subtitles?episode_index=0").json()["items"]
+        assert len(subs) == 1
+        assert "chs.srt" in subs[0]["label"]
+        vtt = client.get(
+            f"/api/v1/movies/{merged['movie_id']}/subtitle",
+            params={"path": subs[0]["path"], "episode_index": 0},
+        )
+        assert vtt.status_code == 200
+        assert "WEBVTT" in vtt.text and "你好世界" in vtt.text
+
+        # M3U playlist export for external players
+        m3u = client.get(f"/api/v1/movies/{merged['movie_id']}/playlist.m3u?index=0")
+        assert m3u.status_code == 200
+        assert "#EXTM3U" in m3u.text and "/stream?index=0" in m3u.text and "/stream?index=1" in m3u.text
+
+        # Per-episode watch progress + skip-intro persistence
+        assert client.put(f"/api/v1/movies/{merged['movie_id']}/skip-intro", json={"seconds": 92}).json()["skip_intro_sec"] == 92
+        client.post(
+            f"/api/v1/movies/{merged['movie_id']}/progress",
+            json={"video_path": str(ep1), "position_sec": 1350, "duration_sec": 1440},
+        )
+        det = client.get(f"/api/v1/movies/{merged['movie_id']}").json()["movie"]
+        assert det["skip_intro_sec"] == 92
+        assert det["episode_progress"][str(ep1)]["completed"] is True
+
+        # Unmerge restores 2 independent cards
+        um = client.delete(f"/api/v1/movies/merge/{merged['movie_id']}").json()
+        assert um["unmerged"] is True
+        assert len(client.get("/api/v1/movies?limit=50").json()["movies"]) == 2
+
+        # Watchlist CRUD + hide_jav guard
+        wl_add = client.post(
+            "/api/v1/movies/watchlist",
+            json={"tmdb_id": 27205, "media_type": "movie", "title": "盗梦空间", "year": "2010", "rating": 8.4},
+        ).json()
+        assert wl_add["ok"] is True
+        wl_id = wl_add["item"]["id"]
+        assert len(client.get("/api/v1/movies/watchlist").json()["items"]) == 1
+        assert client.delete(f"/api/v1/movies/watchlist?item_id={wl_id}").json()["items"] == []
+
+    # Discover & Collection Missing-Parts with mock TMDB client
+    class _FakeDiscoverTmdb:
+        def get_discover_list(self, kind="trending", page=1):
+            return [
+                {"tmdb_id": 10, "media_type": "tv", "title": "恶魔阿萨谢尔在召唤你", "original_title": "", "year": "2011", "rating": 8.8, "poster_url": "", "overview": ""},
+                {"tmdb_id": 20, "media_type": "movie", "title": "全新未入库大片", "original_title": "Brand New", "year": "2026", "rating": 8.5, "poster_url": "", "overview": ""},
+            ]
+
+        def search_collection(self, query):
+            return {
+                "collection_id": 131292,
+                "name": "钢铁侠（系列）",
+                "overview": "",
+                "poster_url": "",
+                "backdrop_url": "",
+                "parts": [
+                    {"tmdb_id": 1726, "media_type": "movie", "title": "恶魔阿萨谢尔在召唤你", "original_title": "", "year": "2011", "rating": 8.8, "poster_url": "", "overview": ""},
+                    {"tmdb_id": 10138, "media_type": "movie", "title": "钢铁侠2", "original_title": "Iron Man 2", "year": "2010", "rating": 6.8, "poster_url": "", "overview": ""},
+                ],
+            }
+
+    disc = mstore.get_discover_feed("trending", 1, tmdb_client=_FakeDiscoverTmdb())
+    assert disc["items"][0]["in_library"] is True
+    assert disc["items"][1]["in_library"] is False
+
+    miss = mstore.get_collection_missing("钢铁侠系列", tmdb_client=_FakeDiscoverTmdb())
+    assert miss["total_parts"] == 2
+    assert miss["owned_count"] == 1
+    assert [x["title"] for x in miss["missing"]] == ["钢铁侠2"]
+
+
+def test_photo_cameras_on_this_day_and_pwa_manifest(tmp_path: Path):
+    pic_dir = tmp_path / "pics"
+    pic_dir.mkdir(parents=True)
+    p1 = pic_dir / "a.jpg"
+    p2 = pic_dir / "b.jpg"
+    Image.new("RGB", (120, 90), (10, 80, 200)).save(p1, format="JPEG")
+    Image.new("RGB", (120, 90), (200, 80, 10)).save(p2, format="JPEG")
+
+    store = AlbumStore(tmp_path / "data")
+    store.add_library(label="TestPics", root_path=str(pic_dir), source_kind="camera")
+    store.rescan_libraries(import_trim_metadata=False, probe_exif_for_new=False)
+
+    # Seed EXIF camera, focal_length, city & prior-year date directly for deterministic check
+    with store._connect() as conn:
+        conn.execute(
+            "UPDATE photos SET camera_model = 'SONY ILCE-7M4', focal_length = '35mm', photo_day = '2023-06-15', year_month = '2023-06', city = '杭州市' WHERE file_name = 'a.jpg'"
+        )
+        conn.execute(
+            "UPDATE photos SET camera_model = 'iPhone 15 Pro', focal_length = '24mm', photo_day = '2024-06-15', year_month = '2024-06', city = '上海市' WHERE file_name = 'b.jpg'"
+        )
+
+    app = create_album_app(store, auto_scan_on_startup=False)
+    with TestClient(app) as client:
+        cams = client.get("/api/v1/photos/cameras").json()
+        assert {c["model"] for c in cams["cameras"]} == {"SONY ILCE-7M4", "iPhone 15 Pro"}
+        assert {f["focal_length"] for f in cams["focal_lengths"]} == {"35mm", "24mm"}
+
+        filtered = client.get("/api/v1/albums/all/photos", params={"camera_model": "SONY ILCE-7M4", "focal_length": "35mm"}).json()
+        assert [p["file_name"] for p in filtered["photos"]] == ["a.jpg"]
+
+        otd = client.get("/api/v1/photos/on-this-day", params={"month_day": "06-15"}).json()
+        assert otd["total"] == 2
+        assert otd["years"] == ["2024", "2023"]
+
+        mf = client.get("/manifest.webmanifest")
+        assert mf.status_code == 200
+        assert mf.json()["display"] == "standalone"
+        assert client.get("/pwa-icon.svg").status_code == 200
+
+
 
 
