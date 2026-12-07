@@ -28,7 +28,8 @@ from datetime import datetime, timezone
 # 全局 schema 版本。每次改动 DDL 或 post 钩子都要 +1，并说明升级方式。
 # v2: 影视域新增 scrape_cache、scrape_history、download_races。
 # v3: 影视域新增 bangumi_feeds、bangumi_rules、bangumi_items（原生 AutoBangumi 自动追番与重命名归档）。
-SCHEMA_VERSION = 3
+# v4: 任务域 app_tasks 新增阶段归因与幂等/重试列（stage/error_code/attempts/max_attempts/idempotency_key）。
+SCHEMA_VERSION = 4
 
 # 域 → 拥有的表。CI 用它判断"新表有没有主"，运行时用它做归属断言。
 DOMAIN_TABLES: dict[str, tuple[str, ...]] = {
@@ -417,7 +418,12 @@ CREATE TABLE IF NOT EXISTS app_tasks (
     error_msg TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    finished_at TEXT NOT NULL DEFAULT ''
+    finished_at TEXT NOT NULL DEFAULT '',
+    stage TEXT NOT NULL DEFAULT '',
+    error_code TEXT NOT NULL DEFAULT '',
+    attempts INTEGER NOT NULL DEFAULT 1,
+    max_attempts INTEGER NOT NULL DEFAULT 1,
+    idempotency_key TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_created ON app_tasks(created_at DESC);
 """
@@ -502,9 +508,25 @@ def _post_movies(conn: sqlite3.Connection) -> None:
     )
 
 
+def _post_tasks(conn: sqlite3.Connection) -> None:
+    _add_missing(
+        conn,
+        "app_tasks",
+        [
+            ("stage", "TEXT NOT NULL DEFAULT ''"),
+            ("error_code", "TEXT NOT NULL DEFAULT ''"),
+            ("attempts", "INTEGER NOT NULL DEFAULT 1"),
+            ("max_attempts", "INTEGER NOT NULL DEFAULT 1"),
+            ("idempotency_key", "TEXT NOT NULL DEFAULT ''"),
+        ],
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_idem ON app_tasks(idempotency_key, status)")
+
+
 POST: dict[str, Callable[[sqlite3.Connection], None]] = {
     "album": _post_album,
     "movies": _post_movies,
+    "tasks": _post_tasks,
 }
 
 

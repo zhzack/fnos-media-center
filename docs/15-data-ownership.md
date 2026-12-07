@@ -19,7 +19,7 @@
 | `album` | `meta` `libraries` `albums` `photos` `album_photos` `artifacts` `ro_pending_deletes` `mounts` | `store.py`（`AlbumStore`） | `migrations.ALBUM_DDL` |
 | `movies` | `movie_libraries` `movies` `watch_history` `playlist_items` | `movies.py`（`MovieStore`） | `migrations.MOVIES_DDL` |
 | `nodes` | `compute_nodes` `node_tokens` | `nodes.py`（`NodeManager`） | `migrations.NODES_DDL` |
-| `tasks` | `app_tasks` | `tasks_mgr.py`（`TaskManager`） | `migrations.TASKS_DDL` |
+| `tasks` | `app_tasks`（含 v4 新增阶段归因/重试/幂等列：`stage` `error_code` `attempts` `max_attempts` `idempotency_key`） | `tasks_mgr.py`（`TaskManager`） | `migrations.TASKS_DDL`（当前 `SCHEMA_VERSION = 4`） |
 | `core` | `schema_version` | `migrations.py` | `migrations.CORE_DDL` |
 
 登记表是唯一真相：`spatial_album/migrations.py:32` 的 `DOMAIN_TABLES`。

@@ -217,6 +217,40 @@ def test_legacy_database_is_upgraded_in_place(tmp_path: Path) -> None:
     assert kinds == {"lib_phone": "phone", "lib_cam": "camera", "lib_plain": "album"}
 
 
+def test_legacy_app_tasks_upgraded_in_place(tmp_path: Path) -> None:
+    """v3 老库只有初始 app_tasks 列；apply('tasks') 后应原地补齐 5 列与 idx_tasks_idem。"""
+    db_path = tmp_path / "legacy_tasks.db"
+    with sqlite3.connect(db_path) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE app_tasks (
+                task_id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                title TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'running',
+                progress_pct REAL NOT NULL DEFAULT 0,
+                current_step TEXT NOT NULL DEFAULT '',
+                processed INTEGER NOT NULL DEFAULT 0,
+                total INTEGER NOT NULL DEFAULT 0,
+                result_json TEXT NOT NULL DEFAULT '{}',
+                logs_json TEXT NOT NULL DEFAULT '[]',
+                error_msg TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                finished_at TEXT NOT NULL DEFAULT ''
+            );
+            CREATE INDEX idx_tasks_created ON app_tasks(created_at DESC);
+            """
+        )
+        migrations.apply(conn, "tasks")
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(app_tasks)")}
+        idxs = {r[1] for r in conn.execute("PRAGMA index_list(app_tasks)")}
+
+    for col in ("stage", "error_code", "attempts", "max_attempts", "idempotency_key"):
+        assert col in cols, f"app_tasks 缺少补齐列 {col}"
+    assert "idx_tasks_idem" in idxs
+
+
 def test_static_registry_check_passes() -> None:
     """CI 用的静态检查在测试里也跑一遍，避免只有 CI 才发现。"""
     import importlib.util

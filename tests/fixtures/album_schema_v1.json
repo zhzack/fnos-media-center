@@ -202,6 +202,41 @@
         "notnull": 1,
         "default": "''",
         "pk": 0
+      },
+      {
+        "name": "stage",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "error_code",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "attempts",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "1",
+        "pk": 0
+      },
+      {
+        "name": "max_attempts",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "1",
+        "pk": 0
+      },
+      {
+        "name": "idempotency_key",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
       }
     ],
     "indexes": [
@@ -210,6 +245,14 @@
         "unique": 0,
         "columns": [
           "created_at"
+        ]
+      },
+      {
+        "name": "idx_tasks_idem",
+        "unique": 0,
+        "columns": [
+          "idempotency_key",
+          "status"
         ]
       },
       {
