@@ -321,6 +321,8 @@ export interface MovieItem {
   season_count?: number;
   director: string;
   actors: string[];
+  imdb_id?: string;
+  tmdb_id?: string;
   has_nfo: boolean;
   poster_url: string;
   fanart_url: string;

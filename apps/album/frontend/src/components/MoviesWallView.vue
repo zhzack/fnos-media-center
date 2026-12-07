@@ -103,6 +103,19 @@ const groupBy = ref<string>((() => {
     return 'none';
   }
 })());
+const cardDensity = ref<'compact' | 'normal' | 'large' | 'list'>((() => {
+  try {
+    const v = localStorage.getItem('spatial_album_movie_density') || 'normal';
+    return v === 'compact' || v === 'large' || v === 'list' ? v : 'normal';
+  } catch {
+    return 'normal';
+  }
+})());
+watch(cardDensity, (val) => {
+  try {
+    localStorage.setItem('spatial_album_movie_density', val);
+  } catch {}
+});
 const scrapeStatus = ref('all');
 const watchState = ref('all');
 const sortBy = ref('recent');
@@ -1615,6 +1628,9 @@ function currentMoviesViewKey(): string {
   if (activeMovie.value) {
     return `${isPlaying.value ? 'player' : 'detail'}:${activeMovie.value.movie_id}`;
   }
+  if (activeSubPage.value) {
+    return `sub:${activeSubPage.value}`;
+  }
   if (activeActorPage.value) {
     return `actor:${activeActorPage.value}`;
   }
@@ -1622,7 +1638,7 @@ function currentMoviesViewKey(): string {
 }
 
 function saveMoviesBrowseState() {
-  if (activeMovie.value || activeActorPage.value) return;
+  if (activeMovie.value || activeActorPage.value || activeSubPage.value) return;
   try {
     sessionStorage.setItem(
       MOVIES_BROWSE_STATE_KEY,
@@ -1670,6 +1686,8 @@ function syncMoviesHash() {
       params.set('play', '1');
       if (activeEpIdx.value > 0) params.set('ep', String(activeEpIdx.value));
     }
+  } else if (activeSubPage.value) {
+    params.set('sub', activeSubPage.value);
   } else if (activeActorPage.value) {
     params.set('actor', activeActorPage.value);
   }
@@ -1685,7 +1703,7 @@ function syncMoviesHash() {
   }
 }
 
-watch([activeMovie, isPlaying, activeEpIdx, activeActorPage], () => {
+watch([activeMovie, isPlaying, activeEpIdx, activeActorPage, activeSubPage], () => {
   syncMoviesHash();
 });
 
@@ -1702,9 +1720,11 @@ async function onMoviesRouteChange() {
     const epRaw = params.get('ep');
     const epNum = epRaw !== null && epRaw !== '' && Number.isFinite(Number(epRaw)) ? Number(epRaw) : undefined;
     const actorParam = (params.get('actor') || '').trim();
+    const subParam = (params.get('sub') || '').trim();
 
     if (Number.isFinite(movieIdNum) && movieIdNum > 0) {
       activeActorPage.value = '';
+      activeSubPage.value = '';
       if (activeMovie.value?.movie_id === movieIdNum) {
         if (playFlag && !isPlaying.value) {
           playEpisode(epNum ?? activeEpIdx.value);
@@ -1729,6 +1749,15 @@ async function onMoviesRouteChange() {
         }
         if (found) openMovie(found, playFlag, epNum);
       }
+    } else if (subParam === 'discover' || subParam === 'watchlist') {
+      if (activeMovie.value) {
+        stopProgressTicker();
+        void persistProgress();
+        activeMovie.value = null;
+        isPlaying.value = false;
+      }
+      activeActorPage.value = '';
+      activeSubPage.value = subParam;
     } else if (actorParam) {
       if (activeMovie.value) {
         stopProgressTicker();
@@ -1736,6 +1765,7 @@ async function onMoviesRouteChange() {
         activeMovie.value = null;
         isPlaying.value = false;
       }
+      activeSubPage.value = '';
       activeActorPage.value = actorParam;
     } else {
       if (activeMovie.value) {
@@ -1745,6 +1775,7 @@ async function onMoviesRouteChange() {
         isPlaying.value = false;
         void nextTick(() => window.scrollTo({ top: browseScrollY.value, behavior: 'instant' as ScrollBehavior }));
       }
+      if (activeSubPage.value) activeSubPage.value = '';
       if (activeActorPage.value) {
         activeActorPage.value = '';
         actorReturnMovie.value = null;
@@ -1819,6 +1850,7 @@ async function restoreRouteFromHash(): Promise<boolean> {
   const epRaw = params.get('ep');
   const epNum = epRaw !== null && epRaw !== '' && Number.isFinite(Number(epRaw)) ? Number(epRaw) : undefined;
   const actorParam = (params.get('actor') || '').trim();
+  const subParam = (params.get('sub') || '').trim();
 
   if (Number.isFinite(movieIdNum) && movieIdNum > 0) {
     try {
@@ -1828,6 +1860,9 @@ async function restoreRouteFromHash(): Promise<boolean> {
         return true;
       }
     } catch {}
+  } else if (subParam === 'discover' || subParam === 'watchlist') {
+    activeSubPage.value = subParam;
+    return true;
   } else if (actorParam) {
     activeActorPage.value = actorParam;
     return true;
@@ -1982,6 +2017,7 @@ onUnmounted(() => {
           <MoviesToolbar
             v-model:category="category"
             v-model:group-by="groupBy"
+            v-model:card-density="cardDensity"
             v-model:scrape-status="scrapeStatus"
             v-model:watch-state="watchState"
             v-model:sort-by="sortBy"
@@ -2088,6 +2124,7 @@ onUnmounted(() => {
             :downloads="downloadingItems"
             :libraries="libraries"
             :group-by="groupBy"
+            :card-density="cardDensity"
             :loading="loading"
             :scraping-id="scrapingId"
             :organizing-id="organizingId"

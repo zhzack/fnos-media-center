@@ -906,6 +906,20 @@ def create_album_app(
         )
         return Response(content=svg, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
 
+    @app.get("/sw.js")
+    def serve_pwa_sw() -> Response:
+        # Minimal network-pass-through Service Worker enabling desktop/Android PWA install prompt without stale cache traps
+        sw_js = (
+            "self.addEventListener('install', () => self.skipWaiting());\n"
+            "self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));\n"
+            "self.addEventListener('fetch', () => {});\n"
+        )
+        return Response(
+            content=sw_js,
+            media_type="application/javascript; charset=utf-8",
+            headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"},
+        )
+
     @app.get("/splat-viewer", response_class=HTMLResponse)
     @app.get("/splat-viewer.html", response_class=HTMLResponse)
     def serve_splat_viewer() -> HTMLResponse:

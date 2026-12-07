@@ -21,6 +21,7 @@ from typing import Any
 import xml.etree.ElementTree as ET
 
 from media_clients.tmdb import normalize_country_csv
+from media_core.codes import parse_jav_code
 from media_core.titles import strip_ad_prefix, suggest_clean_video_filename
 from spatial_album import migrations
 from spatial_album.thumbs import BROWSER_INCOMPATIBLE_AUDIO_CODECS, VIDEO_EXTS
@@ -187,6 +188,22 @@ def _parse_nfo(nfo_path: Path) -> dict[str, Any]:
         elif set_el.text and set_el.text.strip():
             collection_name = set_el.text.strip()
 
+    imdb_id = txt("imdbid")
+    tmdb_id = txt("tmdbid")
+    if not imdb_id:
+        raw_id = txt("id")
+        if raw_id.lower().startswith("tt"):
+            imdb_id = raw_id
+    for uid in root.findall("uniqueid"):
+        utype = str(uid.attrib.get("type") or "").strip().lower()
+        uval = (uid.text or "").strip()
+        if not uval:
+            continue
+        if utype == "imdb" and not imdb_id:
+            imdb_id = uval
+        elif utype == "tmdb" and not tmdb_id:
+            tmdb_id = uval
+
     return {
         "title": txt("title"),
         "original_title": txt("originaltitle"),
@@ -199,6 +216,8 @@ def _parse_nfo(nfo_path: Path) -> dict[str, Any]:
         "collection_name": collection_name,
         "director": ", ".join(directors),
         "actors": actors,
+        "imdb_id": imdb_id,
+        "tmdb_id": tmdb_id,
     }
 
 
@@ -1430,7 +1449,18 @@ class MovieStore:
                 """,
                 (movie_id,),
             ).fetchone()
-            return self._row_to_movie(row) if row else None
+            if not row:
+                return None
+            out = self._row_to_movie(row)
+            nfo_str = str(row["nfo_path"] or "")
+            if nfo_str and Path(nfo_str).is_file():
+                nfo_meta = _parse_nfo(Path(nfo_str))
+                out["imdb_id"] = nfo_meta.get("imdb_id", "")
+                out["tmdb_id"] = nfo_meta.get("tmdb_id", "")
+            else:
+                out["imdb_id"] = ""
+                out["tmdb_id"] = ""
+            return out
 
     def update_movie_metadata(self, movie_id: int, meta: dict[str, Any]) -> dict[str, Any]:
         """Persist freshly scraped NFO/poster/fanart fields back into `movies` row without leaving stale artwork."""
@@ -2745,8 +2775,6 @@ class MovieStore:
             items = self._read_json_list(self.downloads_file)
         if exclude_jav:
             items = [x for x in items if str(x.get("category") or "").lower() != "jav"]
-        if not items:
-            return []
 
         live_tasks: list[dict[str, Any]] = []
         base = str(hub_base_url or "").strip().rstrip("/")
@@ -2762,7 +2790,7 @@ class MovieStore:
                             for bucket in ("active", "waiting", "stopped"):
                                 for t in data.get(bucket) or []:
                                     if isinstance(t, dict):
-                                        live_tasks.append({**t, "_client": "aria2"})
+                                        live_tasks.append({**t, "_client": "aria2", "_bucket": bucket})
                     except Exception:
                         pass
                     try:
@@ -2771,15 +2799,17 @@ class MovieStore:
                             qdata = rq.json()
                             for t in qdata.get("tasks") or []:
                                 if isinstance(t, dict):
-                                    live_tasks.append({**t, "_client": "qb"})
+                                    live_tasks.append({**t, "_client": "qb", "_bucket": str(t.get("status") or "")})
                     except Exception:
                         pass
             except Exception:
                 pass
 
+        adopted: list[dict[str, Any]] = []
         if live_tasks:
             by_gid = {str(t.get("gid") or ""): t for t in live_tasks if t.get("gid")}
             by_hash = {str(t.get("hash") or "").upper(): t for t in live_tasks if t.get("hash")}
+            matched_live_ids: set[int] = set()
             changed = False
             for dl in items:
                 matched = by_gid.get(str(dl.get("gid") or ""))
@@ -2797,6 +2827,7 @@ class MovieStore:
                         None,
                     )
                 if matched:
+                    matched_live_ids.add(id(matched))
                     st_raw = str(matched.get("status") or "").lower()
                     new_status = (
                         "completed"
@@ -2821,7 +2852,43 @@ class MovieStore:
                     full = self._read_json_list(self.downloads_file)
                     upd_map = {str(x.get("id")): x for x in items}
                     self._write_json_list(self.downloads_file, [upd_map.get(str(x.get("id")), x) for x in full])
-        return items
+
+            # Auto-adopt active/waiting/paused external tasks started directly in 8090 or qBittorrent
+            for t in live_tasks:
+                if id(t) in matched_live_ids:
+                    continue
+                st_raw = str(t.get("status") or "").lower()
+                bucket = str(t.get("_bucket") or "").lower()
+                if bucket == "stopped" or st_raw in ("complete", "completed", "removed", "error"):
+                    continue
+                t_name = str(t.get("name") or "").strip()
+                if not t_name:
+                    continue
+                t_cat = str(t.get("category") or "").lower()
+                if exclude_jav and (t_cat == "jav" or "jav" in str(t.get("save_path") or "").lower() or parse_jav_code(t_name)):
+                    continue
+                client_tag = str(t.get("_client") or "aria2")
+                uid = str(t.get("gid") or t.get("hash") or hashlib.sha1(t_name.encode("utf-8")).hexdigest()[:10])
+                adopted.append({
+                    "id": f"live_{client_tag}_{uid}",
+                    "title": strip_ad_prefix(t_name),
+                    "original_title": t_name,
+                    "poster_url": "",
+                    "year": "",
+                    "media_type": "movie",
+                    "category": "jav" if t_cat == "jav" else "movie",
+                    "gid": str(t.get("gid") or ""),
+                    "info_hash": str(t.get("hash") or "").upper(),
+                    "save_dir": str(t.get("save_path") or ""),
+                    "client": client_tag,
+                    "status": "paused" if st_raw == "paused" else "downloading",
+                    "progress": float(t.get("progress") or 0.0),
+                    "speed_str": str(t.get("speed_str") or ("qB 下载中" if client_tag == "qb" else "下载中")),
+                    "size_done": str(t.get("size_done") or "0 B"),
+                    "size_total": str(t.get("size_total") or ""),
+                    "auto_discovered": True,
+                })
+        return items + adopted
 
     def remove_movie_download(self, dl_id: str = "") -> list[dict[str, Any]]:
         with self._lock:

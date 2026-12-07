@@ -137,6 +137,34 @@ function selectCityFromMap(city: string) {
   void loadBatch(true);
 }
 
+const hasActivePhotoFilters = computed(() =>
+  Boolean(
+    albumId.value !== 'all' ||
+      libraryId.value ||
+      location.value ||
+      cameraModel.value ||
+      focalLength.value ||
+      yearMonth.value ||
+      query.value.trim() ||
+      onlyLive.value ||
+      only3d.value
+  )
+);
+
+function resetPhotoFilters() {
+  albumId.value = 'all';
+  libraryId.value = '';
+  location.value = '';
+  cameraModel.value = '';
+  focalLength.value = '';
+  yearMonth.value = '';
+  query.value = '';
+  onlyLive.value = false;
+  only3d.value = false;
+  void refreshFilters();
+  void loadBatch(true);
+}
+
 function sourceKindIcon(kind?: string): string {
   if (kind === 'phone') return '📱';
   if (kind === 'camera') return '📷';
@@ -470,6 +498,15 @@ async function open3dViewerForPhoto(p: Photo) {
           {{ f.focal_length }} ({{ f.count }})
         </option>
       </select>
+
+      <button
+        v-if="hasActivePhotoFilters"
+        class="btn-sm"
+        title="一键清空地点、相机、焦段、时间与搜索条件"
+        @click="resetPhotoFilters"
+      >
+        ↺ 重置筛选
+      </button>
 
       <input
         v-model="query"

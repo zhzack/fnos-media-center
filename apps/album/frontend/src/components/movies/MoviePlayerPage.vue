@@ -188,6 +188,11 @@ function openExternalPlayer(kind: 'potplayer' | 'iina' | 'mpv' | 'infuse' | 'cop
   showToast(`正在唤起 ${kind.toUpperCase()}...（若未响应可下载 .m3u 文件打开）`, 'info', 3000);
 }
 
+function onRemuxSeek(targetSec: number) {
+  remuxStartSec.value = Math.max(0, Math.floor(targetSec));
+  liveCurSec.value = remuxStartSec.value;
+}
+
 function onPlayerTimeUpdate(c: number, d: number) {
   liveCurSec.value = c;
   liveDurSec.value = d;
@@ -434,6 +439,10 @@ defineExpose({
           :playlist-open="stageFullscreen && showPlayerPlaylist"
           :show-theater-button="true"
           :theater-mode="theaterMode"
+          :remux-mode="remuxMode"
+          :remux-offset-sec="remuxStartSec"
+          :known-duration-sec="mediaInfo?.duration_sec || 0"
+          @remux-seek="onRemuxSeek"
           @timeupdate="onPlayerTimeUpdate"
           @pause="(c, d) => emit('pause', c, d)"
           @ended="(d) => emit('ended', d)"

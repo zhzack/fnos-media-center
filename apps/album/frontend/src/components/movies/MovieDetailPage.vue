@@ -812,6 +812,33 @@ onBeforeUnmount(stopFanartTimer);
               <span v-if="mediaInfo?.audio?.codec"><strong>音频编码：</strong>{{ mediaInfo.audio.codec }}</span>
               <span v-if="mediaInfo?.modified_at"><strong>修改日期：</strong>{{ mediaInfo.modified_at.slice(0, 10) }}</span>
             </div>
+            <div class="mdp-ext-links">
+              <span class="mdp-file-label">链接：</span>
+              <a
+                :href="movie.imdb_id ? `https://www.imdb.com/title/${encodeURIComponent(movie.imdb_id)}/` : `https://www.imdb.com/find/?q=${encodeURIComponent(movie.original_title || movie.title)}`"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="mdp-ext-link"
+              >
+                IMDb{{ movie.imdb_id ? ` (${movie.imdb_id})` : ' 检索' }} ↗
+              </a>
+              <a
+                :href="movie.tmdb_id ? `https://www.themoviedb.org/${movie.category === 'series' || movie.category === 'anime' ? 'tv' : 'movie'}/${encodeURIComponent(movie.tmdb_id)}` : `https://www.themoviedb.org/search?query=${encodeURIComponent(movie.title)}`"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="mdp-ext-link"
+              >
+                TMDB{{ movie.tmdb_id ? ` #${movie.tmdb_id}` : ' 检索' }} ↗
+              </a>
+              <a
+                :href="`https://search.douban.com/movie/subject_search?search_text=${encodeURIComponent(movie.title)}`"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="mdp-ext-link"
+              >
+                豆瓣详情 ↗
+              </a>
+            </div>
           </div>
           <div class="mdp-file-danger">
             <button
@@ -1612,6 +1639,31 @@ onBeforeUnmount(stopFanartTimer);
   display: flex;
   gap: 18px;
   flex-wrap: wrap;
+}
+
+.mdp-ext-links {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.mdp-ext-link {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(15, 23, 42, 0.72);
+  color: #7dd3fc;
+  font-size: 12px;
+  text-decoration: none;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.mdp-ext-link:hover {
+  border-color: rgba(56, 189, 248, 0.7);
+  background: rgba(56, 189, 248, 0.15);
+  color: #fff;
 }
 
 .mdp-file-danger {

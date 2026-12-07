@@ -872,6 +872,80 @@ def test_photo_cameras_on_this_day_and_pwa_manifest(tmp_path: Path):
         assert mf.status_code == 200
         assert mf.json()["display"] == "standalone"
         assert client.get("/pwa-icon.svg").status_code == 200
+        sw = client.get("/sw.js")
+        assert sw.status_code == 200
+        assert "serviceworker" in sw.text.lower() or "skipwaiting" in sw.text.lower()
+
+
+def test_nfo_external_ids_and_auto_adopt_live_downloads_respects_hide_jav(tmp_path: Path, monkeypatch):
+    mv_dir = tmp_path / "movies"
+    d = mv_dir / "Interstellar"
+    d.mkdir(parents=True)
+    (d / "Interstellar.mp4").write_bytes(b"\x00" * 64)
+    (d / "movie.nfo").write_text(
+        "<movie><title>星际穿越</title><year>2014</year><imdbid>tt0816692</imdbid><uniqueid type='tmdb'>157336</uniqueid></movie>",
+        encoding="utf-8",
+    )
+
+    store = AlbumStore(tmp_path / "data")
+    app = create_album_app(store, auto_scan_on_startup=False)
+    mstore: MovieStore = app.state.movie_store
+    mstore.add_library("电影", str(mv_dir), "movie")
+    mstore.rescan()
+
+    with TestClient(app) as client:
+        mid = client.get("/api/v1/movies").json()["movies"][0]["movie_id"]
+        det = client.get(f"/api/v1/movies/{mid}").json()["movie"]
+        assert det["imdb_id"] == "tt0816692"
+        assert det["tmdb_id"] == "157336"
+
+    # Mock httpx.Client to simulate untracked external Aria2 + qB tasks (1 movie + 1 JAV)
+    import httpx
+
+    class _FakeResp:
+        def __init__(self, data):
+            self.status_code = 200
+            self._data = data
+
+        def json(self):
+            return self._data
+
+    class _FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def get(self, url):
+            if url.endswith("/api/tasks"):
+                return _FakeResp({
+                    "active": [
+                        {"gid": "g1", "name": "Dune.Part.Two.2024.2160p", "status": "active", "progress": 42.5, "speed_str": "15 MB/s"},
+                        {"gid": "g2", "name": "SSIS-123.mp4", "status": "active", "progress": 10.0, "speed_str": "2 MB/s"},
+                    ],
+                    "waiting": [],
+                    "stopped": [],
+                })
+            return _FakeResp({
+                "tasks": [
+                    {"hash": "ABC123", "name": "Oppenheimer.2023.4K", "status": "downloading", "progress": 67.0, "speed_str": "20 MB/s", "category": "Movie"},
+                ]
+            })
+
+    monkeypatch.setattr(httpx, "Client", _FakeClient)
+    adopted_safe = mstore.list_movie_downloads(exclude_jav=True, hub_base_url="http://127.0.0.1:8090")
+    titles_safe = [x["title"] for x in adopted_safe]
+    assert "Dune.Part.Two.2024.2160p" in titles_safe
+    assert "Oppenheimer.2023.4K" in titles_safe
+    assert all("SSIS-123" not in t for t in titles_safe)
+    assert all(x.get("auto_discovered") is True for x in adopted_safe)
+
+    adopted_all = mstore.list_movie_downloads(exclude_jav=False, hub_base_url="http://127.0.0.1:8090")
+    assert any("SSIS-123" in x["title"] for x in adopted_all)
 
 
 

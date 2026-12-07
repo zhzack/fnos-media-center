@@ -8,6 +8,7 @@ const props = defineProps<{
   downloads?: MovieDownloadItem[];
   libraries?: MovieLibrary[];
   groupBy?: string;
+  cardDensity?: 'compact' | 'normal' | 'large' | 'list';
   loading: boolean;
   scrapingId: number | null;
   organizingId: number | null;
@@ -221,7 +222,11 @@ function cardSubtitle(m: MovieItem): string {
         </div>
       </div>
 
-      <div v-if="!collapsedGroups.has(sec.key)" class="poster-grid">
+      <div
+        v-if="!collapsedGroups.has(sec.key)"
+        class="poster-grid"
+        :class="`density-${cardDensity || 'normal'}`"
+      >
         <!-- 手机安装 App 风格的「正在下载入库」进度卡片 -->
         <template v-if="secIdx === 0 && downloads && downloads.length">
           <div
@@ -518,6 +523,45 @@ function cardSubtitle(m: MovieItem): string {
   height: 100%;
   color: inherit;
   text-decoration: none;
+}
+
+.poster-grid.density-compact {
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)) !important;
+  gap: 10px !important;
+}
+
+.poster-grid.density-large {
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)) !important;
+  gap: 18px !important;
+}
+
+.poster-grid.density-list {
+  grid-template-columns: 1fr !important;
+  gap: 10px !important;
+}
+
+.poster-grid.density-list .poster-card {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 8px;
+  gap: 14px;
+}
+
+.poster-grid.density-list .poster-wrap {
+  width: 78px;
+  flex-shrink: 0;
+  border-radius: 8px;
+}
+
+.poster-grid.density-list .poster-footer-link {
+  flex: 1;
+  min-width: 0;
+}
+
+.poster-grid.density-list .poster-play-fab {
+  width: 34px;
+  height: 34px;
 }
 
 .poster-footer-link {

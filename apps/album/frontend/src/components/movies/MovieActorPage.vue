@@ -4,6 +4,7 @@ import { hubApi, movieApi } from '../../api/client';
 import { useToast } from '../../composables/useToast';
 import type { ActorProfile, ActorRemoteWork, MovieItem } from '../../types';
 import { categoryLabel, withPosterBust } from './movieUtils';
+import { pickBestTorrent, rankTorrentResults } from './torrentSmartPick';
 
 const props = defineProps<{
   actorName: string;
@@ -53,6 +54,41 @@ const dlDir = ref((() => {
 const pushingIdx = ref<number | null>(null);
 const smartBusyId = ref<number | null>(null);
 const searchHistory = ref<any[]>([]);
+const watchlistIdSet = ref<Set<number>>(new Set());
+
+async function refreshWatchlistIds() {
+  try {
+    const res = await movieApi.getWatchlist();
+    watchlistIdSet.value = new Set((res.items || []).map((w) => Number(w.tmdb_id || 0)).filter(Boolean));
+  } catch {}
+}
+
+async function toggleRemoteWatchlist(rw: ActorRemoteWork) {
+  try {
+    const resList = await movieApi.getWatchlist();
+    const found = (resList.items || []).find((w) => w.tmdb_id === rw.tmdb_id);
+    if (found) {
+      const r = await movieApi.removeWatchlist(found.id);
+      watchlistIdSet.value = new Set((r.items || []).map((w) => Number(w.tmdb_id || 0)).filter(Boolean));
+      showToast(`已从想看清单移除「${rw.title}」`, 'info', 2000);
+    } else {
+      const r = await movieApi.addWatchlist({
+        tmdb_id: rw.tmdb_id,
+        media_type: rw.media_type,
+        title: rw.title,
+        original_title: rw.original_title,
+        year: rw.year,
+        rating: rw.rating,
+        poster_url: rw.poster_url,
+        overview: rw.overview,
+      });
+      watchlistIdSet.value = new Set((r.items || []).map((w) => Number(w.tmdb_id || 0)).filter(Boolean));
+      showToast(`📌 已加入想看清单：「${rw.title}」`, 'ok', 2000);
+    }
+  } catch (err: any) {
+    showToast('更新想看清单失败: ' + err.message, 'error');
+  }
+}
 
 const filteredRemoteWorks = computed(() => {
   const list = profile.value?.remote_works || [];
@@ -148,7 +184,10 @@ async function runHubSearch(overrideQuery?: string, allowAutoFallback = true) {
         dlQuery.value = altQ;
       }
     }
-    dlResults.value = found;
+    dlResults.value = rankTorrentResults(found, {
+      preferChinese: dlPreferChinese.value,
+      preferRes: dlResFilter.value,
+    }).map((r) => r.item);
     if (found.length) {
       movieApi
         .saveSearchHistory({
@@ -190,6 +229,7 @@ async function smartAutoDownload(work: ActorRemoteWork) {
     ].filter(Boolean);
 
     let best: any = null;
+    let bestReasons: string[] = [];
     let usedQ = tries[0] || work.title;
     let foundList: any[] = [];
     for (const qTry of tries) {
@@ -203,7 +243,9 @@ async function smartAutoDownload(work: ActorRemoteWork) {
       });
       if (res?.success && (res.results || []).length) {
         foundList = res.results;
-        best = foundList.find((x: any) => x.recommended) || foundList[0];
+        const picked = pickBestTorrent(foundList, { preferChinese: true });
+        best = picked?.item || foundList[0];
+        bestReasons = picked?.reasons || [];
         usedQ = qTry;
         break;
       }
@@ -254,7 +296,8 @@ async function smartAutoDownload(work: ActorRemoteWork) {
       speed_str: '已推入 Aria2',
     });
     emit('download-started');
-    showToast(`⚡ 已智能优选并开始下载「${work.title}」(${best.resolution || 'HD'} · ${best.size || ''})，可在影视墙实时查看安装进度`, 'ok', 4200);
+    const tagStr = bestReasons.length ? bestReasons.join(' · ') : `${best.resolution || 'HD'} · ${best.size || ''}`;
+    showToast(`🎯 已智能优选并开始下载「${work.title}」(${tagStr})，可在影视墙实时查看安装进度`, 'ok', 4200);
   } catch (err: any) {
     showToast(`智能找源下载失败: ${err.message}`, 'error');
   } finally {
@@ -387,6 +430,7 @@ async function loadProfile(name: string) {
   if (!name.trim()) return;
   loading.value = true;
   bioExpanded.value = false;
+  void refreshWatchlistIds();
   try {
     const res = await movieApi.getActorProfile(name);
     if (props.actorName === name) {
@@ -708,7 +752,14 @@ watch(
                     title="展开完整磁力列表自行挑选"
                     @click.stop="openWorkSearch(rw)"
                   >
-                    🔍 选源
+                    🔍
+                  </button>
+                  <button
+                    class="btn-sm map-rw-btn"
+                    :title="watchlistIdSet.has(rw.tmdb_id) ? '移出想看清单' : '加入想看清单'"
+                    @click.stop="toggleRemoteWatchlist(rw)"
+                  >
+                    {{ watchlistIdSet.has(rw.tmdb_id) ? '📌' : '☆' }}
                   </button>
                 </div>
               </div>

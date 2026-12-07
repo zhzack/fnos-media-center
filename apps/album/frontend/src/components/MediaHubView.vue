@@ -18,7 +18,49 @@ const emit = defineEmits<{
 const { showToast } = useToast();
 const { appSettings } = useSettings();
 
-const subTab = ref<'search' | 'tasks' | 'sniffer' | 'organize' | 'compare' | 'history' | 'settings'>('search');
+type HubSubTab = 'search' | 'tasks' | 'sniffer' | 'organize' | 'compare' | 'history' | 'settings';
+const VALID_HUB_TABS: HubSubTab[] = ['search', 'tasks', 'sniffer', 'organize', 'compare', 'history', 'settings'];
+const HUB_SUBTAB_KEY = 'spatial_album_hub_subtab';
+
+function readInitialHubSubTab(): HubSubTab {
+  const hash = window.location.hash || '';
+  const qIdx = hash.indexOf('?');
+  if (hash.startsWith('#/hub') && qIdx >= 0) {
+    const t = new URLSearchParams(hash.slice(qIdx + 1)).get('tab') as HubSubTab | null;
+    if (t && VALID_HUB_TABS.includes(t)) return t;
+  }
+  try {
+    const saved = sessionStorage.getItem(HUB_SUBTAB_KEY) as HubSubTab | null;
+    if (saved && VALID_HUB_TABS.includes(saved)) return saved;
+  } catch {}
+  return 'search';
+}
+
+const subTab = ref<HubSubTab>(readInitialHubSubTab());
+
+function syncHubHash() {
+  try {
+    sessionStorage.setItem(HUB_SUBTAB_KEY, subTab.value);
+  } catch {}
+  const cur = window.location.hash || '';
+  if (cur && !cur.startsWith('#/hub')) return;
+  const next = subTab.value === 'search' ? '#/hub' : `#/hub?tab=${subTab.value}`;
+  if (window.location.hash !== next) {
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${next}`);
+  }
+}
+
+function onHubHashChange() {
+  const hash = window.location.hash || '';
+  if (!hash.startsWith('#/hub')) return;
+  const qIdx = hash.indexOf('?');
+  const t = qIdx >= 0 ? (new URLSearchParams(hash.slice(qIdx + 1)).get('tab') as HubSubTab | null) : 'search';
+  if (t && VALID_HUB_TABS.includes(t) && t !== subTab.value) {
+    subTab.value = t;
+  }
+}
+
+watch(subTab, syncHubHash);
 
 const paths = ref<any[]>([]);
 const selectedDir = ref(localStorage.getItem('media_hub_selected_dir') || '');
@@ -107,11 +149,16 @@ async function handleSyncToMovieWall() {
 }
 
 onMounted(() => {
+  syncHubHash();
+  window.addEventListener('hashchange', onHubHashChange);
+  window.addEventListener('popstate', onHubHashChange);
   void loadInit();
   pollTimer = window.setInterval(refreshTasks, 3000);
 });
 
 onUnmounted(() => {
+  window.removeEventListener('hashchange', onHubHashChange);
+  window.removeEventListener('popstate', onHubHashChange);
   if (pollTimer !== null) clearInterval(pollTimer);
 });
 </script>

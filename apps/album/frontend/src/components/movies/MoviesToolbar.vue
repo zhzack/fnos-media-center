@@ -6,6 +6,7 @@ import { categoryLabel, categoryTabs } from './movieUtils';
 const props = defineProps<{
   category: string;
   groupBy: string;
+  cardDensity?: 'compact' | 'normal' | 'large' | 'list';
   scrapeStatus: string;
   watchState: string;
   sortBy: string;
@@ -36,6 +37,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'update:category', val: string): void;
   (e: 'update:groupBy', val: string): void;
+  (e: 'update:cardDensity', val: 'compact' | 'normal' | 'large' | 'list'): void;
   (e: 'update:scrapeStatus', val: string): void;
   (e: 'update:watchState', val: string): void;
   (e: 'update:sortBy', val: string): void;
@@ -230,6 +232,18 @@ const currentHeading = computed(() => {
           <option value="category_genre">🧩 类别 × 类型</option>
           <option value="year">📅 按年份分组</option>
           <option value="library">🗂️ 按影视库分组</option>
+        </select>
+
+        <select
+          :value="cardDensity || 'normal'"
+          class="mw-slim-select"
+          title="海报墙布局与卡片密度"
+          @change="emit('update:cardDensity', ($event.target as HTMLSelectElement).value as any)"
+        >
+          <option value="normal">▦ 布局：标准海报</option>
+          <option value="compact">⊞ 布局：紧凑小卡</option>
+          <option value="large">🖼️ 布局：大图影院</option>
+          <option value="list">☰ 布局：详细列表</option>
         </select>
       </div>
 

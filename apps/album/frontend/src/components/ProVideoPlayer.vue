@@ -26,6 +26,9 @@ const props = withDefaults(
     playlistOpen?: boolean;
     showTheaterButton?: boolean;
     theaterMode?: boolean;
+    remuxMode?: boolean;
+    remuxOffsetSec?: number;
+    knownDurationSec?: number;
   }>(),
   {
     episodeIndex: 0,
@@ -37,6 +40,9 @@ const props = withDefaults(
     playlistOpen: false,
     showTheaterButton: false,
     theaterMode: false,
+    remuxMode: false,
+    remuxOffsetSec: 0,
+    knownDurationSec: 0,
   }
 );
 
@@ -48,6 +54,7 @@ const emit = defineEmits<{
   (e: 'next'): void;
   (e: 'toggle-playlist'): void;
   (e: 'toggle-theater'): void;
+  (e: 'remux-seek', targetSec: number): void;
 }>();
 
 const rootRef = ref<HTMLDivElement | null>(null);
@@ -464,6 +471,16 @@ function onLoadedMetadata() {
   syncTextTrack();
 }
 
+const displayDuration = computed(() =>
+  props.remuxMode && (props.knownDurationSec || 0) > 0 ? props.knownDurationSec : duration.value
+);
+const displayCurrentTime = computed(() =>
+  props.remuxMode ? (props.remuxOffsetSec || 0) + currentTime.value : currentTime.value
+);
+const displayBufferedEnd = computed(() =>
+  props.remuxMode ? (props.remuxOffsetSec || 0) + bufferedEnd.value : bufferedEnd.value
+);
+
 function onTimeUpdate() {
   const v = videoRef.value;
   if (!v) return;
@@ -474,7 +491,7 @@ function onTimeUpdate() {
     duration.value = v.duration;
   }
   updateBuffered();
-  emit('timeupdate', currentTime.value, duration.value);
+  emit('timeupdate', displayCurrentTime.value, displayDuration.value);
 }
 
 function onPlay() {
@@ -488,8 +505,7 @@ function onPause() {
   isBuffering.value = false;
   controlsAwake.value = true;
   clearControlsTimer();
-  const v = videoRef.value;
-  emit('pause', v?.currentTime || 0, v && Number.isFinite(v.duration) ? v.duration : duration.value);
+  emit('pause', displayCurrentTime.value, displayDuration.value);
 }
 
 function onEnded() {
@@ -541,6 +557,14 @@ function onStageDblClick() {
 function seekRelative(delta: number) {
   const v = videoRef.value;
   if (!v) return;
+  if (props.remuxMode) {
+    const maxD = displayDuration.value || 0;
+    const base = displayCurrentTime.value;
+    const next = Math.max(0, maxD > 0 ? Math.min(maxD - 1, base + delta) : base + delta);
+    emit('remux-seek', Math.floor(next));
+    flashOsd(`${delta >= 0 ? '⏩ +' : '⏪ '}${delta}s (${formatSec(next)})`);
+    return;
+  }
   const maxD = Number.isFinite(v.duration) ? v.duration : 0;
   const next = Math.max(0, Math.min(maxD || v.currentTime + delta, v.currentTime + delta));
   v.currentTime = next;
@@ -550,8 +574,16 @@ function seekRelative(delta: number) {
 
 function seekAbsolute(sec: number) {
   const v = videoRef.value;
-  if (!v || !duration.value) return;
-  const target = Math.max(0, Math.min(duration.value, sec));
+  if (!v) return;
+  const maxD = displayDuration.value;
+  if (!maxD) return;
+  const target = Math.max(0, Math.min(maxD, sec));
+  if (props.remuxMode) {
+    emit('remux-seek', Math.floor(target));
+    flashOsd(`⏩ 定位至 ${formatSec(target)}`);
+    holdControls();
+    return;
+  }
   v.currentTime = target;
   currentTime.value = target;
   holdControls();
@@ -975,6 +1007,10 @@ defineExpose({
     holdControls(sticky ? 10 * 60 * 1000 : CONTROLS_HOLD_MS);
   },
   seekTo(sec: number) {
+    if (props.remuxMode) {
+      emit('remux-seek', Math.max(0, Math.floor(sec)));
+      return;
+    }
     const v = videoRef.value;
     if (!v) return;
     const maxD = Number.isFinite(v.duration) ? v.duration : sec;
@@ -989,10 +1025,10 @@ defineExpose({
     videoRef.value?.pause();
   },
   getCurrentTime(): number {
-    return videoRef.value?.currentTime || currentTime.value || 0;
+    return displayCurrentTime.value;
   },
   getDuration(): number {
-    return videoRef.value?.duration || duration.value || 0;
+    return displayDuration.value;
   },
 });
 </script>
@@ -1138,9 +1174,9 @@ defineExpose({
       :visible="controlsVisible"
       :floating="useFloatingControlsInFullscreen"
       :is-playing="isPlaying"
-      :current-time="currentTime"
-      :duration="duration"
-      :buffered-end="bufferedEnd"
+      :current-time="displayCurrentTime"
+      :duration="displayDuration"
+      :buffered-end="displayBufferedEnd"
       :volume="volume"
       :muted="muted"
       :playback-rate="playbackRate"
