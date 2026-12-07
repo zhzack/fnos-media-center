@@ -444,6 +444,13 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
             }
         return res
 
+    @app.get("/api/v1/tasks/{task_id}")
+    def get_background_task(task_id: str) -> dict[str, Any]:
+        task = task_mgr.get_task(task_id)
+        if not task or (_hide_jav() and task.get("kind") == "jav_organize"):
+            raise HTTPException(status_code=404, detail="任务不存在")
+        return {"task": task}
+
     @app.post("/api/v1/tasks/{task_id}/cancel")
     def cancel_background_task(task_id: str) -> dict[str, Any]:
         ok = task_mgr.cancel_task(task_id)

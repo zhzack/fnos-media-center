@@ -102,6 +102,10 @@ M4 的做法是**保留 URL、替换实现**（Adapter），新旧结果逐字�
 | `GET /api/v1/trash` / `POST /api/v1/trash/restore` / `purge` | 查看回收站、还原误删文件或永久清理 |
 | `POST /api/v1/artifacts` | 上传并归档生成的 3D 模型（`.ply` + 预览图）或运镜导出视频（`.mp4`/`.gif`，可关联 `parent_artifact_id` 与 `source_photo_id`） |
 | `GET /api/v1/artifacts` / `GET /api/v1/artifacts/{id}/files/{filename}` | 检索已归档的 3D 与视频产物并下载文件 |
+| `GET /api/v1/tasks` / `GET /api/v1/tasks/{task_id}` | 列出后台任务或按 ID 查询单个任务详情（含 `stage`、`error_code`、`attempts`、`max_attempts`、`idempotency_key`） |
+| `POST /api/v1/tasks/{task_id}/cancel` / `DELETE /api/v1/tasks` | 请求取消运行中任务 / 清理已结束任务 |
+
+> **请求追踪与统一错误体（M1）**：所有响应头均返回 `X-Request-Id`（支持调用方透传）；4xx/5xx 错误响应在保留旧 `detail` 字段的同时统一附带 `error: {code, message, request_id}`。
 
 ---
 

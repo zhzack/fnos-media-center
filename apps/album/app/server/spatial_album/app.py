@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from spatial_album.extra_routes import register_media_center_routes, stream_file_with_range
+from spatial_album.platform import install_observability
 from spatial_album.scraper_and_subs import configure_scraper
 from spatial_album.store import AlbumStore
 from spatial_album.tasks_mgr import TaskManager
@@ -215,6 +216,7 @@ def create_album_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    install_observability(app)
     app.state.store = store
     task_mgr = TaskManager(store.db_path)
     app.state.task_mgr = task_mgr
