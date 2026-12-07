@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="light">
+<html lang="zh-CN" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -248,6 +248,17 @@ tbody tr:last-child td{border-bottom:none}
 .view{display:none}
 .view.on{display:block}
 .hint{font-size:12px;color:var(--fg-muted);margin-top:var(--sp-2)}
+.mob-nav{display:none}
+.preview-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.68);z-index:60;display:none;place-items:center;padding:var(--sp-6)}
+.preview-backdrop.open{display:grid}
+.preview-box{background:var(--bg-surface);border:1px solid var(--border-default);border-radius:var(--radius-lg);
+  box-shadow:var(--shadow-3);width:min(520px,100%);overflow:hidden}
+.preview-stage{aspect-ratio:4/3;background:var(--tone,var(--ph-a));position:relative}
+.preview-stage::before{content:"";position:absolute;inset:0;
+  background:radial-gradient(circle at 46% 40%,rgba(255,255,255,var(--ph-hl)),rgba(255,255,255,0) 55%)}
+.preview-foot{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-3);padding:var(--sp-4) var(--sp-5)}
+.preview-foot b{font-size:14px;font-weight:500;display:block}
+.preview-foot span{font-size:12px;color:var(--fg-muted)}
 @media (max-width:1023px){
   .app{grid-template-columns:64px 1fr}
   .brand{width:auto}.brand-name{display:none}
@@ -256,10 +267,19 @@ tbody tr:last-child td{border-bottom:none}
   .settings-wrap{grid-template-columns:1fr}
 }
 @media (max-width:767px){
-  .page{padding:var(--sp-4)}
+  .app{grid-template-columns:1fr;grid-template-rows:var(--topbar-h) 1fr 56px}
+  .sidebar{display:none}
+  .page{padding:var(--sp-4) var(--sp-4) var(--sp-10)}
   .search{display:none}
   .grid{grid-template-columns:repeat(auto-fill,minmax(104px,1fr))}
   .posters{grid-template-columns:repeat(auto-fill,minmax(110px,1fr))}
+  .mob-nav{display:grid;grid-template-columns:repeat(4,1fr);grid-column:1/-1;background:var(--bg-surface);
+    border-top:1px solid var(--border-subtle);z-index:20}
+  .mob-nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+    font-size:11px;color:var(--fg-muted)}
+  .mob-nav button.active{color:var(--brand);font-weight:500}
+  .mob-nav svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.7}
+  .selbar.show{bottom:68px}
 }
 </style>
 </head>
@@ -453,6 +473,34 @@ tbody tr:last-child td{border-bottom:none}
       <div class="card"><div class="card-body" style="padding:var(--sp-10);text-align:center;color:var(--fg-muted)">提交作业后，可在此查看进度、预览产物并发布到相册</div></div>
     </section>
   </main>
+  <nav class="mob-nav" aria-label="移动端主导航">
+    <button class="active" data-nav="photos" onclick="go('photos',this)">
+      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17l5-5 4 4 3-3 4 4"/></svg>
+      <span>照片</span>
+    </button>
+    <button data-nav="movies" onclick="go('movies',this)">
+      <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3 9h18M8 5v4M16 5v4"/></svg>
+      <span>影视</span>
+    </button>
+    <button data-nav="tasks" onclick="go('tasks',this)">
+      <svg viewBox="0 0 24 24"><path d="M9 11l2 2 4-4"/><rect x="3" y="4" width="18" height="16" rx="2.5"/></svg>
+      <span>任务</span>
+    </button>
+    <button data-nav="settings" onclick="go('settings',this)">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.5"/><circle cx="5" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>
+      <span>更多</span>
+    </button>
+  </nav>
+</div>
+
+<div class="preview-backdrop" id="previewModal" onclick="if(event.target===this)closePreview()">
+  <div class="preview-box" role="dialog" aria-modal="true" aria-label="照片预览">
+    <div class="preview-stage" id="previewStage"></div>
+    <div class="preview-foot">
+      <div><b id="previewName">IMG_2481.HEIC</b><span>单击预览模式 · 点左上角勾选或 Shift/Ctrl+Click 进入多选</span></div>
+      <button class="btn btn-secondary" onclick="closePreview()">关闭 (Esc)</button>
+    </div>
+  </div>
 </div>
 
 <div class="selbar" id="selbar">
@@ -469,17 +517,47 @@ const names=['IMG_2481.HEIC','20261203_1412.jpg','DSC_0421.NEF','IMG_2493.jpg','
 
 function fill(el,i,tone){el.style.setProperty('--tone',`var(${tones[tone%tones.length]})`);}
 
-// 照片网格
+// 照片网格（遵循 §7.1：单击预览；点左上角复选框或修饰键进入/切换选择模式）
+const allTiles=[];
+let lastSelectedIdx=-1;
+function openPreview(name,toneVar){
+  document.getElementById('previewName').textContent=name;
+  document.getElementById('previewStage').style.setProperty('--tone',`var(${toneVar})`);
+  document.getElementById('previewModal').classList.add('open');
+}
+function closePreview(){
+  document.getElementById('previewModal').classList.remove('open');
+}
 [['g1',18],['g2',14]].forEach(([id,n],gi)=>{
   const g=document.getElementById(id);
   for(let i=0;i<n;i++){
+    const idx=allTiles.length;
+    const toneVar=tones[(gi*2+i)%tones.length];
+    const fileName=names[i%names.length];
     const t=document.createElement('div');
     t.className='tile';
-    t.onclick=()=>{t.classList.toggle('sel');syncSel();};
     t.innerHTML='<div class="tile-fill"></div>'+
-      '<div class="check"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-9"/></svg></div>'+
-      '<div class="tile-meta">'+names[i%names.length]+'</div>';
+      '<button type="button" class="check" aria-label="选择"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-9"/></svg></button>'+
+      '<div class="tile-meta">'+fileName+'</div>';
     fill(t.querySelector('.tile-fill'),i,gi*2+i);
+    const chk=t.querySelector('.check');
+    const toggleSelect=(e)=>{
+      if(e.shiftKey&&lastSelectedIdx>=0){
+        const lo=Math.min(lastSelectedIdx,idx),hi=Math.max(lastSelectedIdx,idx);
+        for(let k=lo;k<=hi;k++) allTiles[k].classList.add('sel');
+      }else{
+        t.classList.toggle('sel');
+      }
+      lastSelectedIdx=idx;
+      syncSel();
+    };
+    chk.onclick=(e)=>{e.stopPropagation();toggleSelect(e);};
+    t.onclick=(e)=>{
+      const inSelMode=document.querySelectorAll('.tile.sel').length>0;
+      if(inSelMode||e.ctrlKey||e.metaKey||e.shiftKey){toggleSelect(e);}
+      else{openPreview(fileName,toneVar);}
+    };
+    allTiles.push(t);
     g.appendChild(t);
   }
 });
@@ -541,17 +619,22 @@ function syncSel(){
   document.getElementById('selsz').textContent='· '+(n*3.2).toFixed(1)+' MB';
   document.getElementById('selbar').classList.toggle('show',n>0);
 }
-function clearSel(){document.querySelectorAll('.tile.sel').forEach(t=>t.classList.remove('sel'));syncSel();}
+function clearSel(){document.querySelectorAll('.tile.sel').forEach(t=>t.classList.remove('sel'));lastSelectedIdx=-1;syncSel();}
+window.addEventListener('keydown',(e)=>{
+  if(e.key==='Escape'){
+    if(document.getElementById('previewModal').classList.contains('open')) closePreview();
+    else clearSel();
+  }
+});
 
 const views=['photos','movies','tasks','settings','bangumi','acquire','recon'];
 function go(name,btn){
   views.forEach(v=>document.getElementById('v-'+v).classList.toggle('on',v===name));
-  document.querySelectorAll('.nav-item').forEach(b=>b.classList.remove('active'));
-  if(btn){btn.classList.add('active')}
-  else{document.querySelectorAll('.nav-item').forEach(b=>{
-    if(b.getAttribute('onclick')&&b.getAttribute('onclick').includes("'"+name+"'"))b.classList.add('active');});}
+  document.querySelectorAll('.nav-item, .mob-nav button').forEach(b=>b.classList.remove('active'));
+  document.querySelectorAll(`.nav-item[onclick*="'${name}'"], .mob-nav button[data-nav="${name}"]`).forEach(b=>b.classList.add('active'));
   document.querySelector('.main').scrollTop=0;
   clearSel();
+  closePreview();
   if(location.hash.slice(1)!==name) history.replaceState(null,'','#'+name);
 }
 function fromHash(){
