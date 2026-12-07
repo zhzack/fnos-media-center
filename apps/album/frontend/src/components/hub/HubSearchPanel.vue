@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
-import { api } from '../../api/client';
+import { computed, onMounted, ref, watch } from 'vue';
+import { api, movieApi } from '../../api/client';
 import { useToast } from '../../composables/useToast';
+import type { SearchHistoryEntry } from '../../types';
 
 const props = defineProps<{
   paths: any[];
@@ -37,6 +38,35 @@ const hasChinese = ref(false);
 const extractedCodes = ref<string[]>([]);
 const blockedNotice = ref('');
 const selectedIndices = ref<Set<number>>(new Set());
+const searchHistory = ref<SearchHistoryEntry[]>([]);
+const smartDownloading = ref(false);
+
+async function loadSearchHistory() {
+  try {
+    const res = await movieApi.getSearchHistory();
+    searchHistory.value = res.items || [];
+  } catch {}
+}
+
+function restoreFromHistory(entry: SearchHistoryEntry) {
+  query.value = entry.query;
+  resultType.value = (entry.search_type as 'movie' | 'jav') || 'movie';
+  movieMeta.value = entry.meta || null;
+  results.value = entry.results || [];
+  selectedIndices.value = new Set();
+  showToast(`已从记录秒恢复「${entry.query}」的 ${results.value.length} 条结果`, 'ok', 2200);
+}
+
+async function deleteHistoryEntry(id: string) {
+  try {
+    const res = await movieApi.deleteSearchHistory(id);
+    searchHistory.value = res.items || [];
+  } catch {}
+}
+
+onMounted(() => {
+  void loadSearchHistory();
+});
 
 watch(
   () => props.hideJav,
@@ -123,10 +153,46 @@ async function handleSearch() {
     hasChinese.value = Boolean(res.has_chinese);
     extractedCodes.value = res.extracted_codes || [];
     showToast(`找到 ${results.value.length} 条资源`, results.value.length ? 'ok' : 'info');
+    if (results.value.length) {
+      movieApi
+        .saveSearchHistory({
+          query: q,
+          search_type: resultType.value || 'movie',
+          result_count: results.value.length,
+          meta: movieMeta.value || {},
+          results: results.value.slice(0, 15),
+        })
+        .then((h) => {
+          searchHistory.value = h.items || [];
+        })
+        .catch(() => {});
+    }
   } catch (err: any) {
     showToast('检索失败: ' + err.message, 'error');
   } finally {
     searching.value = false;
+  }
+}
+
+async function handleSmartAutoDownload() {
+  const q = query.value.trim();
+  if (!q) {
+    showToast('请先输入想要智能找源下载的片名', 'warn');
+    return;
+  }
+  smartDownloading.value = true;
+  try {
+    if (!results.value.length || query.value.trim() !== q) {
+      await handleSearch();
+    }
+    const best = results.value.find((x: any) => x.recommended) || results.value[0];
+    if (!best) {
+      showToast('暂未找到可自动下载的健康种源', 'warn');
+      return;
+    }
+    await handleDownload(best);
+  } finally {
+    smartDownloading.value = false;
   }
 }
 
@@ -149,7 +215,23 @@ async function handleDownload(item: any) {
     });
     if (!res.success) throw new Error(res.error || '添加失败');
     const viaTag = res.via === 'torrent' ? '（种子直通免元数据等待）' : '';
-    showToast(`已推送至 Aria2 下载${viaTag}：${item.title}`, 'ok');
+    const posterUrl = movieMeta.value?.poster ? `https://image.tmdb.org/t/p/w500${movieMeta.value.poster}` : '';
+    void movieApi.trackDownload({
+      title: movieMeta.value?.title || item.title,
+      original_title: movieMeta.value?.original_title || '',
+      poster_url: posterUrl,
+      year: movieMeta.value?.year || '',
+      category: resultType.value === 'jav' && !props.hideJav ? 'jav' : 'movie',
+      gid: String(res.gid || ''),
+      info_hash: String(item.hash || ''),
+      save_dir: props.selectedDir || '',
+      client: 'aria2',
+      status: 'downloading',
+      progress: 0,
+      size_total: item.size || '',
+      speed_str: '已推入 Aria2',
+    });
+    showToast(`已推送至 Aria2 下载${viaTag}，可在影视墙查看进度：${movieMeta.value?.title || item.title}`, 'ok');
     emit('refresh-tasks');
   } catch (err: any) {
     showToast('推送下载失败: ' + err.message, 'error');
@@ -167,7 +249,24 @@ async function handlePushQb(items: any[]) {
       savepath: props.selectedDir || '',
     });
     if (!res.success) throw new Error(res.error || '推送 qBittorrent 失败');
-    showToast(`已推送 ${res.count} 条任务到 qBittorrent (${res.host})`, 'ok');
+    const posterUrl = movieMeta.value?.poster ? `https://image.tmdb.org/t/p/w500${movieMeta.value.poster}` : '';
+    if (items[0]) {
+      void movieApi.trackDownload({
+        title: movieMeta.value?.title || items[0].title,
+        original_title: movieMeta.value?.original_title || '',
+        poster_url: posterUrl,
+        year: movieMeta.value?.year || '',
+        category: resultType.value === 'jav' && !props.hideJav ? 'jav' : 'movie',
+        info_hash: String(items[0].hash || ''),
+        save_dir: props.selectedDir || '',
+        client: 'qb',
+        status: 'downloading',
+        progress: 5,
+        size_total: items[0].size || '',
+        speed_str: 'qB 下载中',
+      });
+    }
+    showToast(`已推送 ${res.count} 条任务到 qBittorrent (${res.host}) 并同步至影视墙进度`, 'ok');
   } catch (err: any) {
     showToast('qBittorrent 推送失败: ' + err.message, 'error');
   } finally {
@@ -288,6 +387,43 @@ function copySelectedMagnets() {
         <button class="primary" :disabled="searching" @click="handleSearch">
           {{ searching ? '⏳ 检索中...' : '🔍 全网搜片' }}
         </button>
+        <button
+          class="btn-sm"
+          style="background: rgba(16, 185, 129, 0.22); border-color: rgba(16, 185, 129, 0.5); color: #6ee7b7;"
+          :disabled="searching || smartDownloading"
+          title="自动全网检索并一键下载最优健康高清片源"
+          @click="handleSmartAutoDownload"
+        >
+          {{ smartDownloading ? '⏳ 优选下载中...' : '⚡ 智能找源一键下' }}
+        </button>
+      </div>
+
+      <!-- 最近搜索与已查片源记录（点击秒恢复，无需重搜） -->
+      <div
+        v-if="searchHistory.length"
+        style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-top: 6px; border-top: 1px dashed rgba(148,163,184,0.18);"
+      >
+        <span class="meta" style="font-size: 11px;">🕒 搜索记录:</span>
+        <span
+          v-for="entry in searchHistory.slice(0, 10)"
+          :key="entry.id"
+          style="display: inline-flex; align-items: center; gap: 4px; background: rgba(30,41,59,0.8); border: 1px solid rgba(148,163,184,0.25); border-radius: 999px; padding: 2px 8px; font-size: 11px;"
+        >
+          <button
+            style="background: none; border: none; color: #e2e8f0; cursor: pointer; padding: 0; font-size: 11px;"
+            :title="`点击立即恢复「${entry.query}」已记录的 ${entry.result_count} 条结果`"
+            @click="restoreFromHistory(entry)"
+          >
+            {{ entry.query }} ({{ entry.result_count }})
+          </button>
+          <button
+            style="background: none; border: none; color: #94a3b8; cursor: pointer; padding: 0 0 0 2px; font-size: 10px;"
+            title="删除该条记录"
+            @click="deleteHistoryEntry(entry.id)"
+          >
+            ✕
+          </button>
+        </span>
       </div>
 
       <!-- Filter Chips + Directory Picker -->
@@ -414,6 +550,13 @@ function copySelectedMagnets() {
         <input :checked="selectedIndices.has(idx)" type="checkbox" @change="toggleItem(idx)" />
         <div style="flex: 1; overflow: hidden;">
           <div style="font-weight: 600; font-size: 13px; color: var(--ui-text-strong); word-break: break-word;">
+            <span
+              v-if="item.recommended || idx === 0"
+              class="tag"
+              style="background: rgba(16, 185, 129, 0.22); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.45); margin-right: 6px;"
+            >
+              ⚡ 智能优选
+            </span>
             <span v-if="item.code" class="tag live" style="margin-right: 6px;">{{ item.code }}</span>
             {{ item.title }}
           </div>

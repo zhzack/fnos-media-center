@@ -50,6 +50,10 @@ def build_movie_nfo_bytes(
         country_list = [str(c).strip() for c in raw_country if str(c).strip()]
     for c in country_list:
         ET.SubElement(root, "country").text = c
+    coll_name = str(metadata.get("collection_name") or metadata.get("set_name") or "").strip()
+    if coll_name:
+        set_el = ET.SubElement(root, "set")
+        ET.SubElement(set_el, "name").text = coll_name
     for a in metadata.get("actors") or []:
         ae = ET.SubElement(root, "actor")
         ET.SubElement(ae, "name").text = str(a)

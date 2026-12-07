@@ -210,6 +210,7 @@ CREATE TABLE IF NOT EXISTS movies (
     dynamic_range TEXT NOT NULL DEFAULT '',
     audio_spec TEXT NOT NULL DEFAULT '',
     seasons_json TEXT NOT NULL DEFAULT '[]',
+    collection_name TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (library_id) REFERENCES movie_libraries(library_id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS watch_history (
@@ -357,6 +358,7 @@ def _post_movies(conn: sqlite3.Connection) -> None:
             ("dynamic_range", "TEXT NOT NULL DEFAULT ''"),
             ("audio_spec", "TEXT NOT NULL DEFAULT ''"),
             ("seasons_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("collection_name", "TEXT NOT NULL DEFAULT ''"),
         ],
     )
 

@@ -514,3 +514,78 @@ def test_rescrape_purges_stale_data_precision_scoring_and_actor_remote_works(tmp
     assert by_tid[1002]["local_movie_id"] is None
 
 
+def test_collections_franchise_clustering_search_history_and_downloads(tmp_path: Path):
+    mv_lib = tmp_path / "movies"
+    for name, title, yr, set_xml in [
+        ("IronMan1", "钢铁侠", "2008", ""),
+        ("IronMan2", "钢铁侠2", "2010", ""),
+        ("IronMan3", "钢铁侠3", "2013", "<set><name>钢铁侠（系列）</name></set>"),
+        ("Avengers1", "复仇者联盟", "2012", ""),
+        ("OtherMovie", "肖申克的救赎", "1994", ""),
+    ]:
+        d = mv_lib / name
+        d.mkdir(parents=True)
+        (d / "movie.nfo").write_text(
+            f"<movie><title>{title}</title><year>{yr}</year>{set_xml}</movie>",
+            encoding="utf-8",
+        )
+        (d / f"{name}.mp4").write_bytes(b"\x00" * 64)
+
+    store = AlbumStore(tmp_path / "data")
+    app = create_album_app(store, auto_scan_on_startup=False)
+    mstore: MovieStore = app.state.movie_store
+    mstore.add_library("电影", str(mv_lib), "movie")
+    mstore.rescan()
+
+    with TestClient(app) as client:
+        all_res = client.get("/api/v1/movies?limit=50").json()
+        assert "漫威系列" in all_res["collections"]
+        assert "钢铁侠系列" in all_res["collections"]
+
+        by_title = {m["title"]: m for m in all_res["movies"]}
+        assert "钢铁侠系列" in by_title["钢铁侠"]["collections"]
+        assert "漫威系列" in by_title["钢铁侠"]["collections"]
+        assert "钢铁侠系列" in by_title["钢铁侠3"]["collections"]
+        assert "漫威系列" in by_title["复仇者联盟"]["collections"]
+        assert by_title["肖申克的救赎"]["collections"] == []
+
+        # Filter by Marvel franchise vs Iron Man sequel collection
+        marvel_res = client.get("/api/v1/movies?collection=漫威系列").json()
+        assert {m["title"] for m in marvel_res["movies"]} == {"钢铁侠", "钢铁侠2", "钢铁侠3", "复仇者联盟"}
+
+        im_res = client.get("/api/v1/movies?collection=钢铁侠系列").json()
+        assert {m["title"] for m in im_res["movies"]} == {"钢铁侠", "钢铁侠2", "钢铁侠3"}
+
+        # Search history persistence + hide_jav isolation
+        client.post(
+            "/api/v1/movies/search-history",
+            json={"query": "钢铁侠 2008", "search_type": "movie", "result_count": 2, "results": [{"title": "Iron.Man.2008.4K"}]},
+        )
+        client.post(
+            "/api/v1/movies/search-history",
+            json={"query": "SSIS-001", "search_type": "jav", "result_count": 1, "results": [{"title": "SSIS-001"}]},
+        )
+        assert len(client.get("/api/v1/movies/search-history").json()["items"]) == 2
+        client.put("/api/v1/settings", json={"hide_jav": True})
+        hist_hidden = client.get("/api/v1/movies/search-history").json()["items"]
+        assert [h["query"] for h in hist_hidden] == ["钢铁侠 2008"]
+
+        # Tracked downloads for Movies Wall installing cards + hide_jav guard
+        dl_ok = client.post(
+            "/api/v1/movies/downloads",
+            json={"title": "复仇者联盟4", "year": "2019", "category": "movie", "progress": 38.5, "speed_str": "12.4 MB/s"},
+        )
+        assert dl_ok.status_code == 200
+        dl_id = dl_ok.json()["item"]["id"]
+        assert client.post("/api/v1/movies/downloads", json={"title": "SSIS-999", "category": "jav"}).status_code == 403
+
+        dl_list = client.get("/api/v1/movies/downloads").json()["items"]
+        assert len(dl_list) == 1
+        assert dl_list[0]["title"] == "复仇者联盟4"
+        assert dl_list[0]["progress"] == 38.5
+
+        rem = client.delete(f"/api/v1/movies/downloads?dl_id={dl_id}").json()
+        assert rem["items"] == []
+
+
+

@@ -231,6 +231,8 @@ export interface MovieItem {
   plot: string;
   genres: string[];
   country?: string;
+  collection_name?: string;
+  collections?: string[];
   resolution_tier?: string;
   dynamic_range?: string;
   audio_spec?: string;
@@ -279,6 +281,37 @@ export interface ActorRemoteWork {
   overview: string;
   in_library: boolean;
   local_movie_id?: number | null;
+}
+
+export interface MovieDownloadItem {
+  id: string;
+  title: string;
+  original_title?: string;
+  poster_url?: string;
+  year?: string;
+  media_type?: string;
+  category?: string;
+  gid?: string;
+  info_hash?: string;
+  save_dir?: string;
+  client?: 'aria2' | 'qb' | string;
+  status: 'downloading' | 'paused' | 'completed' | 'error' | string;
+  progress: number;
+  speed_str?: string;
+  size_done?: string;
+  size_total?: string;
+  started_at?: string;
+  updated_at?: string;
+}
+
+export interface SearchHistoryEntry {
+  id: string;
+  query: string;
+  search_type: string;
+  result_count: number;
+  meta?: any;
+  results: any[];
+  searched_at: string;
 }
 
 export interface ActorProfile {

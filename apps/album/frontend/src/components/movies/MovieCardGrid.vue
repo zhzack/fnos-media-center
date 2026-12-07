@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import type { MovieItem, MovieLibrary } from '../../types';
+import type { MovieDownloadItem, MovieItem, MovieLibrary } from '../../types';
 import { categoryLabel, withPosterBust } from './movieUtils';
 
 const props = defineProps<{
   movies: MovieItem[];
+  downloads?: MovieDownloadItem[];
   libraries?: MovieLibrary[];
   groupBy?: string;
   loading: boolean;
@@ -16,6 +17,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'open-movie', movie: MovieItem): void;
+  (e: 'play-movie', movie: MovieItem): void;
   (e: 'open-actor', actor: string): void;
   (e: 'toggle-like', movie: MovieItem): void;
   (e: 'toggle-watched', movie: MovieItem): void;
@@ -25,7 +27,36 @@ const emit = defineEmits<{
   (e: 'manual-match', movie: MovieItem): void;
   (e: 'delete-movie', movie: MovieItem): void;
   (e: 'play-group', movies: MovieItem[]): void;
+  (e: 'remove-download', dlId: string): void;
+  (e: 'rescan-downloads'): void;
 }>();
+
+function detailHref(m: MovieItem): string {
+  return `#/movies?movieId=${m.movie_id}`;
+}
+
+function playHref(m: MovieItem): string {
+  return `#/movies?movieId=${m.movie_id}&play=1`;
+}
+
+function onDetailLinkClick(e: MouseEvent, m: MovieItem) {
+  if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+  e.preventDefault();
+  emit('open-movie', m);
+}
+
+function onPlayLinkClick(e: MouseEvent, m: MovieItem) {
+  if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+  e.preventDefault();
+  e.stopPropagation();
+  emit('play-movie', m);
+}
+
+function ringOffset(progress: number): number {
+  const pct = Math.max(0, Math.min(100, Number(progress) || 0));
+  const circumference = 2 * Math.PI * 24;
+  return circumference * (1 - pct / 100);
+}
 
 const collapsedGroups = ref<Set<string>>(new Set());
 
@@ -76,7 +107,14 @@ const sections = computed<MovieSection[]>(() => {
 
   for (const m of props.movies) {
     const cat = m.category || 'movie';
-    if (mode === 'actor') {
+    if (mode === 'collection') {
+      const colls = m.collections && m.collections.length ? m.collections : (m.collection_name ? [m.collection_name] : []);
+      if (!colls.length) {
+        pushTo('c:__single__', '🎞️ 独立单部作品', m);
+      } else {
+        for (const col of colls) pushTo(`c:${col}`, `📚 ${col}`, m);
+      }
+    } else if (mode === 'actor') {
       const actors = m.actors && m.actors.length ? m.actors : [];
       if (!actors.length) {
         pushTo('a:unknown', '👤 暂无演员信息', m);
@@ -101,7 +139,18 @@ const sections = computed<MovieSection[]>(() => {
   }
 
   const list = Array.from(buckets.values());
-  if (mode === 'category') {
+  if (mode === 'collection') {
+    for (const sec of list) {
+      if (sec.key !== 'c:__single__') {
+        sec.movies.sort((a, b) => (a.year || '9999').localeCompare(b.year || '9999') || a.title.localeCompare(b.title));
+      }
+    }
+    list.sort((a, b) => {
+      if (a.key === 'c:__single__') return 1;
+      if (b.key === 'c:__single__') return -1;
+      return b.movies.length - a.movies.length || a.title.localeCompare(b.title);
+    });
+  } else if (mode === 'category') {
     list.sort((a, b) => (CATEGORY_ORDER[a.key] || 99) - (CATEGORY_ORDER[b.key] || 99));
   } else if (mode === 'year') {
     list.sort((a, b) => b.key.localeCompare(a.key));
@@ -141,12 +190,12 @@ function cardSubtitle(m: MovieItem): string {
 </script>
 
 <template>
-  <div v-if="!movies.length && !loading" class="sentinel">
+  <div v-if="!movies.length && !(downloads && downloads.length) && !loading" class="sentinel">
     暂无影视作品，请点击上方「⚙️ 目录」添加电影目录后点击「扫描影视库」
   </div>
 
   <div v-else class="mw-sections">
-    <section v-for="sec in sections" :key="sec.key" class="mw-section-block">
+    <section v-for="(sec, secIdx) in sections" :key="sec.key" class="mw-section-block">
       <div v-if="sec.title" class="mw-group-header">
         <button class="mw-group-toggle" @click="toggleGroupCollapse(sec.key)">
           <span>{{ collapsedGroups.has(sec.key) ? '▸' : '▾' }}</span>
@@ -173,91 +222,184 @@ function cardSubtitle(m: MovieItem): string {
       </div>
 
       <div v-if="!collapsedGroups.has(sec.key)" class="poster-grid">
+        <!-- 手机安装 App 风格的「正在下载入库」进度卡片 -->
+        <template v-if="secIdx === 0 && downloads && downloads.length">
+          <div
+            v-for="dl in downloads"
+            :key="`dl-${dl.id}`"
+            class="poster-card poster-card-dl"
+            :title="`${dl.title} — ${dl.status === 'completed' ? '已完成，点击扫描入库' : `下载中 ${dl.progress}%`}`"
+            @click="dl.status === 'completed' ? emit('rescan-downloads') : undefined"
+          >
+            <div class="poster-wrap poster-dl-wrap">
+              <img v-if="dl.poster_url" :src="dl.poster_url" loading="lazy" class="poster-dl-img" />
+              <div v-else class="poster-dl-fallback">⬇️</div>
+
+              <div class="poster-dl-veil">
+                <div class="poster-dl-ring-wrap">
+                  <svg class="poster-dl-svg" viewBox="0 0 60 60">
+                    <circle class="poster-dl-track" cx="30" cy="30" r="24" />
+                    <circle
+                      class="poster-dl-arc"
+                      :class="{ done: dl.status === 'completed' }"
+                      cx="30"
+                      cy="30"
+                      r="24"
+                      :stroke-dasharray="2 * Math.PI * 24"
+                      :stroke-dashoffset="ringOffset(dl.status === 'completed' ? 100 : dl.progress)"
+                    />
+                  </svg>
+                  <span class="poster-dl-pct">
+                    {{ dl.status === 'completed' ? '✓' : `${Math.round(dl.progress || 0)}%` }}
+                  </span>
+                </div>
+                <span class="poster-dl-status-txt">
+                  {{
+                    dl.status === 'completed'
+                      ? '已完成 · 点击入库'
+                      : dl.status === 'paused'
+                        ? '已暂停'
+                        : dl.client === 'qb'
+                          ? 'qB 下载中'
+                          : (dl.speed_str || '正在拉取元数据')
+                  }}
+                </span>
+              </div>
+
+              <button
+                class="poster-dl-close"
+                title="移除下载卡片"
+                @click.stop="emit('remove-download', dl.id)"
+              >
+                ✕
+              </button>
+
+              <div class="poster-progress">
+                <span :style="{ width: `${dl.status === 'completed' ? 100 : Math.max(4, dl.progress || 0)}%` }"></span>
+              </div>
+            </div>
+            <div class="poster-title" :title="dl.title">{{ dl.title }}</div>
+            <div class="poster-sub">
+              {{ dl.size_done && dl.size_total ? `${dl.size_done} / ${dl.size_total}` : (dl.year ? `${dl.year} · 下载中` : '下载任务') }}
+            </div>
+          </div>
+        </template>
+
         <div
           v-for="m in sec.movies"
           :key="`${sec.key}-${m.movie_id}`"
           class="poster-card"
-          @click="emit('open-movie', m)"
         >
-          <div class="poster-wrap">
-            <img :src="withPosterBust(m.poster_url, m.movie_id, posterBump)" loading="lazy" />
-            <div class="badges-tl">
-              <span v-if="m.rating > 0" class="tag tag-rating">{{ m.rating.toFixed(1) }}</span>
-              <span v-else class="tag">{{ categoryLabel(m.category) }}</span>
-              <span v-if="m.user_rating && m.user_rating > 0" class="tag" style="background: rgba(56,189,248,0.92); color: var(--ui-bg);">我 {{ m.user_rating }}</span>
-            </div>
-            <div class="badges-tr">
-              <span v-if="m.liked" class="tag" style="background: rgba(239,68,68,0.92); color: #fff;">♥</span>
-              <span v-if="m.watched || m.watch?.completed" class="tag" style="background: rgba(16,185,129,0.9); color: #fff;">✓</span>
-              <span v-if="!m.has_nfo" class="tag" style="background: rgba(245,158,11,0.92); color: var(--ui-bg);">待刮削</span>
-            </div>
-            <div v-if="resPillLabel(m)" class="badge-res-br">
-              {{ resPillLabel(m) }}
+          <a
+            :href="detailHref(m)"
+            class="poster-card-anchor"
+            @click="onDetailLinkClick($event, m)"
+          >
+            <div class="poster-wrap">
+              <img :src="withPosterBust(m.poster_url, m.movie_id, posterBump)" loading="lazy" />
+
+              <!-- 中央悬浮快捷播放按钮（直接播放，支持中键/Ctrl新标签页播放） -->
+              <a
+                :href="playHref(m)"
+                class="poster-play-fab"
+                :title="
+                  m.watch?.position_sec > 5 && !m.watch?.completed
+                    ? '继续上次播放（中键/Ctrl 可在新标签页播放）'
+                    : '直接播放（剧集默认从头播 / 中键可新标签页播放）'
+                "
+                @click="onPlayLinkClick($event, m)"
+              >
+                <span class="poster-play-tri">▶</span>
+              </a>
+
+              <div class="badges-tl">
+                <span v-if="m.rating > 0" class="tag tag-rating">{{ m.rating.toFixed(1) }}</span>
+                <span v-else class="tag">{{ categoryLabel(m.category) }}</span>
+                <span v-if="m.user_rating && m.user_rating > 0" class="tag" style="background: rgba(56,189,248,0.92); color: var(--ui-bg);">我 {{ m.user_rating }}</span>
+              </div>
+              <div class="badges-tr">
+                <span v-if="m.liked" class="tag" style="background: rgba(239,68,68,0.92); color: #fff;">♥</span>
+                <span v-if="m.watched || m.watch?.completed" class="tag" style="background: rgba(16,185,129,0.9); color: #fff;">✓</span>
+                <span v-if="!m.has_nfo" class="tag" style="background: rgba(245,158,11,0.92); color: var(--ui-bg);">待刮削</span>
+              </div>
+              <div v-if="resPillLabel(m)" class="badge-res-br">
+                {{ resPillLabel(m) }}
+              </div>
+
+              <!-- 悬停浮现卡片操作 -->
+              <div class="poster-hover-actions" @click.stop.prevent>
+                <a
+                  :href="detailHref(m)"
+                  target="_blank"
+                  rel="noopener"
+                  class="card-mini-btn card-mini-link"
+                  title="在新标签页打开详情"
+                  @click.stop
+                >
+                  ↗
+                </a>
+                <button
+                  class="card-mini-btn"
+                  :title="m.liked ? '取消喜欢' : '标记喜欢'"
+                  @click="emit('toggle-like', m)"
+                >
+                  {{ m.liked ? '❤️' : '🤍' }}
+                </button>
+                <button
+                  class="card-mini-btn"
+                  :title="m.watched || m.watch?.completed ? '标记未看' : '标记已看'"
+                  @click="emit('toggle-watched', m)"
+                >
+                  {{ m.watched || m.watch?.completed ? '✅' : '👁️' }}
+                </button>
+                <button
+                  class="card-mini-btn"
+                  :disabled="scrapingId === m.movie_id"
+                  :title="m.has_nfo ? '单部重新自动刮削' : '单部立即自动刮削'"
+                  @click="emit('auto-scrape', m)"
+                >
+                  {{ scrapingId === m.movie_id ? '...' : '✨' }}
+                </button>
+                <button
+                  class="card-mini-btn"
+                  title="加入待播清单"
+                  @click="emit('enqueue', m)"
+                >
+                  ➕
+                </button>
+                <button
+                  v-if="!hideJav && m.category === 'jav'"
+                  class="card-mini-btn"
+                  :disabled="organizingId === m.movie_id"
+                  title="整理归档该 JAV 影片并生成双封面/NFO"
+                  @click="emit('organize-jav', m)"
+                >
+                  📦
+                </button>
+                <button
+                  class="card-mini-btn"
+                  title="从网络手动搜索并匹配该作品"
+                  @click="emit('manual-match', m)"
+                >
+                  🔍
+                </button>
+                <button
+                  class="card-mini-btn card-mini-danger"
+                  title="移出影视墙（保留磁盘文件，重扫不会再恢复）"
+                  @click="emit('delete-movie', m)"
+                >
+                  🗑️
+                </button>
+              </div>
+
+              <div v-if="m.watch?.percent > 0" class="poster-progress">
+                <span :style="{ width: `${m.watch.percent}%` }"></span>
+              </div>
             </div>
 
-            <!-- 悬停浮现卡片操作 -->
-            <div class="poster-hover-actions" @click.stop>
-              <button
-                class="card-mini-btn"
-                :title="m.liked ? '取消喜欢' : '标记喜欢'"
-                @click="emit('toggle-like', m)"
-              >
-                {{ m.liked ? '❤️' : '🤍' }}
-              </button>
-              <button
-                class="card-mini-btn"
-                :title="m.watched || m.watch?.completed ? '标记未看' : '标记已看'"
-                @click="emit('toggle-watched', m)"
-              >
-                {{ m.watched || m.watch?.completed ? '✅' : '👁️' }}
-              </button>
-              <button
-                class="card-mini-btn"
-                :disabled="scrapingId === m.movie_id"
-                :title="m.has_nfo ? '单部重新自动刮削' : '单部立即自动刮削'"
-                @click="emit('auto-scrape', m)"
-              >
-                {{ scrapingId === m.movie_id ? '...' : '✨' }}
-              </button>
-              <button
-                class="card-mini-btn"
-                title="加入待播清单"
-                @click="emit('enqueue', m)"
-              >
-                ➕
-              </button>
-              <button
-                v-if="!hideJav && m.category === 'jav'"
-                class="card-mini-btn"
-                :disabled="organizingId === m.movie_id"
-                title="整理归档该 JAV 影片并生成双封面/NFO"
-                @click="emit('organize-jav', m)"
-              >
-                📦
-              </button>
-              <button
-                class="card-mini-btn"
-                title="从网络手动搜索并匹配该作品"
-                @click="emit('manual-match', m)"
-              >
-                🔍
-              </button>
-              <button
-                class="card-mini-btn card-mini-danger"
-                title="移出影视墙（保留磁盘文件，重扫不会再恢复）"
-                @click="emit('delete-movie', m)"
-              >
-                🗑️
-              </button>
-            </div>
-
-            <div v-if="m.watch?.percent > 0" class="poster-progress">
-              <span :style="{ width: `${m.watch.percent}%` }"></span>
-            </div>
-          </div>
-
-          <div class="poster-title" :title="m.title">{{ m.title }}</div>
-          <div class="poster-sub">{{ cardSubtitle(m) }}</div>
+            <div class="poster-title" :title="m.title">{{ m.title }}</div>
+            <div class="poster-sub">{{ cardSubtitle(m) }}</div>
+          </a>
         </div>
       </div>
     </section>
@@ -361,6 +503,177 @@ function cardSubtitle(m: MovieItem): string {
 
 .poster-card:hover .badge-res-br {
   opacity: 0;
+}
+
+.poster-card-anchor {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+}
+
+.poster-play-fab {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) scale(0.88);
+  z-index: 4;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.78);
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(4px);
+  opacity: 0;
+  transition: opacity 0.16s ease, transform 0.16s ease, background 0.16s ease;
+}
+
+.poster-play-tri {
+  font-size: 20px;
+  margin-left: 3px;
+  line-height: 1;
+}
+
+.poster-card:hover .poster-play-fab,
+.poster-card:focus-within .poster-play-fab {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.poster-play-fab:hover {
+  background: rgba(37, 99, 235, 0.92);
+  border-color: #fff;
+  transform: translate(-50%, -50%) scale(1.08);
+}
+
+@media (hover: none) {
+  .poster-play-fab {
+    opacity: 0.9;
+    width: 42px;
+    height: 42px;
+  }
+}
+
+.card-mini-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
+/* 手机安装 App 风格的下载进度海报卡 */
+.poster-card-dl {
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.poster-dl-img {
+  filter: blur(2px) brightness(0.42);
+  transform: scale(1.04);
+}
+
+.poster-dl-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 40px;
+  background: linear-gradient(145deg, #0f172a, #1e293b);
+}
+
+.poster-dl-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(9, 13, 22, 0.45);
+  padding: 12px;
+}
+
+.poster-dl-ring-wrap {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.poster-dl-svg {
+  width: 64px;
+  height: 64px;
+  transform: rotate(-90deg);
+}
+
+.poster-dl-track {
+  fill: none;
+  stroke: rgba(148, 163, 184, 0.25);
+  stroke-width: 5;
+}
+
+.poster-dl-arc {
+  fill: none;
+  stroke: #38bdf8;
+  stroke-width: 5;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.35s ease;
+}
+
+.poster-dl-arc.done {
+  stroke: #10b981;
+}
+
+.poster-dl-pct {
+  position: absolute;
+  font-size: 13px;
+  font-weight: 700;
+  color: #f8fafc;
+  font-variant-numeric: tabular-nums;
+}
+
+.poster-dl-status-txt {
+  font-size: 11px;
+  font-weight: 600;
+  color: #e2e8f0;
+  background: rgba(15, 23, 42, 0.8);
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.poster-dl-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 5;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.85);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  font-size: 11px;
+  line-height: 1;
+  padding: 0;
+  cursor: pointer;
+}
+
+.poster-dl-close:hover {
+  background: rgba(239, 68, 68, 0.9);
+  color: #fff;
 }
 
 .poster-hover-actions {

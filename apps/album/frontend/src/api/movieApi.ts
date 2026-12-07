@@ -1,4 +1,4 @@
-import type { ActorProfile, MovieLibrary, MovieMediaInfo } from '../types';
+import type { ActorProfile, MovieDownloadItem, MovieLibrary, MovieMediaInfo, SearchHistoryEntry } from '../types';
 import { apiRequest, postJson } from './http';
 
 /** Movie wall, scraping, watch history, subtitles, and persistent watch queue. */
@@ -94,6 +94,35 @@ export const movieApi = {
 
   getActorProfile: (name: string) =>
     apiRequest<{ actor: ActorProfile }>(`/api/v1/movies/actor?name=${encodeURIComponent(name)}`),
+
+  getSearchHistory: () =>
+    apiRequest<{ items: SearchHistoryEntry[] }>('/api/v1/movies/search-history'),
+
+  saveSearchHistory: (payload: {
+    query: string;
+    search_type?: string;
+    result_count?: number;
+    meta?: any;
+    results?: any[];
+  }) => postJson<{ items: SearchHistoryEntry[] }>('/api/v1/movies/search-history', payload),
+
+  deleteSearchHistory: (entryId: string = '') =>
+    apiRequest<{ items: SearchHistoryEntry[] }>(
+      `/api/v1/movies/search-history${entryId ? `?entry_id=${encodeURIComponent(entryId)}` : ''}`,
+      { method: 'DELETE' }
+    ),
+
+  getDownloads: () =>
+    apiRequest<{ items: MovieDownloadItem[] }>('/api/v1/movies/downloads'),
+
+  trackDownload: (payload: Partial<MovieDownloadItem> & { title: string }) =>
+    postJson<{ ok: boolean; item: MovieDownloadItem }>('/api/v1/movies/downloads', payload),
+
+  removeDownload: (dlId: string = '') =>
+    apiRequest<{ items: MovieDownloadItem[] }>(
+      `/api/v1/movies/downloads${dlId ? `?dl_id=${encodeURIComponent(dlId)}` : ''}`,
+      { method: 'DELETE' }
+    ),
 
   deleteMovie: (movieId: number, deleteFiles: boolean = false) =>
     apiRequest<{ deleted: boolean; movie_id: number; deleted_files: boolean }>(

@@ -882,6 +882,13 @@
         "notnull": 1,
         "pk": 0,
         "type": "TEXT"
+      },
+      {
+        "default": "''",
+        "name": "collection_name",
+        "notnull": 1,
+        "pk": 0,
+        "type": "TEXT"
       }
     ],
     "foreign_keys": [

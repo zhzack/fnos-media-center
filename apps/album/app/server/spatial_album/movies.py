@@ -135,6 +135,15 @@ def _parse_nfo(nfo_path: Path) -> dict[str, Any]:
     if not year_str and txt("premiered"):
         year_str = txt("premiered")[:4]
 
+    set_el = root.find("set")
+    collection_name = ""
+    if set_el is not None:
+        name_el = set_el.find("name")
+        if name_el is not None and name_el.text and name_el.text.strip():
+            collection_name = name_el.text.strip()
+        elif set_el.text and set_el.text.strip():
+            collection_name = set_el.text.strip()
+
     return {
         "title": txt("title"),
         "original_title": txt("originaltitle"),
@@ -144,9 +153,66 @@ def _parse_nfo(nfo_path: Path) -> dict[str, Any]:
         "plot": txt("plot") or txt("outline"),
         "genres": genres,
         "country": ", ".join(countries),
+        "collection_name": collection_name,
         "director": ", ".join(directors),
         "actors": actors,
     }
+
+
+_FRANCHISE_RULES: list[tuple[str, tuple[str, ...]]] = [
+    ("漫威系列", ("钢铁侠", "iron man", "复仇者联盟", "avengers", "美国队长", "captain america", "雷神", "thor",
+                  "蜘蛛侠", "spider-man", "spiderman", "银河护卫队", "guardians of the galaxy", "奇异博士", "doctor strange",
+                  "黑豹", "black panther", "蚁人", "ant-man", "惊奇队长", "captain marvel", "尚气", "永恒族",
+                  "黑寡妇", "black widow", "毒液", "venom", "死侍", "deadpool", "x战警", "x-men", "金刚狼", "wolverine", "绿巨人")),
+    ("DC系列", ("超人", "superman", "蝙蝠侠", "batman", "黑暗骑士", "dark knight", "神奇女侠", "wonder woman",
+                "海王", "aquaman", "闪电侠", "正义联盟", "justice league", "自杀小队", "suicide squad", "小丑", "joker")),
+    ("哈利波特系列", ("哈利·波特", "哈利波特", "harry potter", "神奇动物", "fantastic beasts")),
+    ("星球大战系列", ("星球大战", "star wars")),
+    ("007系列", ("007", "james bond")),
+    ("碟中谍系列", ("碟中谍", "mission: impossible", "mission impossible")),
+    ("速度与激情系列", ("速度与激情", "fast & furious", "fast and furious")),
+    ("变形金刚系列", ("变形金刚", "transformers")),
+    ("指环王系列", ("指环王", "魔戒", "霍比特人", "lord of the rings", "hobbit")),
+    ("谍影重重系列", ("谍影重重", "bourne")),
+    ("新海诚作品集", ("你的名字", "天气之子", "铃芽之旅", "秒速5厘米", "言叶之庭")),
+    ("攻壳机动队系列", ("攻壳机动队", "ghost in the shell")),
+]
+
+
+def _normalize_collection_name(raw: str) -> str:
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    return re.sub(r"[（(]\s*系列\s*[)）]$", "系列", s)
+
+
+def _extract_sequel_base(title: str) -> str:
+    """Extract base series stem for sequel clustering (e.g. `钢铁侠3` / `碟中谍5：神秘国度`)."""
+    t = str(title or "").strip()
+    if not t:
+        return ""
+    t = re.sub(r"\(\d{4}\)$", "", t).strip()
+    m_colon = re.match(r"^([^\d:：]{2,}?)\s*(?:\d{1,2}|[IVX]{1,4}|[上中下])?\s*[:：]\s*.+$", t)
+    if m_colon:
+        base = re.sub(r"\s*(?:\d{1,2}|[IVX]{1,4}|第[一二三四五六七八九十\d]+[部辑集])$", "", m_colon.group(1)).strip(" -_.")
+        if len(base) >= 2:
+            return base
+    stripped = re.sub(r"\s*(?:[IVX]{2,4}|(?<!\d)\d{1,2}|第[一二三四五六七八九十\d]+部)$", "", t).strip(" -_.")
+    return stripped if len(stripped) >= 2 else ""
+
+
+def _compute_movie_collections(title: str, original_title: str, explicit_col: str, category: str = "") -> list[str]:
+    if str(category or "").lower() == "jav":
+        return []
+    out: list[str] = []
+    norm_exp = _normalize_collection_name(explicit_col)
+    if norm_exp:
+        out.append(norm_exp)
+    hay = f"{title} {original_title}".lower()
+    for fname, keywords in _FRANCHISE_RULES:
+        if any(kw in hay for kw in keywords) and fname not in out:
+            out.append(fname)
+    return out
 
 
 def _find_sidecar(folder: Path, video_stem: str, candidates: tuple[str, ...], suffix_tag: str) -> str:
@@ -173,6 +239,8 @@ class MovieStore:
         self.actors_dir.mkdir(parents=True, exist_ok=True)
         self.actors_cache_file = self.thumbs_dir / "actors_cache.json"
         self.ignored_paths_file = self.db_path.parent / "ignored_movie_paths.json"
+        self.search_history_file = self.db_path.parent / "movie_search_history.json"
+        self.downloads_file = self.db_path.parent / "movie_downloads.json"
         self._lock = threading.RLock()
         self._mediainfo_cache: dict[tuple[str, int, int], dict[str, Any]] = {}
         self._init_schema()
@@ -535,7 +603,7 @@ class MovieStore:
                             meta.get("country", ""), meta.get("director", ""), json.dumps(meta.get("actors", []), ensure_ascii=False),
                             poster, fanart, str(nfo) if nfo.is_file() else "",
                             json.dumps([vf], ensure_ascii=False), str(vp), sz, now,
-                            res_t, dyn_r, aud_s, "[]",
+                            res_t, dyn_r, aud_s, "[]", _normalize_collection_name(meta.get("collection_name", "")),
                         ))
                     continue
 
@@ -638,6 +706,7 @@ class MovieStore:
                         poster, fanart, str(nfo_path) if nfo_path.is_file() else "",
                         json.dumps(all_vids, ensure_ascii=False), primary["path"], total_size, now,
                         res_t, dyn_r, aud_s, json.dumps(seasons_meta, ensure_ascii=False),
+                        _normalize_collection_name(meta.get("collection_name", "")),
                     ))
                     continue
 
@@ -702,7 +771,23 @@ class MovieStore:
                     poster, fanart, str(nfo_path) if nfo_path.is_file() else "",
                     json.dumps(valid_vids, ensure_ascii=False), primary["path"], total_size, now,
                     res_t, dyn_r, aud_s, json.dumps(seasons_meta, ensure_ascii=False),
+                    _normalize_collection_name(meta.get("collection_name", "")),
                 ))
+
+        # Infer sequel series (e.g. `钢铁侠` + `钢铁侠2` + `钢铁侠3` -> `钢铁侠系列`) when NFO lacks `<set>`
+        if records:
+            base_counts: dict[str, int] = {}
+            rec_bases: list[str] = []
+            for rec in records:
+                b = _extract_sequel_base(str(rec[2]))
+                rec_bases.append(b)
+                if b and not rec[23]:
+                    base_counts[b] = base_counts.get(b, 0) + 1
+            for idx_r, rec in enumerate(records):
+                if not rec[23]:
+                    b = rec_bases[idx_r]
+                    if b and base_counts.get(b, 0) >= 2:
+                        records[idx_r] = (*rec[:23], f"{b}系列")
 
         with self._lock, self._connect() as conn:
             if records:
@@ -712,8 +797,8 @@ class MovieStore:
                         library_id, folder_path, title, original_title, year, rating, runtime_min,
                         plot, genres_json, country, director, actors_json, poster_path, fanart_path, nfo_path,
                         video_files_json, primary_video_path, file_size, updated_at,
-                        resolution_tier, dynamic_range, audio_spec, seasons_json
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        resolution_tier, dynamic_range, audio_spec, seasons_json, collection_name
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(folder_path) DO UPDATE SET
                         library_id = excluded.library_id,
                         title = excluded.title,
@@ -736,6 +821,7 @@ class MovieStore:
                         dynamic_range = excluded.dynamic_range,
                         audio_spec = excluded.audio_spec,
                         seasons_json = excluded.seasons_json,
+                        collection_name = excluded.collection_name,
                         updated_at = CASE
                             WHEN movies.nfo_path != excluded.nfo_path
                               OR movies.poster_path != excluded.poster_path
@@ -794,6 +880,8 @@ class MovieStore:
                 "year": str(s.get("year") or r["year"] or ""),
                 "poster_url": f"/api/v1/movies/{mid}/season-poster?season={sn}&v={ver}",
             })
+        db_coll = str(r["collection_name"] or "") if "collection_name" in keys else ""
+        collections = _compute_movie_collections(str(r["title"] or ""), str(r["original_title"] or ""), db_coll, effective_cat)
         return {
             "movie_id": mid,
             "library_id": r["library_id"],
@@ -807,6 +895,8 @@ class MovieStore:
             "plot": r["plot"],
             "genres": json.loads(r["genres_json"] or "[]"),
             "country": r["country"] if "country" in keys else "",
+            "collection_name": collections[0] if collections else "",
+            "collections": collections,
             "resolution_tier": r["resolution_tier"] if "resolution_tier" in keys else "",
             "dynamic_range": r["dynamic_range"] if "dynamic_range" in keys else "",
             "audio_spec": r["audio_spec"] if "audio_spec" in keys else "",
@@ -846,6 +936,7 @@ class MovieStore:
         dynamic_range: str = "",
         audio_spec: str = "",
         country: str = "",
+        collection: str = "",
         query: str = "",
         actor: str = "",
         only_watched: bool = False,
@@ -931,6 +1022,22 @@ class MovieStore:
         if genre:
             clauses.append("m.genres_json LIKE ?")
             params.append(f'%"{genre}"%')
+        if collection and collection.strip():
+            col_q = collection.strip()
+            franchise_kw = next((kws for fname, kws in _FRANCHISE_RULES if fname == col_q), ())
+            if franchise_kw:
+                sub_or = ["LOWER(m.collection_name) = ?"]
+                params.append(col_q.lower())
+                for kw in franchise_kw:
+                    sub_or.append("LOWER(m.title) LIKE ?")
+                    params.append(f"%{kw}%")
+                    sub_or.append("LOWER(m.original_title) LIKE ?")
+                    params.append(f"%{kw}%")
+                clauses.append("(" + " OR ".join(sub_or) + ")")
+            else:
+                base_clean = re.sub(r"系列$", "", col_q)
+                clauses.append("(LOWER(m.collection_name) LIKE ? OR m.title LIKE ?)")
+                params.extend([f"%{col_q.lower()}%", f"{base_clean}%"])
         if only_watched:
             clauses.append("wh.last_watched_at IS NOT NULL")
         if only_liked:
@@ -1027,6 +1134,19 @@ class MovieStore:
                 if clean_offset == 0
                 else []
             )
+            collection_rows = (
+                conn.execute(
+                    f"""
+                    SELECT m.title, m.original_title, m.collection_name,
+                           LOWER(COALESCE(NULLIF(m.category_override, ''), ml.category)) AS eff_cat
+                    FROM movies m
+                    JOIN movie_libraries ml ON ml.library_id = m.library_id
+                    WHERE 1=1{jav_guard}
+                    """
+                ).fetchall()
+                if clean_offset == 0
+                else []
+            )
             cat_rows = (
                 conn.execute(
                     f"""
@@ -1068,6 +1188,17 @@ class MovieStore:
                     country_counts[c_part] = country_counts.get(c_part, 0) + 1
         countries_sorted = [k for k, _ in sorted(country_counts.items(), key=lambda kv: (-kv[1], kv[0]))]
 
+        coll_counts: dict[str, int] = {}
+        for crow in collection_rows:
+            for cname in _compute_movie_collections(
+                str(crow["title"] or ""),
+                str(crow["original_title"] or ""),
+                str(crow["collection_name"] or ""),
+                str(crow["eff_cat"] or ""),
+            ):
+                coll_counts[cname] = coll_counts.get(cname, 0) + 1
+        collections_sorted = [k for k, cnt in sorted(coll_counts.items(), key=lambda kv: (-kv[1], kv[0])) if cnt >= 2 or k.endswith("系列")]
+
         category_counts: dict[str, int] = {}
         total_all = 0
         for cr in cat_rows:
@@ -1088,6 +1219,7 @@ class MovieStore:
             "genres": sorted(genres_set) if clean_offset == 0 else [],
             "years": [r["year"] for r in year_rows] if clean_offset == 0 else [],
             "countries": countries_sorted if clean_offset == 0 else [],
+            "collections": collections_sorted if clean_offset == 0 else [],
             "category_counts": category_counts if clean_offset == 0 else {},
             "total_all": total_all if clean_offset == 0 else 0,
             "liked_count": int(liked_count or 0) if clean_offset == 0 else 0,
@@ -1159,7 +1291,8 @@ class MovieStore:
                 UPDATE movies SET
                     title = ?, original_title = ?, year = ?, rating = ?, runtime_min = ?,
                     plot = ?, genres_json = ?, country = ?, director = ?, actors_json = ?,
-                    poster_path = ?, fanart_path = ?, nfo_path = ?, seasons_json = ?, updated_at = ?
+                    poster_path = ?, fanart_path = ?, nfo_path = ?, seasons_json = ?,
+                    collection_name = ?, updated_at = ?
                 WHERE movie_id = ?
                 """,
                 (
@@ -1168,7 +1301,8 @@ class MovieStore:
                     meta.get("plot", ""), json.dumps(meta.get("genres", []), ensure_ascii=False),
                     meta.get("country", ""), meta.get("director", ""), json.dumps(meta.get("actors", []), ensure_ascii=False),
                     new_poster, new_fanart,
-                    meta.get("nfo_path", ""), seasons_json, now, movie_id,
+                    meta.get("nfo_path", ""), seasons_json,
+                    _normalize_collection_name(meta.get("collection_name", "")), now, movie_id,
                 ),
             )
         return self.get_movie(movie_id) or {}
@@ -1916,7 +2050,7 @@ class MovieStore:
                 """
                 UPDATE movies SET
                     title = ?, original_title = '', year = ?, rating = 0, runtime_min = 0,
-                    plot = '', genres_json = '[]', country = '', director = '', actors_json = '[]',
+                    plot = '', genres_json = '[]', country = '', collection_name = '', director = '', actors_json = '[]',
                     poster_path = '', fanart_path = '', nfo_path = '', category_override = '',
                     updated_at = ?
                 WHERE movie_id = ?
@@ -2254,3 +2388,167 @@ class MovieStore:
                         (new_p, movie_id, old_p),
                     )
         return {"renamed_count": renamed_count, "movie": self.get_movie(movie_id)}
+
+    # ================= Search History & Active Movie Downloads =================
+
+    def _read_json_list(self, path: Path) -> list[dict[str, Any]]:
+        if not path.is_file():
+            return []
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            return [x for x in raw if isinstance(x, dict)] if isinstance(raw, list) else []
+        except Exception:
+            return []
+
+    def _write_json_list(self, path: Path, items: list[dict[str, Any]]) -> None:
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(path)
+
+    def list_search_history(self, *, exclude_jav: bool = False) -> list[dict[str, Any]]:
+        with self._lock:
+            items = self._read_json_list(self.search_history_file)
+        if exclude_jav:
+            items = [x for x in items if str(x.get("search_type") or "").lower() != "jav"]
+        return items
+
+    def record_search_history(self, entry: dict[str, Any]) -> list[dict[str, Any]]:
+        q = str(entry.get("query") or "").strip()
+        if not q:
+            return self.list_search_history()
+        stype = str(entry.get("search_type") or "movie").lower()
+        key = f"{stype}:{q.lower()}"
+        now = _utc_now()
+        clean_entry = {
+            "id": str(entry.get("id") or hashlib.sha1(key.encode("utf-8")).hexdigest()[:12]),
+            "query": q,
+            "search_type": stype,
+            "result_count": int(entry.get("result_count") or len(entry.get("results") or [])),
+            "meta": entry.get("meta") or {},
+            "results": list(entry.get("results") or [])[:15],
+            "searched_at": str(entry.get("searched_at") or now),
+        }
+        with self._lock:
+            items = self._read_json_list(self.search_history_file)
+            items = [x for x in items if f"{str(x.get('search_type') or 'movie').lower()}:{str(x.get('query') or '').strip().lower()}" != key]
+            items.insert(0, clean_entry)
+            items = items[:30]
+            self._write_json_list(self.search_history_file, items)
+        return items
+
+    def delete_search_history(self, entry_id: str = "") -> list[dict[str, Any]]:
+        with self._lock:
+            if not entry_id:
+                self._write_json_list(self.search_history_file, [])
+                return []
+            items = [x for x in self._read_json_list(self.search_history_file) if str(x.get("id") or "") != entry_id]
+            self._write_json_list(self.search_history_file, items)
+            return items
+
+    def upsert_movie_download(self, payload: dict[str, Any]) -> dict[str, Any]:
+        title = str(payload.get("title") or "").strip() or "未知下载任务"
+        dl_id = str(payload.get("id") or payload.get("gid") or hashlib.sha1(title.encode("utf-8")).hexdigest()[:12])
+        now = _utc_now()
+        item = {
+            "id": dl_id,
+            "title": title,
+            "original_title": str(payload.get("original_title") or ""),
+            "poster_url": str(payload.get("poster_url") or ""),
+            "year": str(payload.get("year") or ""),
+            "media_type": str(payload.get("media_type") or "movie"),
+            "category": str(payload.get("category") or "movie"),
+            "gid": str(payload.get("gid") or ""),
+            "info_hash": str(payload.get("info_hash") or "").upper(),
+            "save_dir": str(payload.get("save_dir") or ""),
+            "client": str(payload.get("client") or "aria2"),
+            "status": str(payload.get("status") or "downloading"),
+            "progress": float(payload.get("progress") or 0.0),
+            "speed_str": str(payload.get("speed_str") or "准备中"),
+            "size_done": str(payload.get("size_done") or "0 B"),
+            "size_total": str(payload.get("size_total") or ""),
+            "started_at": str(payload.get("started_at") or now),
+            "updated_at": now,
+        }
+        with self._lock:
+            items = self._read_json_list(self.downloads_file)
+            items = [x for x in items if str(x.get("id") or "") != dl_id and (not item["gid"] or str(x.get("gid") or "") != item["gid"])]
+            items.insert(0, item)
+            self._write_json_list(self.downloads_file, items[:40])
+        return item
+
+    def list_movie_downloads(self, *, exclude_jav: bool = False, hub_base_url: str = "") -> list[dict[str, Any]]:
+        with self._lock:
+            items = self._read_json_list(self.downloads_file)
+        if exclude_jav:
+            items = [x for x in items if str(x.get("category") or "").lower() != "jav"]
+        if not items:
+            return []
+
+        live_tasks: list[dict[str, Any]] = []
+        base = str(hub_base_url or "").strip().rstrip("/")
+        if base:
+            try:
+                import httpx  # noqa: PLC0415
+
+                with httpx.Client(timeout=1.5) as cli:
+                    r = cli.get(f"{base}/api/tasks")
+                    if r.status_code == 200:
+                        data = r.json()
+                        for bucket in ("active", "waiting", "stopped"):
+                            for t in data.get(bucket) or []:
+                                if isinstance(t, dict):
+                                    live_tasks.append(t)
+            except Exception:
+                pass
+
+        if live_tasks:
+            by_gid = {str(t.get("gid") or ""): t for t in live_tasks if t.get("gid")}
+            changed = False
+            for dl in items:
+                matched = by_gid.get(str(dl.get("gid") or ""))
+                if not matched and dl.get("title"):
+                    low_t = str(dl["title"]).lower()
+                    matched = next(
+                        (
+                            t
+                            for t in live_tasks
+                            if low_t[:10] in str(t.get("name") or "").lower()
+                            or str(t.get("name") or "").lower()[:10] in low_t
+                        ),
+                        None,
+                    )
+                if matched:
+                    st_raw = str(matched.get("status") or "").lower()
+                    new_status = (
+                        "completed"
+                        if st_raw == "complete"
+                        else ("paused" if st_raw == "paused" else ("error" if st_raw == "error" else "downloading"))
+                    )
+                    prog = float(matched.get("progress") or dl.get("progress") or 0.0)
+                    if (
+                        dl.get("progress") != prog
+                        or dl.get("status") != new_status
+                        or dl.get("speed_str") != matched.get("speed_str", "")
+                    ):
+                        dl["progress"] = prog
+                        dl["status"] = new_status
+                        dl["speed_str"] = str(matched.get("speed_str") or dl.get("speed_str") or "")
+                        dl["size_done"] = str(matched.get("size_done") or dl.get("size_done") or "")
+                        dl["size_total"] = str(matched.get("size_total") or dl.get("size_total") or "")
+                        dl["updated_at"] = _utc_now()
+                        changed = True
+            if changed:
+                with self._lock:
+                    full = self._read_json_list(self.downloads_file)
+                    upd_map = {str(x.get("id")): x for x in items}
+                    self._write_json_list(self.downloads_file, [upd_map.get(str(x.get("id")), x) for x in full])
+        return items
+
+    def remove_movie_download(self, dl_id: str = "") -> list[dict[str, Any]]:
+        with self._lock:
+            if not dl_id:
+                self._write_json_list(self.downloads_file, [])
+                return []
+            items = [x for x in self._read_json_list(self.downloads_file) if str(x.get("id") or "") != dl_id]
+            self._write_json_list(self.downloads_file, items)
+            return items

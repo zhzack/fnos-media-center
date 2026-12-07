@@ -116,6 +116,33 @@ class Run3dFromPhotoReq(BaseModel):
     title: str = ""
 
 
+class SearchHistoryReq(BaseModel):
+    query: str
+    search_type: str = "movie"
+    result_count: int = 0
+    meta: dict[str, Any] | None = None
+    results: list[dict[str, Any]] | None = None
+
+
+class MovieDownloadTrackReq(BaseModel):
+    id: str = ""
+    title: str
+    original_title: str = ""
+    poster_url: str = ""
+    year: str = ""
+    media_type: str = "movie"
+    category: str = "movie"
+    gid: str = ""
+    info_hash: str = ""
+    save_dir: str = ""
+    client: str = "aria2"
+    status: str = "downloading"
+    progress: float = 0.0
+    speed_str: str = "准备中"
+    size_done: str = "0 B"
+    size_total: str = ""
+
+
 def stream_file_with_range(file_path: Path, media_type: str, request: Request) -> Response:
     """Serve a media file with full HTTP 206 Range support for smooth seeking."""
     file_size = file_path.stat().st_size
@@ -291,6 +318,7 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
         dynamic_range: str = "",
         audio_spec: str = "",
         country: str = "",
+        collection: str = "",
         query: str = "",
         actor: str = "",
         only_watched: bool = False,
@@ -311,6 +339,7 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
             dynamic_range=dynamic_range,
             audio_spec=audio_spec,
             country=country,
+            collection=collection,
             query=query,
             actor=actor,
             only_watched=only_watched,
@@ -345,6 +374,40 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
         if p and p.is_file():
             return FileResponse(p, headers={"Cache-Control": "public, max-age=3600"})
         raise HTTPException(status_code=404, detail="暂无演员头像")
+
+    @app.get("/api/v1/movies/search-history")
+    def get_movie_search_history() -> dict[str, Any]:
+        return {"items": movie_store.list_search_history(exclude_jav=_hide_jav())}
+
+    @app.post("/api/v1/movies/search-history")
+    def save_movie_search_history(req: SearchHistoryReq) -> dict[str, Any]:
+        if _hide_jav() and str(req.search_type or "").lower() == "jav":
+            return {"items": movie_store.list_search_history(exclude_jav=True)}
+        items = movie_store.record_search_history(req.model_dump())
+        if _hide_jav():
+            items = [x for x in items if str(x.get("search_type") or "").lower() != "jav"]
+        return {"items": items}
+
+    @app.delete("/api/v1/movies/search-history")
+    def delete_movie_search_history(entry_id: str = "") -> dict[str, Any]:
+        return {"items": movie_store.delete_search_history(entry_id)}
+
+    @app.get("/api/v1/movies/downloads")
+    def get_movie_downloads() -> dict[str, Any]:
+        cfg = store.get_settings()
+        hub_url = str(cfg.get("media_hub_url") or os.environ.get("SPATIAL_MEDIA_HUB_URL", "") or "http://127.0.0.1:8090").strip()
+        return {"items": movie_store.list_movie_downloads(exclude_jav=_hide_jav(), hub_base_url=hub_url)}
+
+    @app.post("/api/v1/movies/downloads")
+    def track_movie_download(req: MovieDownloadTrackReq) -> dict[str, Any]:
+        if _hide_jav() and str(req.category or "").lower() == "jav":
+            raise HTTPException(status_code=403, detail="当前已开启隐藏 JAV 内容")
+        item = movie_store.upsert_movie_download(req.model_dump())
+        return {"ok": True, "item": item}
+
+    @app.delete("/api/v1/movies/downloads")
+    def remove_movie_download(dl_id: str = "") -> dict[str, Any]:
+        return {"items": movie_store.remove_movie_download(dl_id)}
 
     @app.get("/api/v1/movies/ignored")
     def list_ignored_movies() -> dict[str, Any]:

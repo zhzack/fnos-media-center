@@ -170,30 +170,46 @@ class MovieMetadataFetcher:
     def get_movie_info(query: str, session: requests.Session) -> Optional[Dict[str, Any]]:
         api_key = os.environ.get(TMDB_KEY_ENV, "").strip()
         if not api_key:
-            # 没有 key 不该把整个检索流程拖死：磁力搜索本身不依赖 TMDB，
-            # 只是拿不到中英双语检索词。提示清楚比抛异常好。
+            try:
+                cfg = config_manager.load_config()
+                api_key = str(cfg.get("search", {}).get("tmdb_api_key", "") or "").strip()
+            except Exception:
+                api_key = ""
+        if not api_key:
             print_msg(f"未配置 {TMDB_KEY_ENV}，跳过 TMDB 识别（export {TMDB_KEY_ENV}=... 后可用）", "yellow")
             return None
         clean_q = query.strip()
-        # 去除多余括号及后缀
-        clean_q = re.sub(r'[\(\[\{（【].*?[\)\]\}）】]', '', clean_q).strip()
-        url = "https://api.themoviedb.org/3/search/movie"
+        year_m = re.search(r"(?:^|[\s._(\[])((?:19|20)\d{2})(?:[\s._)\]]|$)", clean_q)
+        yr_hint = year_m.group(1) if year_m else ""
+        clean_q = re.sub(r'[\(\[\{（【].*?[\)\]\}）】]', ' ', clean_q)
+        if yr_hint:
+            clean_q = re.sub(rf'\b{yr_hint}\b', ' ', clean_q)
+        clean_q = " ".join(clean_q.split()).strip()
+        url = "https://api.themoviedb.org/3/search/multi"
         params = {
             "api_key": api_key,
-            "query": clean_q,
+            "query": clean_q or query.strip(),
             "language": "zh-CN"
         }
         try:
             resp = session.get(url, params=params, timeout=5)
             if resp.status_code == 200:
                 data = resp.json()
-                results = data.get("results", [])
+                results = [r for r in (data.get("results") or []) if r.get("media_type") in ("movie", "tv", None)]
                 if results:
-                    top = results[0]
+                    if yr_hint:
+                        exact_yr = [
+                            r for r in results
+                            if (r.get("release_date") or r.get("first_air_date") or "")[:4] == yr_hint
+                        ]
+                        top = exact_yr[0] if exact_yr else results[0]
+                    else:
+                        top = results[0]
+                    rdate = top.get("release_date") or top.get("first_air_date") or ""
                     return {
-                        "title": top.get("title", ""),
-                        "original_title": top.get("original_title", ""),
-                        "year": top.get("release_date", "")[:4],
+                        "title": top.get("title") or top.get("name") or "",
+                        "original_title": top.get("original_title") or top.get("original_name") or "",
+                        "year": rdate[:4],
                         "overview": top.get("overview", ""),
                         "rating": top.get("vote_average", 0.0)
                     }

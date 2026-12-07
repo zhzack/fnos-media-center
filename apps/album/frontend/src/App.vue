@@ -38,9 +38,22 @@ function syncTabState(tab: string) {
   try {
     localStorage.setItem(ACTIVE_TAB_KEY, tab);
   } catch {}
+  // Keep query params (e.g. ?movieId=42&play=1 or ?photoId=101) when staying on the same tab across F5 reload
+  if (tabFromHash() === tab && window.location.hash.startsWith(`#/${tab}`)) {
+    return;
+  }
   const hash = `#/${tab}`;
   if (window.location.hash !== hash) {
     window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${hash}`);
+  }
+}
+
+function setPhotoHash(photoId: number | null) {
+  const tab = activeTab.value;
+  if (tab !== 'photos' && tab !== 'videos') return;
+  const nextHash = photoId ? `#/${tab}?photoId=${photoId}` : `#/${tab}`;
+  if (window.location.hash !== nextHash) {
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${nextHash}`);
   }
 }
 
@@ -100,6 +113,18 @@ function handleOpenPhoto(photo: Photo, allPhotos: Photo[], index: number) {
   lightboxPhotos.value = allPhotos;
   lightboxIndex.value = index;
   lightboxVisible.value = true;
+  setPhotoHash(photo.photo_id);
+}
+
+function handleLightboxIndexChange(idx: number) {
+  lightboxIndex.value = idx;
+  const cur = lightboxPhotos.value[idx];
+  if (cur) setPhotoHash(cur.photo_id);
+}
+
+function handleCloseLightbox() {
+  lightboxVisible.value = false;
+  setPhotoHash(null);
 }
 </script>
 
@@ -168,8 +193,8 @@ function handleOpenPhoto(photo: Photo, allPhotos: Photo[], index: number) {
       :visible="lightboxVisible"
       :photos="lightboxPhotos"
       :current-index="lightboxIndex"
-      @close="lightboxVisible = false"
-      @update:current-index="lightboxIndex = $event"
+      @close="handleCloseLightbox"
+      @update:current-index="handleLightboxIndexChange"
       @deleted="refreshStats"
     />
 

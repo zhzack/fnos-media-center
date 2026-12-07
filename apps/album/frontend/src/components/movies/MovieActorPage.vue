@@ -16,6 +16,7 @@ const emit = defineEmits<{
   (e: 'open-movie', movie: MovieItem): void;
   (e: 'open-movie-id', movieId: number): void;
   (e: 'play-group', movies: MovieItem[]): void;
+  (e: 'download-started'): void;
 }>();
 
 const { showToast } = useToast();
@@ -50,6 +51,8 @@ const dlDir = ref((() => {
   }
 })());
 const pushingIdx = ref<number | null>(null);
+const smartBusyId = ref<number | null>(null);
+const searchHistory = ref<any[]>([]);
 
 const filteredRemoteWorks = computed(() => {
   const list = profile.value?.remote_works || [];
@@ -86,6 +89,13 @@ async function ensureHubPaths() {
   } catch {}
 }
 
+async function loadSearchHistory() {
+  try {
+    const res = await movieApi.getSearchHistory();
+    searchHistory.value = res.items || [];
+  } catch {}
+}
+
 function openWorkSearch(work: ActorRemoteWork) {
   dlWork.value = work;
   const qBase = work.title || work.original_title || '';
@@ -95,10 +105,11 @@ function openWorkSearch(work: ActorRemoteWork) {
   dlError.value = '';
   dlModalOpen.value = true;
   void ensureHubPaths();
+  void loadSearchHistory();
   void runHubSearch();
 }
 
-async function runHubSearch(overrideQuery?: string) {
+async function runHubSearch(overrideQuery?: string, allowAutoFallback = true) {
   const q = (overrideQuery !== undefined ? overrideQuery : dlQuery.value).trim();
   if (!q) return;
   dlQuery.value = q;
@@ -118,11 +129,136 @@ async function runHubSearch(overrideQuery?: string) {
     if (!res?.success) {
       throw new Error(res?.error || '检索失败');
     }
-    dlResults.value = res.results || [];
+    let found = res.results || [];
+    // 智能回退：中文片名无种源时，自动用原外文片名补搜一次
+    const orig = dlWork.value?.original_title?.trim() || '';
+    if (!found.length && allowAutoFallback && orig && orig.toLowerCase() !== q.toLowerCase()) {
+      const altQ = dlWork.value?.year ? `${orig} ${dlWork.value.year}` : orig;
+      const altRes = await hubApi.hubSearch({
+        query: altQ,
+        type: props.hideJav ? 'movie' : 'auto',
+        chinese: dlPreferChinese.value,
+        uncensored: false,
+        res: dlResFilter.value || null,
+        min_seeds: 1,
+        sort: 'smart',
+      });
+      if (altRes?.success && (altRes.results || []).length) {
+        found = altRes.results;
+        dlQuery.value = altQ;
+      }
+    }
+    dlResults.value = found;
+    if (found.length) {
+      movieApi
+        .saveSearchHistory({
+          query: dlQuery.value,
+          search_type: 'movie',
+          result_count: found.length,
+          meta: dlWork.value
+            ? {
+                title: dlWork.value.title,
+                original_title: dlWork.value.original_title,
+                year: dlWork.value.year,
+                poster_url: dlWork.value.poster_url,
+              }
+            : {},
+          results: found.slice(0, 12),
+        })
+        .then((h) => {
+          searchHistory.value = h.items || [];
+        })
+        .catch(() => {});
+    }
   } catch (err: any) {
     dlError.value = err?.message || '连接 8090 影视中枢失败，请确认下载服务已运行';
   } finally {
     dlLoading.value = false;
+  }
+}
+
+async function smartAutoDownload(work: ActorRemoteWork) {
+  smartBusyId.value = work.tmdb_id;
+  showToast(`⚡ 正在为「${work.title}」智能搜寻最佳高清片源...`, 'info', 2800);
+  try {
+    await ensureHubPaths();
+    const tries = [
+      work.year ? `${work.title} ${work.year}` : work.title,
+      work.original_title && work.original_title !== work.title
+        ? (work.year ? `${work.original_title} ${work.year}` : work.original_title)
+        : '',
+    ].filter(Boolean);
+
+    let best: any = null;
+    let usedQ = tries[0] || work.title;
+    let foundList: any[] = [];
+    for (const qTry of tries) {
+      const res = await hubApi.hubSearch({
+        query: qTry,
+        type: props.hideJav ? 'movie' : 'auto',
+        chinese: true,
+        uncensored: false,
+        min_seeds: 1,
+        sort: 'smart',
+      });
+      if (res?.success && (res.results || []).length) {
+        foundList = res.results;
+        best = foundList.find((x: any) => x.recommended) || foundList[0];
+        usedQ = qTry;
+        break;
+      }
+    }
+    if (!best) {
+      showToast(`未自动找到「${work.title}」的高健康度片源，为您打开手动检索面板`, 'warn', 3500);
+      openWorkSearch(work);
+      return;
+    }
+    void movieApi.saveSearchHistory({
+      query: usedQ,
+      search_type: 'movie',
+      result_count: foundList.length,
+      meta: { title: work.title, original_title: work.original_title, year: work.year, poster_url: work.poster_url },
+      results: foundList.slice(0, 12),
+    });
+
+    const dlRes = await hubApi.hubDownload({
+      magnet: best.magnet,
+      title: best.title,
+      dir: dlDir.value,
+      torrent_url: best.torrent_url || '',
+      code: best.code || '',
+      type: 'movie',
+      size: best.size || '',
+      seeders: best.seeders || 0,
+      resolution: best.resolution || '',
+      source: best.source || '',
+      hash: best.hash || '',
+      tags: best.tags || [],
+      record_history: true,
+    });
+    if (!dlRes?.success) throw new Error(dlRes?.error || '推送下载失败');
+    await movieApi.trackDownload({
+      title: work.title,
+      original_title: work.original_title || '',
+      poster_url: work.poster_url || '',
+      year: work.year || '',
+      media_type: work.media_type || 'movie',
+      category: work.media_type === 'tv' ? 'series' : 'movie',
+      gid: String(dlRes.gid || ''),
+      info_hash: String(best.hash || ''),
+      save_dir: dlDir.value || '',
+      client: 'aria2',
+      status: 'downloading',
+      progress: 0,
+      size_total: best.size || '',
+      speed_str: '已推入 Aria2',
+    });
+    emit('download-started');
+    showToast(`⚡ 已智能优选并开始下载「${work.title}」(${best.resolution || 'HD'} · ${best.size || ''})，可在影视墙实时查看安装进度`, 'ok', 4200);
+  } catch (err: any) {
+    showToast(`智能找源下载失败: ${err.message}`, 'error');
+  } finally {
+    smartBusyId.value = null;
   }
 }
 
@@ -150,7 +286,24 @@ async function pushToAria2(item: any, idx: number) {
       record_history: true,
     });
     if (!res?.success) throw new Error(res?.error || '推送 Aria2 失败');
-    showToast(`✅ 已推入 Aria2 下载：${item.title}`, 'ok', 3500);
+    await movieApi.trackDownload({
+      title: dlWork.value?.title || item.title,
+      original_title: dlWork.value?.original_title || '',
+      poster_url: dlWork.value?.poster_url || '',
+      year: dlWork.value?.year || '',
+      media_type: dlWork.value?.media_type || 'movie',
+      category: dlWork.value?.media_type === 'tv' ? 'series' : 'movie',
+      gid: String(res.gid || ''),
+      info_hash: String(item.hash || ''),
+      save_dir: dlDir.value || '',
+      client: 'aria2',
+      status: 'downloading',
+      progress: 0,
+      size_total: item.size || '',
+      speed_str: '已推入 Aria2',
+    });
+    emit('download-started');
+    showToast(`✅ 已推入 Aria2 下载并加入影视墙进度：${dlWork.value?.title || item.title}`, 'ok', 3500);
   } catch (err: any) {
     showToast(`推送 Aria2 失败: ${err.message}`, 'error');
   } finally {
@@ -168,7 +321,23 @@ async function pushToQb(item: any, idx: number) {
       savepath: dlDir.value || '',
     });
     if (!res?.success) throw new Error(res?.error || '推送 qBittorrent 失败');
-    showToast(`🟢 已推送至 qBittorrent：${item.title}`, 'ok', 3500);
+    await movieApi.trackDownload({
+      title: dlWork.value?.title || item.title,
+      original_title: dlWork.value?.original_title || '',
+      poster_url: dlWork.value?.poster_url || '',
+      year: dlWork.value?.year || '',
+      media_type: dlWork.value?.media_type || 'movie',
+      category: dlWork.value?.media_type === 'tv' ? 'series' : 'movie',
+      info_hash: String(item.hash || ''),
+      save_dir: dlDir.value || '',
+      client: 'qb',
+      status: 'downloading',
+      progress: 5,
+      size_total: item.size || '',
+      speed_str: 'qB 下载中',
+    });
+    emit('download-started');
+    showToast(`🟢 已推送至 qBittorrent 并加入影视墙进度：${dlWork.value?.title || item.title}`, 'ok', 3500);
   } catch (err: any) {
     showToast(`推送 qBittorrent 失败: ${err.message}`, 'error');
   } finally {
@@ -525,13 +694,23 @@ watch(
                 >
                   ▶ 观看
                 </button>
-                <button
-                  v-else
-                  class="primary btn-sm map-rw-btn"
-                  @click.stop="openWorkSearch(rw)"
-                >
-                  ⬇️ 搜片下载
-                </button>
+                <div v-else style="display: flex; gap: 4px;">
+                  <button
+                    class="primary btn-sm map-rw-btn"
+                    :disabled="smartBusyId === rw.tmdb_id"
+                    title="自动找最佳高清片源并推入下载"
+                    @click.stop="smartAutoDownload(rw)"
+                  >
+                    {{ smartBusyId === rw.tmdb_id ? '...' : '⚡ 智下' }}
+                  </button>
+                  <button
+                    class="btn-sm map-rw-btn"
+                    title="展开完整磁力列表自行挑选"
+                    @click.stop="openWorkSearch(rw)"
+                  >
+                    🔍 选源
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -591,6 +770,20 @@ watch(
           />
         </div>
 
+        <div v-if="searchHistory.length" class="map-dl-dirrow" style="gap: 6px;">
+          <span>🕒 最近检索记录：</span>
+          <button
+            v-for="h in searchHistory.slice(0, 6)"
+            :key="h.id"
+            class="btn-sm"
+            style="font-size: 11px; padding: 2px 8px;"
+            :title="`秒恢复「${h.query}」的 ${h.result_count} 条结果`"
+            @click="dlQuery = h.query; dlResults = h.results || []; dlError = ''"
+          >
+            {{ h.query }} ({{ h.result_count }})
+          </button>
+        </div>
+
         <div class="map-dl-results">
           <div v-if="dlLoading" class="map-dl-empty">⏳ 正在跨站检索高清片源（SolidTorrents / TPB / Nyaa / Jackett）...</div>
           <div v-else-if="dlError" class="map-dl-empty" style="color: #fca5a5;">⚠️ {{ dlError }}</div>
@@ -603,7 +796,10 @@ watch(
             class="map-dl-row"
           >
             <div class="map-dl-info">
-              <div class="map-dl-title">{{ item.title }}</div>
+              <div class="map-dl-title">
+                <span v-if="item.recommended || idx === 0" class="tag" style="background: rgba(16,185,129,0.22); color: #34d399; margin-right: 6px;">⚡ 智能优选</span>
+                {{ item.title }}
+              </div>
               <div class="map-dl-meta">
                 <span v-if="item.resolution && item.resolution !== 'Unknown'" class="tag">{{ item.resolution }}</span>
                 <span v-if="item.size" class="tag">{{ item.size }}</span>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue';
-import { api } from '../api/client';
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue';
+import { api, apiRequest } from '../api/client';
 import { useToast } from '../composables/useToast';
 import { useInfiniteScroll } from '../composables/useInfiniteScroll';
 import { formatDateLabel, formatDuration } from '../composables/useFormat';
@@ -108,7 +108,7 @@ function sourceKindIcon(kind?: string): string {
   return '🖼️';
 }
 
-async function loadBatch(reset = false) {
+async function loadBatch(reset = false, initialLimit?: number) {
   if (reset) {
     offset.value = 0;
     hasMore.value = false;
@@ -119,9 +119,10 @@ async function loadBatch(reset = false) {
 
   loading.value = true;
   try {
+    const reqLimit = reset && initialLimit ? Math.min(600, Math.max(limit.value, initialLimit)) : limit.value;
     const params: Record<string, string> = {
       offset: String(offset.value),
-      limit: String(limit.value),
+      limit: String(reqLimit),
       hide_paired_raw: String(hideRaw.value),
       only_live: String(onlyLive.value),
       only_with_3d: String(only3d.value),
@@ -141,6 +142,7 @@ async function loadBatch(reset = false) {
     } else {
       photos.value.push(...(res.photos || []));
     }
+    savePhotoBrowseState();
   } catch (err: any) {
     showToast('加载照片失败: ' + err.message, 'error');
   } finally {
@@ -148,17 +150,121 @@ async function loadBatch(reset = false) {
   }
 }
 
-onMounted(async () => {
+function photoStateStorageKey(): string {
+  return `spatial_album_photo_browse_${props.mediaTypePreset || 'all'}`;
+}
+
+function savePhotoBrowseState() {
+  try {
+    sessionStorage.setItem(
+      photoStateStorageKey(),
+      JSON.stringify({
+        albumId: albumId.value,
+        libraryId: libraryId.value,
+        yearMonth: yearMonth.value,
+        location: location.value,
+        query: query.value,
+        hideRaw: hideRaw.value,
+        onlyLive: onlyLive.value,
+        only3d: only3d.value,
+        cardSize: cardSize.value,
+        loadedCount: Math.max(limit.value, photos.value.length),
+        scrollY: Math.round(window.scrollY || 0),
+      })
+    );
+  } catch {}
+}
+
+let scrollSaveTimer: number | null = null;
+function onWindowScroll() {
+  if (scrollSaveTimer !== null) return;
+  scrollSaveTimer = window.setTimeout(() => {
+    scrollSaveTimer = null;
+    savePhotoBrowseState();
+  }, 180);
+}
+
+function readHashPhotoId(): number | null {
+  const hash = window.location.hash || '';
+  const qIdx = hash.indexOf('?');
+  if (qIdx < 0) return null;
+  const params = new URLSearchParams(hash.slice(qIdx + 1));
+  const raw = params.get('photoId');
+  const num = raw ? Number(raw) : NaN;
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+async function restoreFromStorageAndHash() {
+  let savedScrollY = 0;
+  let savedCount = limit.value;
+  try {
+    const raw = sessionStorage.getItem(photoStateStorageKey());
+    if (raw) {
+      const st = JSON.parse(raw);
+      if (st && typeof st === 'object') {
+        if (typeof st.albumId === 'string') albumId.value = st.albumId;
+        if (typeof st.libraryId === 'string') libraryId.value = st.libraryId;
+        if (typeof st.yearMonth === 'string') yearMonth.value = st.yearMonth;
+        if (typeof st.location === 'string') location.value = st.location;
+        if (typeof st.query === 'string') query.value = st.query;
+        if (typeof st.hideRaw === 'boolean') hideRaw.value = st.hideRaw;
+        if (typeof st.onlyLive === 'boolean') onlyLive.value = st.onlyLive;
+        if (typeof st.only3d === 'boolean') only3d.value = st.only3d;
+        if (typeof st.cardSize === 'number' && st.cardSize >= 130 && st.cardSize <= 260) cardSize.value = st.cardSize;
+        if (typeof st.loadedCount === 'number' && st.loadedCount > limit.value) savedCount = st.loadedCount;
+        if (typeof st.scrollY === 'number' && st.scrollY > 0) savedScrollY = st.scrollY;
+      }
+    }
+  } catch {}
+
   await refreshFilters();
-  await loadBatch(true);
+  await loadBatch(true, savedCount);
+
+  if (savedScrollY > 0) {
+    await nextTick();
+    window.scrollTo({ top: savedScrollY, behavior: 'instant' as ScrollBehavior });
+    window.setTimeout(() => {
+      window.scrollTo({ top: savedScrollY, behavior: 'instant' as ScrollBehavior });
+    }, 120);
+  }
+
+  const targetPhotoId = readHashPhotoId();
+  if (targetPhotoId) {
+    const idx = photos.value.findIndex((p) => p.photo_id === targetPhotoId);
+    if (idx >= 0) {
+      emit('open-photo', photos.value[idx], photos.value, idx);
+    } else {
+      try {
+        const res = await apiRequest<{ photo: Photo }>(`/api/v1/photos/${targetPhotoId}/detail`);
+        if (res?.photo) {
+          emit('open-photo', res.photo, [res.photo, ...photos.value], 0);
+        }
+      } catch {}
+    }
+  }
+}
+
+onMounted(async () => {
+  window.addEventListener('scroll', onWindowScroll, { passive: true });
+  window.addEventListener('beforeunload', savePhotoBrowseState);
+  await restoreFromStorageAndHash();
+});
+
+onUnmounted(() => {
+  savePhotoBrowseState();
+  window.removeEventListener('scroll', onWindowScroll);
+  window.removeEventListener('beforeunload', savePhotoBrowseState);
+  if (scrollSaveTimer !== null) {
+    clearTimeout(scrollSaveTimer);
+    scrollSaveTimer = null;
+  }
 });
 
 watch(
   () => props.mediaTypePreset,
   async (val) => {
     mediaType.value = val || 'all';
-    await refreshFilters();
-    await loadBatch(true);
+    await restoreFromStorageAndHash();
   }
 );
 

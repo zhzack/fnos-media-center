@@ -17,6 +17,7 @@ const props = defineProps<{
   dynamicRange: string;
   audioSpec: string;
   country: string;
+  collection?: string;
   query: string;
   onlyWatched: boolean;
   onlyLiked?: boolean;
@@ -25,6 +26,7 @@ const props = defineProps<{
   genres: string[];
   years: string[];
   countries?: string[];
+  collections?: string[];
   playlistCount: number;
   hideJav?: boolean;
   sidebarActive?: boolean;
@@ -45,6 +47,7 @@ const emit = defineEmits<{
   (e: 'update:dynamicRange', val: string): void;
   (e: 'update:audioSpec', val: string): void;
   (e: 'update:country', val: string): void;
+  (e: 'update:collection', val: string): void;
   (e: 'update:query', val: string): void;
   (e: 'toggle-watched'): void;
   (e: 'toggle-liked'): void;
@@ -134,6 +137,7 @@ const activeFilterCount = computed(() => {
   if (props.dynamicRange) count += 1;
   if (props.audioSpec) count += 1;
   if (props.country) count += 1;
+  if (props.collection) count += 1;
   if (props.scrapeStatus !== 'all') count += 1;
   if (props.watchState !== 'all') count += 1;
   if (props.onlyLiked) count += 1;
@@ -218,6 +222,7 @@ const currentHeading = computed(() => {
           @change="emit('update:groupBy', ($event.target as HTMLSelectElement).value)"
         >
           <option value="none">📑 平铺展示</option>
+          <option value="collection">📚 按系列合集分组</option>
           <option value="actor">👤 按演员分组</option>
           <option value="category">🎬 按类别分组</option>
           <option value="genre">🎭 按类型分组</option>
@@ -292,6 +297,28 @@ const currentHeading = computed(() => {
             @click="emit('update:genre', genre === g ? '' : g); emit('filter-change')"
           >
             {{ g }}
+          </button>
+        </div>
+      </div>
+
+      <div v-if="collections && collections.length" class="mw-f-row">
+        <span class="mw-f-label">系列合集</span>
+        <div class="mw-f-chips">
+          <button
+            class="mw-f-chip"
+            :class="{ active: !collection }"
+            @click="emit('update:collection', ''); emit('filter-change')"
+          >
+            全部
+          </button>
+          <button
+            v-for="col in collections"
+            :key="col"
+            class="mw-f-chip"
+            :class="{ active: collection === col }"
+            @click="emit('update:collection', collection === col ? '' : col); emit('filter-change')"
+          >
+            📚 {{ col }}
           </button>
         </div>
       </div>

@@ -318,6 +318,9 @@ class TmdbClient:
                     "poster_url": f"{TMDB_IMAGE_BASE_POSTER}{sp}" if sp else "",
                 })
 
+        coll = det.get("belongs_to_collection")
+        collection_name = str(coll.get("name") or "").strip() if isinstance(coll, dict) else ""
+
         return {
             **cand,
             "title": (det.get("title") or det.get("name") or cand.get("title") or "").strip(),
@@ -330,6 +333,7 @@ class TmdbClient:
             "directors": directors,
             "actors": actors,
             "country": ", ".join(countries),
+            "collection_name": collection_name,
             "tmdb_seasons": tmdb_seasons,
             "poster_url": f"{TMDB_IMAGE_BASE_POSTER}{poster_p}" if poster_p else cand.get("poster_url", ""),
             "fanart_url": f"{TMDB_IMAGE_BASE_ORIGINAL}{back_p}" if back_p else cand.get("fanart_url", ""),

@@ -1081,6 +1081,7 @@ def apply_candidate_to_folder(
         "plot": meta.get("overview", ""),
         "genres": meta.get("genres", []),
         "country": meta.get("country", ""),
+        "collection_name": meta.get("collection_name", ""),
         "director": ", ".join(meta.get("directors", [])),
         "actors": meta.get("actors", []),
         "poster_path": str(poster_file) if poster_file.is_file() else "",

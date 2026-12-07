@@ -4,7 +4,7 @@ import { movieApi } from '../api/movieApi';
 import { useInfiniteScroll } from '../composables/useInfiniteScroll';
 import { useSettings } from '../composables/useSettings';
 import { useToast } from '../composables/useToast';
-import type { MovieCandidate, MovieItem, MovieLibrary, PlaylistItem } from '../types';
+import type { MovieCandidate, MovieDownloadItem, MovieItem, MovieLibrary, PlaylistItem } from '../types';
 import ProVideoPlayer from './ProVideoPlayer.vue';
 import ContinueWatchingStrip from './movies/ContinueWatchingStrip.vue';
 import MovieActorPage from './movies/MovieActorPage.vue';
@@ -31,6 +31,8 @@ const continueList = ref<MovieItem[]>([]);
 const genres = ref<string[]>([]);
 const years = ref<string[]>([]);
 const countries = ref<string[]>([]);
+const collections = ref<string[]>([]);
+const downloadingItems = ref<MovieDownloadItem[]>([]);
 const categoryCounts = ref<Record<string, number>>({});
 const totalAll = ref(0);
 const totalFiltered = ref(0);
@@ -89,6 +91,7 @@ const resolution = ref('');
 const dynamicRange = ref('');
 const audioSpec = ref('');
 const country = ref('');
+const collection = ref('');
 const query = ref('');
 const onlyWatched = ref(false);
 const onlyLiked = ref(false);
@@ -314,7 +317,7 @@ watch(groupBy, (val) => {
   }
 });
 
-async function loadMovies(reset = false) {
+async function loadMovies(reset = false, initialLimit?: number) {
   if (reset) {
     offset.value = 0;
     hasMore.value = false;
@@ -323,6 +326,8 @@ async function loadMovies(reset = false) {
   }
   loading.value = true;
   try {
+    const baseLim = groupBy.value !== 'none' && offset.value === 0 ? 120 : 40;
+    const reqLim = reset && initialLimit ? Math.min(120, Math.max(baseLim, initialLimit)) : baseLim;
     const res = await movieApi.getMovies({
       library_id: libraryId.value,
       category: category.value,
@@ -336,11 +341,12 @@ async function loadMovies(reset = false) {
       dynamic_range: dynamicRange.value,
       audio_spec: audioSpec.value,
       country: country.value,
+      collection: collection.value,
       query: query.value,
       only_watched: String(onlyWatched.value),
       only_liked: String(onlyLiked.value),
       offset: String(offset.value),
-      limit: groupBy.value !== 'none' && offset.value === 0 ? '120' : '40',
+      limit: String(reqLim),
     });
     const list = res.movies || [];
     if (reset) {
@@ -349,6 +355,7 @@ async function loadMovies(reset = false) {
       genres.value = res.genres || [];
       years.value = res.years || [];
       countries.value = res.countries || [];
+      collections.value = res.collections || [];
       categoryCounts.value = res.category_counts || {};
       totalAll.value = res.total_all ?? res.total ?? 0;
       totalFiltered.value = res.total ?? list.length;
@@ -358,6 +365,7 @@ async function loadMovies(reset = false) {
     }
     hasMore.value = Boolean(res.has_more);
     offset.value = res.next_offset ?? movies.value.length;
+    saveMoviesBrowseState();
   } catch (err: any) {
     showToast('加载影视墙失败: ' + err.message, 'error');
   } finally {
@@ -486,24 +494,51 @@ async function handleDeleteMovieLib(lid: string) {
   await loadMovies(true);
 }
 
-function openMovie(m: MovieItem, autoplay = false) {
+function openMovie(m: MovieItem, autoplay = false, explicitEpIdx?: number) {
   if (!activeMovie.value) {
     browseScrollY.value = window.scrollY;
+    saveMoviesBrowseState();
   }
   activeMovie.value = m;
   activeActor.value = '';
   actorMovies.value = [];
+  const videos = m.videos || [];
   const wPath = m.watch?.video_path || '';
-  const epIdx = Math.max(0, (m.videos || []).findIndex((v) => v.path === wPath));
+  const foundIdx = wPath ? videos.findIndex((v) => v.path === wPath) : -1;
+  let epIdx = 0;
+  let resumePos = 0;
+
+  if (explicitEpIdx !== undefined && explicitEpIdx >= 0 && explicitEpIdx < videos.length) {
+    epIdx = explicitEpIdx;
+    if (foundIdx === epIdx && (m.watch?.position_sec || 0) > 5 && !m.watch?.completed) {
+      resumePos = m.watch.position_sec;
+    }
+  } else if (foundIdx >= 0) {
+    if (!m.watch?.completed && (m.watch?.position_sec || 0) > 5) {
+      epIdx = foundIdx;
+      resumePos = m.watch.position_sec;
+    } else if (m.watch?.completed && foundIdx + 1 < videos.length) {
+      epIdx = foundIdx + 1;
+      resumePos = 0;
+    } else {
+      epIdx = !m.watch?.completed ? foundIdx : 0;
+      resumePos = 0;
+    }
+  }
+
   activeEpIdx.value = epIdx;
-  const resumePos = m.watch?.position_sec > 5 && !m.watch?.completed ? m.watch.position_sec : 0;
   initialSeekTime.value = resumePos;
   curPlayerTime.value = resumePos;
   curPlayerDur.value = m.watch?.duration_sec || 0;
   isPlaying.value = autoplay;
   showPlayerPlaylist.value = true;
   if (autoplay) startProgressTicker();
+  syncMoviesHash();
   void nextTick(() => window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior }));
+}
+
+function playMovieDirectly(m: MovieItem) {
+  openMovie(m, true);
 }
 
 async function openMovieById(movieId: number) {
@@ -1118,6 +1153,7 @@ function selectAllSidebar() {
   actorReturnMovie.value = null;
   libraryId.value = 'all';
   category.value = '';
+  collection.value = '';
   onlyWatched.value = false;
   onlyLiked.value = false;
   watchState.value = 'all';
@@ -1135,6 +1171,7 @@ function resetFilters() {
   dynamicRange.value = '';
   audioSpec.value = '';
   country.value = '';
+  collection.value = '';
   query.value = '';
   onlyWatched.value = false;
   onlyLiked.value = false;
@@ -1376,21 +1413,222 @@ async function handleDeleteMovie(m: MovieItem, deleteFiles: boolean) {
   }
 }
 
+const MOVIES_BROWSE_STATE_KEY = 'spatial_album_movies_browse_state';
+let dlPollTimer: number | null = null;
+let movieScrollTimer: number | null = null;
+let hashSyncReady = false;
+
+function saveMoviesBrowseState() {
+  if (activeMovie.value || activeActorPage.value) return;
+  try {
+    sessionStorage.setItem(
+      MOVIES_BROWSE_STATE_KEY,
+      JSON.stringify({
+        libraryId: libraryId.value,
+        category: category.value,
+        collection: collection.value,
+        scrapeStatus: scrapeStatus.value,
+        watchState: watchState.value,
+        sortBy: sortBy.value,
+        genre: genre.value,
+        year: year.value,
+        decade: decade.value,
+        resolution: resolution.value,
+        dynamicRange: dynamicRange.value,
+        audioSpec: audioSpec.value,
+        country: country.value,
+        query: query.value,
+        onlyWatched: onlyWatched.value,
+        onlyLiked: onlyLiked.value,
+        loadedCount: Math.max(40, movies.value.length),
+        scrollY: Math.round(window.scrollY || 0),
+      })
+    );
+  } catch {}
+}
+
+function onMoviesWindowScroll() {
+  if (activeMovie.value || activeActorPage.value) return;
+  if (movieScrollTimer !== null) return;
+  movieScrollTimer = window.setTimeout(() => {
+    movieScrollTimer = null;
+    saveMoviesBrowseState();
+  }, 180);
+}
+
+function syncMoviesHash() {
+  if (!hashSyncReady) return;
+  const curHash = window.location.hash || '';
+  if (curHash && !curHash.startsWith('#/movies')) return;
+  const params = new URLSearchParams();
+  if (activeMovie.value) {
+    params.set('movieId', String(activeMovie.value.movie_id));
+    if (isPlaying.value) {
+      params.set('play', '1');
+      if (activeEpIdx.value > 0) params.set('ep', String(activeEpIdx.value));
+    }
+  } else if (activeActorPage.value) {
+    params.set('actor', activeActorPage.value);
+  }
+  const qs = params.toString();
+  const nextHash = qs ? `#/movies?${qs}` : '#/movies';
+  if (window.location.hash !== nextHash) {
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${nextHash}`);
+  }
+}
+
+watch([activeMovie, isPlaying, activeEpIdx, activeActorPage], () => {
+  syncMoviesHash();
+});
+
+function stopDownloadPolling() {
+  if (dlPollTimer !== null) {
+    clearInterval(dlPollTimer);
+    dlPollTimer = null;
+  }
+}
+
+async function loadDownloads() {
+  try {
+    const prevDownloading = new Set(
+      downloadingItems.value.filter((d) => d.status === 'downloading').map((d) => d.id)
+    );
+    const res = await movieApi.getDownloads();
+    const list = res.items || [];
+    downloadingItems.value = list;
+
+    const newlyCompleted = list.filter((d) => d.status === 'completed' && prevDownloading.has(d.id));
+    if (newlyCompleted.length) {
+      showToast(`✅「${newlyCompleted[0].title}」已下载完成，正在扫描入库...`, 'ok', 4000);
+      void handleRescanDownloads();
+    }
+
+    const hasActive = list.some((d) => d.status === 'downloading');
+    if (hasActive && dlPollTimer === null) {
+      dlPollTimer = window.setInterval(() => {
+        void loadDownloads();
+      }, 4000);
+    } else if (!hasActive) {
+      stopDownloadPolling();
+    }
+  } catch {}
+}
+
+async function handleRemoveDownload(dlId: string) {
+  try {
+    const res = await movieApi.removeDownload(dlId);
+    downloadingItems.value = res.items || [];
+  } catch {}
+}
+
+async function handleRescanDownloads() {
+  try {
+    await movieApi.rescanMovies(undefined, false);
+    await loadLibraries();
+    await loadMovies(true);
+    // Drop completed cards that are now scanned into library
+    const completed = downloadingItems.value.filter((d) => d.status === 'completed');
+    for (const c of completed) {
+      await movieApi.removeDownload(c.id);
+    }
+    await loadDownloads();
+  } catch {}
+}
+
+async function restoreRouteFromHash(): Promise<boolean> {
+  const hash = window.location.hash || '';
+  const qIdx = hash.indexOf('?');
+  if (qIdx < 0) return false;
+  const params = new URLSearchParams(hash.slice(qIdx + 1));
+  const movieIdNum = Number(params.get('movieId') || '');
+  const playFlag = params.get('play') === '1';
+  const epRaw = params.get('ep');
+  const epNum = epRaw !== null && epRaw !== '' && Number.isFinite(Number(epRaw)) ? Number(epRaw) : undefined;
+  const actorParam = (params.get('actor') || '').trim();
+
+  if (Number.isFinite(movieIdNum) && movieIdNum > 0) {
+    try {
+      const detail = await movieApi.getMovie(movieIdNum);
+      if (detail?.movie) {
+        openMovie(detail.movie, playFlag, epNum);
+        return true;
+      }
+    } catch {}
+  } else if (actorParam) {
+    activeActorPage.value = actorParam;
+    return true;
+  }
+  return false;
+}
+
 onMounted(async () => {
   window.addEventListener('keydown', onPlaylistKeyDown);
+  window.addEventListener('scroll', onMoviesWindowScroll, { passive: true });
+  window.addEventListener('beforeunload', saveMoviesBrowseState);
   document.addEventListener('fullscreenchange', onFullscreenChange);
   document.addEventListener('webkitfullscreenchange', onFullscreenChange);
   window.addEventListener('mousemove', onPlayerStageMouseMove, { capture: true, passive: true });
   window.addEventListener('pointerdown', onStagePointerDown, { capture: true, passive: true });
   window.addEventListener('pointerup', onStagePointerUp, { capture: true, passive: true });
   window.addEventListener('pointercancel', onStagePointerUp, { capture: true, passive: true });
-  await Promise.all([loadLibraries(), loadPlaylist()]);
-  await loadMovies(true);
+
+  await Promise.all([loadLibraries(), loadPlaylist(), loadDownloads()]);
+
+  const restoredDirect = await restoreRouteFromHash();
+  let savedScrollY = 0;
+  let savedCount = 40;
+  if (!restoredDirect) {
+    try {
+      const raw = sessionStorage.getItem(MOVIES_BROWSE_STATE_KEY);
+      if (raw) {
+        const st = JSON.parse(raw);
+        if (st && typeof st === 'object') {
+          if (typeof st.libraryId === 'string') libraryId.value = st.libraryId;
+          if (typeof st.category === 'string') category.value = st.category;
+          if (typeof st.collection === 'string') collection.value = st.collection;
+          if (typeof st.scrapeStatus === 'string') scrapeStatus.value = st.scrapeStatus;
+          if (typeof st.watchState === 'string') watchState.value = st.watchState;
+          if (typeof st.sortBy === 'string') sortBy.value = st.sortBy;
+          if (typeof st.genre === 'string') genre.value = st.genre;
+          if (typeof st.year === 'string') year.value = st.year;
+          if (typeof st.decade === 'string') decade.value = st.decade;
+          if (typeof st.resolution === 'string') resolution.value = st.resolution;
+          if (typeof st.dynamicRange === 'string') dynamicRange.value = st.dynamicRange;
+          if (typeof st.audioSpec === 'string') audioSpec.value = st.audioSpec;
+          if (typeof st.country === 'string') country.value = st.country;
+          if (typeof st.query === 'string') query.value = st.query;
+          if (typeof st.onlyWatched === 'boolean') onlyWatched.value = st.onlyWatched;
+          if (typeof st.onlyLiked === 'boolean') onlyLiked.value = st.onlyLiked;
+          if (typeof st.loadedCount === 'number' && st.loadedCount > 40) savedCount = st.loadedCount;
+          if (typeof st.scrollY === 'number' && st.scrollY > 0) savedScrollY = st.scrollY;
+        }
+      }
+    } catch {}
+  }
+
+  hashSyncReady = true;
+  await loadMovies(true, savedCount);
   await loadHistory();
+
+  if (!restoredDirect && savedScrollY > 0) {
+    await nextTick();
+    window.scrollTo({ top: savedScrollY, behavior: 'instant' as ScrollBehavior });
+    window.setTimeout(() => {
+      window.scrollTo({ top: savedScrollY, behavior: 'instant' as ScrollBehavior });
+    }, 100);
+  }
 });
 
 onUnmounted(() => {
+  saveMoviesBrowseState();
+  stopDownloadPolling();
+  if (movieScrollTimer !== null) {
+    clearTimeout(movieScrollTimer);
+    movieScrollTimer = null;
+  }
   window.removeEventListener('keydown', onPlaylistKeyDown);
+  window.removeEventListener('scroll', onMoviesWindowScroll);
+  window.removeEventListener('beforeunload', saveMoviesBrowseState);
   document.removeEventListener('fullscreenchange', onFullscreenChange);
   document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
   window.removeEventListener('mousemove', onPlayerStageMouseMove, { capture: true } as any);
@@ -1438,6 +1676,7 @@ onUnmounted(() => {
           @open-movie="openMovie($event, false)"
           @open-movie-id="openMovieById"
           @play-group="playGroupMovies"
+          @download-started="loadDownloads"
         />
 
         <template v-else>
@@ -1455,6 +1694,7 @@ onUnmounted(() => {
             v-model:dynamic-range="dynamicRange"
             v-model:audio-spec="audioSpec"
             v-model:country="country"
+            v-model:collection="collection"
             v-model:query="query"
             :only-watched="onlyWatched"
             :only-liked="onlyLiked"
@@ -1463,6 +1703,7 @@ onUnmounted(() => {
             :genres="genres"
             :years="years"
             :countries="countries"
+            :collections="collections"
             :playlist-count="playlist.length"
             :hide-jav="appSettings.hide_jav"
             :sidebar-active="true"
@@ -1497,6 +1738,7 @@ onUnmounted(() => {
 
           <MovieCardGrid
             :movies="movies"
+            :downloads="downloadingItems"
             :libraries="libraries"
             :group-by="groupBy"
             :loading="loading"
@@ -1505,7 +1747,10 @@ onUnmounted(() => {
             :poster-bump="posterBump"
             :hide-jav="appSettings.hide_jav"
             @open-movie="openMovie($event, false)"
+            @play-movie="playMovieDirectly"
             @open-actor="openActorPage($event, null)"
+            @remove-download="handleRemoveDownload"
+            @rescan-downloads="handleRescanDownloads"
             @toggle-like="handleSetMarks($event, { liked: !$event.liked })"
             @toggle-watched="handleSetMarks($event, { watched: !($event.watched || $event.watch?.completed) })"
             @auto-scrape="handleAutoScrape"
