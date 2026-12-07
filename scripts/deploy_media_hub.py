@@ -321,14 +321,22 @@ def verify_runtime() -> None:
 
     code, body = http_post(f"{base}/api/parse_codes", {"text": "部署验收 SSIS-123"})
     data = json.loads(body) if body else {}
-    if code != 200 or data.get("codes") != ["SSIS-123"]:
+    if code == 200 and data.get("codes") == ["SSIS-123"]:
+        log("verify", "/api/parse_codes → ['SSIS-123']（共享包与部署布局都对）")
+    elif code == 200 and data.get("success") is False and "隐藏 JAV" in str(data.get("error", "")):
+        log("verify", "/api/parse_codes → hide_jav 隐私隔离已生效（200 拦截正常）")
+    else:
         fail(f"/api/parse_codes 不符合预期：HTTP {code} {body[:200]!r}（多半是 media_core 没同步到）")
-    log("verify", "/api/parse_codes → ['SSIS-123']（共享包与部署布局都对）")
 
     code, body = http_get(f"{base}/api/paths")
     if code != 200 or not json.loads(body).get("success"):
         fail(f"/api/paths 异常：HTTP {code} {body[:200]!r}")
     log("verify", "/api/paths 200")
+
+    code, body = http_get(f"{base}/api/qb_tasks")
+    if code != 200 or not json.loads(body).get("success"):
+        fail(f"/api/qb_tasks 异常：HTTP {code} {body[:200]!r}")
+    log("verify", "/api/qb_tasks 200")
 
 
 def rollback() -> None:

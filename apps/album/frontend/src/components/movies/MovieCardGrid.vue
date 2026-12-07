@@ -290,113 +290,120 @@ function cardSubtitle(m: MovieItem): string {
           :key="`${sec.key}-${m.movie_id}`"
           class="poster-card"
         >
-          <a
-            :href="detailHref(m)"
-            class="poster-card-anchor"
-            @click="onDetailLinkClick($event, m)"
-          >
-            <div class="poster-wrap">
+          <div class="poster-wrap">
+            <!-- 封面详情链接（独立 <a>，不嵌套其他链接，支持中键/Ctrl/右键新标签页） -->
+            <a
+              :href="detailHref(m)"
+              class="poster-cover-link"
+              :title="`查看「${m.title}」详情（中键/Ctrl 可新标签页打开）`"
+              @click="onDetailLinkClick($event, m)"
+            >
               <img :src="withPosterBust(m.poster_url, m.movie_id, posterBump)" loading="lazy" />
+            </a>
 
-              <!-- 中央悬浮快捷播放按钮（直接播放，支持中键/Ctrl新标签页播放） -->
-              <a
-                :href="playHref(m)"
-                class="poster-play-fab"
-                :title="
-                  m.watch?.position_sec > 5 && !m.watch?.completed
-                    ? '继续上次播放（中键/Ctrl 可在新标签页播放）'
-                    : '直接播放（剧集默认从头播 / 中键可新标签页播放）'
-                "
-                @click="onPlayLinkClick($event, m)"
-              >
-                <span class="poster-play-tri">▶</span>
-              </a>
+            <!-- 中央悬浮快捷播放按钮（直接播放，支持中键/Ctrl新标签页播放） -->
+            <a
+              :href="playHref(m)"
+              class="poster-play-fab"
+              :title="
+                m.watch?.position_sec > 5 && !m.watch?.completed
+                  ? '继续上次播放（中键/Ctrl 可在新标签页播放）'
+                  : '直接播放（剧集默认从头播 / 中键可新标签页播放）'
+              "
+              @click="onPlayLinkClick($event, m)"
+            >
+              <span class="poster-play-tri">▶</span>
+            </a>
 
-              <div class="badges-tl">
-                <span v-if="m.rating > 0" class="tag tag-rating">{{ m.rating.toFixed(1) }}</span>
-                <span v-else class="tag">{{ categoryLabel(m.category) }}</span>
-                <span v-if="m.user_rating && m.user_rating > 0" class="tag" style="background: rgba(56,189,248,0.92); color: var(--ui-bg);">我 {{ m.user_rating }}</span>
-              </div>
-              <div class="badges-tr">
-                <span v-if="m.liked" class="tag" style="background: rgba(239,68,68,0.92); color: #fff;">♥</span>
-                <span v-if="m.watched || m.watch?.completed" class="tag" style="background: rgba(16,185,129,0.9); color: #fff;">✓</span>
-                <span v-if="!m.has_nfo" class="tag" style="background: rgba(245,158,11,0.92); color: var(--ui-bg);">待刮削</span>
-              </div>
-              <div v-if="resPillLabel(m)" class="badge-res-br">
-                {{ resPillLabel(m) }}
-              </div>
-
-              <!-- 悬停浮现卡片操作 -->
-              <div class="poster-hover-actions" @click.stop.prevent>
-                <a
-                  :href="detailHref(m)"
-                  target="_blank"
-                  rel="noopener"
-                  class="card-mini-btn card-mini-link"
-                  title="在新标签页打开详情"
-                  @click.stop
-                >
-                  ↗
-                </a>
-                <button
-                  class="card-mini-btn"
-                  :title="m.liked ? '取消喜欢' : '标记喜欢'"
-                  @click="emit('toggle-like', m)"
-                >
-                  {{ m.liked ? '❤️' : '🤍' }}
-                </button>
-                <button
-                  class="card-mini-btn"
-                  :title="m.watched || m.watch?.completed ? '标记未看' : '标记已看'"
-                  @click="emit('toggle-watched', m)"
-                >
-                  {{ m.watched || m.watch?.completed ? '✅' : '👁️' }}
-                </button>
-                <button
-                  class="card-mini-btn"
-                  :disabled="scrapingId === m.movie_id"
-                  :title="m.has_nfo ? '单部重新自动刮削' : '单部立即自动刮削'"
-                  @click="emit('auto-scrape', m)"
-                >
-                  {{ scrapingId === m.movie_id ? '...' : '✨' }}
-                </button>
-                <button
-                  class="card-mini-btn"
-                  title="加入待播清单"
-                  @click="emit('enqueue', m)"
-                >
-                  ➕
-                </button>
-                <button
-                  v-if="!hideJav && m.category === 'jav'"
-                  class="card-mini-btn"
-                  :disabled="organizingId === m.movie_id"
-                  title="整理归档该 JAV 影片并生成双封面/NFO"
-                  @click="emit('organize-jav', m)"
-                >
-                  📦
-                </button>
-                <button
-                  class="card-mini-btn"
-                  title="从网络手动搜索并匹配该作品"
-                  @click="emit('manual-match', m)"
-                >
-                  🔍
-                </button>
-                <button
-                  class="card-mini-btn card-mini-danger"
-                  title="移出影视墙（保留磁盘文件，重扫不会再恢复）"
-                  @click="emit('delete-movie', m)"
-                >
-                  🗑️
-                </button>
-              </div>
-
-              <div v-if="m.watch?.percent > 0" class="poster-progress">
-                <span :style="{ width: `${m.watch.percent}%` }"></span>
-              </div>
+            <div class="badges-tl">
+              <span v-if="m.rating > 0" class="tag tag-rating">{{ m.rating.toFixed(1) }}</span>
+              <span v-else class="tag">{{ categoryLabel(m.category) }}</span>
+              <span v-if="m.user_rating && m.user_rating > 0" class="tag" style="background: rgba(56,189,248,0.92); color: var(--ui-bg);">我 {{ m.user_rating }}</span>
+            </div>
+            <div class="badges-tr">
+              <span v-if="m.liked" class="tag" style="background: rgba(239,68,68,0.92); color: #fff;">♥</span>
+              <span v-if="m.watched || m.watch?.completed" class="tag" style="background: rgba(16,185,129,0.9); color: #fff;">✓</span>
+              <span v-if="!m.has_nfo" class="tag" style="background: rgba(245,158,11,0.92); color: var(--ui-bg);">待刮削</span>
+            </div>
+            <div v-if="resPillLabel(m)" class="badge-res-br">
+              {{ resPillLabel(m) }}
             </div>
 
+            <!-- 悬停浮现卡片操作 -->
+            <div class="poster-hover-actions" @click.stop>
+              <a
+                :href="detailHref(m)"
+                target="_blank"
+                rel="noopener"
+                class="card-mini-btn card-mini-link"
+                title="在新标签页打开详情"
+              >
+                ↗
+              </a>
+              <button
+                class="card-mini-btn"
+                :title="m.liked ? '取消喜欢' : '标记喜欢'"
+                @click="emit('toggle-like', m)"
+              >
+                {{ m.liked ? '❤️' : '🤍' }}
+              </button>
+              <button
+                class="card-mini-btn"
+                :title="m.watched || m.watch?.completed ? '标记未看' : '标记已看'"
+                @click="emit('toggle-watched', m)"
+              >
+                {{ m.watched || m.watch?.completed ? '✅' : '👁️' }}
+              </button>
+              <button
+                class="card-mini-btn"
+                :disabled="scrapingId === m.movie_id"
+                :title="m.has_nfo ? '单部重新自动刮削' : '单部立即自动刮削'"
+                @click="emit('auto-scrape', m)"
+              >
+                {{ scrapingId === m.movie_id ? '...' : '✨' }}
+              </button>
+              <button
+                class="card-mini-btn"
+                title="加入待播清单"
+                @click="emit('enqueue', m)"
+              >
+                ➕
+              </button>
+              <button
+                v-if="!hideJav && m.category === 'jav'"
+                class="card-mini-btn"
+                :disabled="organizingId === m.movie_id"
+                title="整理归档该 JAV 影片并生成双封面/NFO"
+                @click="emit('organize-jav', m)"
+              >
+                📦
+              </button>
+              <button
+                class="card-mini-btn"
+                title="从网络手动搜索并匹配该作品"
+                @click="emit('manual-match', m)"
+              >
+                🔍
+              </button>
+              <button
+                class="card-mini-btn card-mini-danger"
+                title="移出影视墙（保留磁盘文件，重扫不会再恢复）"
+                @click="emit('delete-movie', m)"
+              >
+                🗑️
+              </button>
+            </div>
+
+            <div v-if="m.watch?.percent > 0" class="poster-progress">
+              <span :style="{ width: `${m.watch.percent}%` }"></span>
+            </div>
+          </div>
+
+          <a
+            :href="detailHref(m)"
+            class="poster-footer-link"
+            @click="onDetailLinkClick($event, m)"
+          >
             <div class="poster-title" :title="m.title">{{ m.title }}</div>
             <div class="poster-sub">{{ cardSubtitle(m) }}</div>
           </a>
@@ -505,7 +512,15 @@ function cardSubtitle(m: MovieItem): string {
   opacity: 0;
 }
 
-.poster-card-anchor {
+.poster-cover-link {
+  display: block;
+  width: 100%;
+  height: 100%;
+  color: inherit;
+  text-decoration: none;
+}
+
+.poster-footer-link {
   display: block;
   color: inherit;
   text-decoration: none;

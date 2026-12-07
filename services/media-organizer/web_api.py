@@ -106,6 +106,10 @@ def create_app() -> FastAPI:
     def api_tasks() -> Dict[str, Any]:
         return h.get_tasks()
 
+    @app.get("/api/qb_tasks")
+    def api_qb_tasks() -> Dict[str, Any]:
+        return h.get_qb_tasks()
+
     @app.get("/api/history")
     def api_history() -> Dict[str, Any]:
         return h.get_history()

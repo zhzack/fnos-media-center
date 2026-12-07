@@ -326,7 +326,7 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
         watch_state: str = "all",
         sort_by: str = "recent",
         offset: int = Query(default=0, ge=0),
-        limit: int = Query(default=40, ge=1, le=120),
+        limit: int = Query(default=40, ge=1, le=300),
     ) -> dict[str, Any]:
         return movie_store.list_movies(
             library_id=library_id,
@@ -408,6 +408,105 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
     @app.delete("/api/v1/movies/downloads")
     def remove_movie_download(dl_id: str = "") -> dict[str, Any]:
         return {"items": movie_store.remove_movie_download(dl_id)}
+
+    @app.post("/api/v1/movies/downloads/complete-sync")
+    def complete_sync_downloads() -> dict[str, Any]:
+        """Rescan libraries after download completion, auto-scrape matching new items, and clear done cards."""
+        cfg = store.get_settings()
+        scraper_cfg = ScraperConfig.from_settings(cfg)
+        hub_url = str(cfg.get("media_hub_url") or os.environ.get("SPATIAL_MEDIA_HUB_URL", "") or "http://127.0.0.1:8090").strip()
+        dls = movie_store.list_movie_downloads(exclude_jav=_hide_jav(), hub_base_url=hub_url)
+        completed = [d for d in dls if d.get("status") == "completed"]
+        scan_res = movie_store.rescan()
+        auto_scraped: list[str] = []
+
+        if completed:
+            unscraped = movie_store.list_movies(scrape_status="unscraped", exclude_jav=_hide_jav(), limit=60).get("movies", [])
+            for dl in completed:
+                dl_title = str(dl.get("title") or "").strip().lower()
+                dl_orig = str(dl.get("original_title") or "").strip().lower()
+                for m in unscraped:
+                    mt = str(m.get("title") or "").lower()
+                    fp = str(m.get("folder_path") or "").lower()
+                    if (dl_title and (dl_title[:6] in mt or dl_title[:6] in fp)) or (dl_orig and (dl_orig[:6] in mt or dl_orig[:6] in fp)):
+                        try:
+                            cands = search_network_candidates(
+                                dl.get("title") or m.get("title") or "",
+                                year=str(dl.get("year") or ""),
+                                source="auto",
+                                media_hint=str(m.get("category") or ""),
+                                episode_count=int(m.get("episode_count") or 1),
+                                config=scraper_cfg,
+                            )
+                            if cands:
+                                folder, vp, is_root = _resolve_movie_folder_and_video(m["movie_id"], 0)
+                                meta = apply_candidate_to_folder(folder, vp, cands[0], is_root_file=is_root, config=scraper_cfg)
+                                movie_store.update_movie_metadata(m["movie_id"], meta)
+                                auto_scraped.append(str(meta.get("title") or m["title"]))
+                        except Exception:
+                            pass
+                        break
+                movie_store.remove_movie_download(str(dl.get("id") or ""))
+        return {
+            "ok": True,
+            "rescan": scan_res,
+            "completed_cleared": len(completed),
+            "auto_scraped": auto_scraped,
+        }
+
+    @app.post("/api/v1/movies/backfill-metadata")
+    def backfill_movie_metadata(include_collections: bool = False) -> dict[str, Any]:
+        """Non-destructively backfill `<country>` and `<set>` collection for scraped movies."""
+        hide_jav = _hide_jav()
+        res_m = movie_store.list_movies(scrape_status="scraped", exclude_jav=hide_jav, limit=300)
+        targets = [
+            m for m in res_m.get("movies", [])
+            if m.get("category") != "jav"
+            and (
+                not m.get("country")
+                or (include_collections and m.get("category") == "movie" and not m.get("collection_name"))
+            )
+        ]
+        if not targets:
+            return {"queued": False, "task": None, "target_count": 0}
+
+        def run_job(ctx):
+            scraper_cfg = ScraperConfig.from_settings(store.get_settings())
+            if not scraper_cfg.tmdb_api_key:
+                ctx.log("⚠️ 未配置 TMDB API Key，无法联网补全国家/地区与系列合集")
+                return {"updated": 0, "total": len(targets), "skipped": len(targets)}
+            tmdb_cli = TmdbClient(scraper_cfg.tmdb_api_key, proxy=scraper_cfg.http_proxy or None)
+            updated_cnt = 0
+            tot = len(targets)
+            for idx, m in enumerate(targets):
+                if ctx.is_cancelled():
+                    break
+                mid = int(m["movie_id"])
+                title = str(m.get("title") or "")
+                yr = str(m.get("year") or "")
+                ctx.update(processed=idx, total=tot, step=f"({idx + 1}/{tot}) 补全 {title}...")
+                try:
+                    ep = "tv" if m.get("category") in ("series", "anime") or int(m.get("episode_count") or 1) > 1 else "movie"
+                    cands = tmdb_cli.search(title, year=yr, endpoint=ep)
+                    if not cands and m.get("original_title"):
+                        cands = tmdb_cli.search(str(m["original_title"]), year=yr, endpoint=ep)
+                    if not cands:
+                        cands = tmdb_cli.search(title, year="", endpoint="multi")
+                    if not cands:
+                        continue
+                    enriched = tmdb_cli.enrich_candidate(cands[0])
+                    c_val = str(enriched.get("country") or "")
+                    coll_val = str(enriched.get("collection_name") or "")
+                    if c_val or coll_val:
+                        movie_store.patch_movie_extra_metadata(mid, country=c_val, collection_name=coll_val)
+                        updated_cnt += 1
+                        ctx.log(f"✅ {title}: 地区={c_val or '-'} 系列={coll_val or '-'}")
+                except Exception as exc:
+                    ctx.log(f"⚠️ 跳过 {title}: {exc}")
+            return {"updated": updated_cnt, "total": tot}
+
+        task = task_mgr.submit("movie_backfill", f"补全国家地区与系列合集 ({len(targets)} 部)", run_job, total=len(targets))
+        return {"queued": True, "task": task, "target_count": len(targets)}
 
     @app.get("/api/v1/movies/ignored")
     def list_ignored_movies() -> dict[str, Any]:

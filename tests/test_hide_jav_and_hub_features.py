@@ -214,3 +214,7 @@ def test_hub_verify_trackers_qb_push_and_hide_jav(tmp_path: Path, monkeypatch):
     assert qb["success"] is True
     assert qb["count"] == 1
     assert qb_calls[0][0] == ["magnet:?xt=urn:btih:abc"]
+
+    qb_tasks = client.get("/api/qb_tasks").json()
+    assert qb_tasks["success"] is True
+    assert isinstance(qb_tasks["tasks"], list)

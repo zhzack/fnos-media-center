@@ -1,13 +1,6 @@
 <script setup lang="ts">
-import { ref, watch, onMounted, onBeforeUnmount } from 'vue';
+import { defineAsyncComponent, ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import HeaderNav from './components/HeaderNav.vue';
-import PhotoBrowser from './components/PhotoBrowser.vue';
-import MoviesWallView from './components/MoviesWallView.vue';
-import MediaHubView from './components/MediaHubView.vue';
-import Compute3DView from './components/Compute3DView.vue';
-import DuplicatesView from './components/DuplicatesView.vue';
-import TrashView from './components/TrashView.vue';
-import SettingsView from './components/SettingsView.vue';
 import TaskCenterDrawer from './components/TaskCenterDrawer.vue';
 import HoneyviewLightbox from './components/HoneyviewLightbox.vue';
 import HelpModal from './components/HelpModal.vue';
@@ -15,6 +8,14 @@ import ToastHost from './components/ToastHost.vue';
 import { api } from './api/client';
 import { useSettings } from './composables/useSettings';
 import type { Stats, DuplicateSummary, Photo } from './types';
+
+const PhotoBrowser = defineAsyncComponent(() => import('./components/PhotoBrowser.vue'));
+const MoviesWallView = defineAsyncComponent(() => import('./components/MoviesWallView.vue'));
+const MediaHubView = defineAsyncComponent(() => import('./components/MediaHubView.vue'));
+const Compute3DView = defineAsyncComponent(() => import('./components/Compute3DView.vue'));
+const DuplicatesView = defineAsyncComponent(() => import('./components/DuplicatesView.vue'));
+const TrashView = defineAsyncComponent(() => import('./components/TrashView.vue'));
+const SettingsView = defineAsyncComponent(() => import('./components/SettingsView.vue'));
 
 const { loadAppSettings } = useSettings();
 
@@ -48,12 +49,14 @@ function syncTabState(tab: string) {
   }
 }
 
-function setPhotoHash(photoId: number | null) {
+function setPhotoHash(photoId: number | null, push = false) {
   const tab = activeTab.value;
   if (tab !== 'photos' && tab !== 'videos') return;
   const nextHash = photoId ? `#/${tab}?photoId=${photoId}` : `#/${tab}`;
   if (window.location.hash !== nextHash) {
-    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${nextHash}`);
+    const url = `${window.location.pathname}${window.location.search}${nextHash}`;
+    if (push) window.history.pushState(null, '', url);
+    else window.history.replaceState(null, '', url);
   }
 }
 
@@ -61,6 +64,17 @@ function onHashChange() {
   const tab = tabFromHash();
   if (VALID_TABS.includes(tab) && tab !== activeTab.value) {
     activeTab.value = tab;
+  }
+  if ((tab === 'photos' || tab === 'videos') && lightboxVisible.value) {
+    const hash = window.location.hash || '';
+    const qIdx = hash.indexOf('?');
+    const pid = qIdx >= 0 ? Number(new URLSearchParams(hash.slice(qIdx + 1)).get('photoId') || '') : 0;
+    if (!pid) {
+      lightboxVisible.value = false;
+    } else {
+      const idx = lightboxPhotos.value.findIndex((p) => p.photo_id === pid);
+      if (idx >= 0) lightboxIndex.value = idx;
+    }
   }
 }
 
@@ -101,19 +115,22 @@ watch(activeTab, syncTabState);
 onMounted(() => {
   syncTabState(activeTab.value);
   window.addEventListener('hashchange', onHashChange);
+  window.addEventListener('popstate', onHashChange);
   loadAppSettings();
   refreshStats();
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener('hashchange', onHashChange);
+  window.removeEventListener('popstate', onHashChange);
 });
 
 function handleOpenPhoto(photo: Photo, allPhotos: Photo[], index: number) {
+  const wasOpen = lightboxVisible.value;
   lightboxPhotos.value = allPhotos;
   lightboxIndex.value = index;
   lightboxVisible.value = true;
-  setPhotoHash(photo.photo_id);
+  setPhotoHash(photo.photo_id, !wasOpen);
 }
 
 function handleLightboxIndexChange(idx: number) {

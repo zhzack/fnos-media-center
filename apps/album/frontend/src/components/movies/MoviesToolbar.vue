@@ -58,6 +58,7 @@ const emit = defineEmits<{
   (e: 'enqueue-visible'): void;
   (e: 'play-visible'): void;
   (e: 'batch-scrape'): void;
+  (e: 'backfill-metadata'): void;
   (e: 'batch-organize-jav'): void;
   (e: 'rescan'): void;
   (e: 'open-libraries'): void;
@@ -498,6 +499,7 @@ const currentHeading = computed(() => {
         <button class="btn-sm" title="清空待播清单并从当前筛选第一部连播" @click="emit('play-visible')">▶ 连播本页</button>
         <button class="btn-sm" title="把当前筛选结果加入待播清单" @click="emit('enqueue-visible')">➕ 全部待播</button>
         <button class="btn-sm" title="将未刮削作品加入后台队列批量刮削" @click="emit('batch-scrape')">✨ 批量刮削</button>
+        <button class="btn-sm" title="为已刮削作品无损补全国家/地区与系列合集信息" @click="emit('backfill-metadata')">🌍 补全地区/系列</button>
         <button
           v-if="!hideJav && (category === 'jav' || category === '')"
           class="btn-sm"

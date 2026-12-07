@@ -588,4 +588,116 @@ def test_collections_franchise_clustering_search_history_and_downloads(tmp_path:
         assert rem["items"] == []
 
 
+def test_anime_sps_and_named_season_folding_without_swallowing_category(tmp_path: Path):
+    from spatial_album.movies import _extract_sequel_base
+
+    assert _extract_sequel_base("SPSC 26") == ""
+    assert _extract_sequel_base("SP 01") == ""
+    assert _extract_sequel_base("钢铁侠 2") == "钢铁侠"
+    assert _extract_sequel_base("向山进发 第2季") == "向山进发"
+
+    anime_root = tmp_path / "动漫"
+    # Show 1: Multi-season named subfolders + nested SPs
+    yama = anime_root / "Yama no Susume"
+    (yama / "Yama no Susume").mkdir(parents=True)
+    (yama / "Yama no Susume" / "Yama no Susume - 01.mkv").write_bytes(b"\x00" * 64)
+    (yama / "Yama no Susume" / "Yama no Susume - 02.mkv").write_bytes(b"\x00" * 64)
+    (yama / "Yama no Susume" / "tvshow.nfo").write_text(
+        "<tvshow><title>向山进发</title><year>2013</year><country>日本</country></tvshow>",
+        encoding="utf-8",
+    )
+    (yama / "Yama no Susume Second Season").mkdir(parents=True)
+    (yama / "Yama no Susume Second Season" / "Yama2 - 01.mkv").write_bytes(b"\x00" * 64)
+    (yama / "Yama no Susume Second Season" / "SPs").mkdir(parents=True)
+    (yama / "Yama no Susume Second Season" / "SPs" / "SPSC 26.mkv").write_bytes(b"\x00" * 64)
+    (yama / "Yama no Susume Second Season" / "Scans").mkdir(parents=True)
+    (yama / "Yama no Susume Second Season" / "Scans" / "booklet.mp4").write_bytes(b"\x00" * 64)
+
+    # Show 2: Flat episodes + SPs subfolder
+    kyokou = anime_root / "Kyokou Suiri"
+    (kyokou / "SPs").mkdir(parents=True)
+    (kyokou / "Kyokou - 01.mkv").write_bytes(b"\x00" * 64)
+    (kyokou / "SPs" / "SPSC 01.mkv").write_bytes(b"\x00" * 64)
+    (kyokou / "tvshow.nfo").write_text(
+        "<tvshow><title>虚构推理</title><year>2020</year><country>日本</country></tvshow>",
+        encoding="utf-8",
+    )
+
+    store = AlbumStore(tmp_path / "data")
+    app = create_album_app(store, auto_scan_on_startup=False)
+    mstore: MovieStore = app.state.movie_store
+    mstore.add_library("动漫", str(anime_root), "anime")
+    mstore.rescan()
+
+    with TestClient(app) as client:
+        res = client.get("/api/v1/movies?limit=50").json()
+        titles = [m["title"] for m in res["movies"]]
+        assert sorted(titles) == ["向山进发", "虚构推理"]
+        assert "SPSC系列" not in res["collections"]
+
+        by_title = {m["title"]: m for m in res["movies"]}
+        y = by_title["向山进发"]
+        assert [s["season"] for s in y["seasons"]] == [1, 2, 0]
+        assert [s["episode_count"] for s in y["seasons"]] == [2, 1, 1]
+        assert y["seasons"][-1]["title"] == "特别篇"
+
+        k = by_title["虚构推理"]
+        assert [s["season"] for s in k["seasons"]] == [1, 0]
+        assert [s["episode_count"] for s in k["seasons"]] == [1, 1]
+
+
+def test_patch_movie_extra_metadata_and_complete_sync_and_qb_tasks(tmp_path: Path):
+    mv_lib = tmp_path / "movies"
+    d = mv_lib / "Inception"
+    d.mkdir(parents=True)
+    nfo = d / "movie.nfo"
+    nfo.write_text(
+        "<movie><title>盗梦空间</title><year>2010</year><rating>9.4</rating>"
+        "<plot>Original Plot</plot><actor><name>Leonardo DiCaprio</name></actor></movie>",
+        encoding="utf-8",
+    )
+    (d / "Inception.mp4").write_bytes(b"\x00" * 128)
+
+    store = AlbumStore(tmp_path / "data")
+    app = create_album_app(store, auto_scan_on_startup=False)
+    mstore: MovieStore = app.state.movie_store
+    mstore.add_library("电影", str(mv_lib), "movie")
+    mstore.rescan()
+
+    with TestClient(app) as client:
+        mid = client.get("/api/v1/movies").json()["movies"][0]["movie_id"]
+        patched = mstore.patch_movie_extra_metadata(mid, country="美国", collection_name="诺兰精选系列")
+        assert patched is not None
+        assert patched["title"] == "盗梦空间"
+        assert patched["plot"] == "Original Plot"
+        assert patched["country"] == "美国"
+        assert patched["collection_name"] == "诺兰精选系列"
+
+        # Verify NFO updated on disk & survives rescan
+        xml_txt = nfo.read_text(encoding="utf-8")
+        assert "<country>美国</country>" in xml_txt
+        assert "<name>诺兰精选系列</name>" in xml_txt
+        mstore.rescan()
+        after = mstore.get_movie(mid)
+        assert after["country"] == "美国"
+        assert after["plot"] == "Original Plot"
+
+        # Backfill endpoint sees 0 remaining targets without country
+        bf = client.post("/api/v1/movies/backfill-metadata").json()
+        assert bf["queued"] is False
+        assert bf["target_count"] == 0
+
+        # Track a completed download and verify complete-sync clears it cleanly
+        dl = client.post(
+            "/api/v1/movies/downloads",
+            json={"title": "盗梦空间", "status": "completed", "progress": 100.0},
+        ).json()["item"]
+        assert dl["status"] == "completed"
+        sync_res = client.post("/api/v1/movies/downloads/complete-sync").json()
+        assert sync_res["ok"] is True
+        assert sync_res["completed_cleared"] == 1
+        assert client.get("/api/v1/movies/downloads").json()["items"] == []
+
+
+
 

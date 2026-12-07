@@ -327,7 +327,7 @@ async function loadMovies(reset = false, initialLimit?: number) {
   loading.value = true;
   try {
     const baseLim = groupBy.value !== 'none' && offset.value === 0 ? 120 : 40;
-    const reqLim = reset && initialLimit ? Math.min(120, Math.max(baseLim, initialLimit)) : baseLim;
+    const reqLim = reset && initialLimit ? Math.min(300, Math.max(baseLim, initialLimit)) : baseLim;
     const res = await movieApi.getMovies({
       library_id: libraryId.value,
       category: category.value,
@@ -439,6 +439,20 @@ async function handleBatchScrapeUnscraped() {
     emit('open-tasks');
   } catch (err: any) {
     showToast('发起批量刮削失败: ' + err.message, 'error');
+  }
+}
+
+async function handleBackfillMetadata() {
+  try {
+    const res = await movieApi.backfillMetadata(false);
+    if (!res.queued || !res.target_count) {
+      showToast('全部已刮削作品均已有地区信息，无需重复补全', 'info', 2800);
+      return;
+    }
+    showToast(`已发起「补全国家地区与系列合集」后台任务（${res.target_count} 部）`, 'ok');
+    emit('open-tasks');
+  } catch (err: any) {
+    showToast('发起补全任务失败: ' + err.message, 'error');
   }
 }
 
@@ -1417,6 +1431,18 @@ const MOVIES_BROWSE_STATE_KEY = 'spatial_album_movies_browse_state';
 let dlPollTimer: number | null = null;
 let movieScrollTimer: number | null = null;
 let hashSyncReady = false;
+let isHandlingHashChange = false;
+let lastSyncedViewKey = 'wall';
+
+function currentMoviesViewKey(): string {
+  if (activeMovie.value) {
+    return `${isPlaying.value ? 'player' : 'detail'}:${activeMovie.value.movie_id}`;
+  }
+  if (activeActorPage.value) {
+    return `actor:${activeActorPage.value}`;
+  }
+  return 'wall';
+}
 
 function saveMoviesBrowseState() {
   if (activeMovie.value || activeActorPage.value) return;
@@ -1457,7 +1483,7 @@ function onMoviesWindowScroll() {
 }
 
 function syncMoviesHash() {
-  if (!hashSyncReady) return;
+  if (!hashSyncReady || isHandlingHashChange) return;
   const curHash = window.location.hash || '';
   if (curHash && !curHash.startsWith('#/movies')) return;
   const params = new URLSearchParams();
@@ -1472,14 +1498,87 @@ function syncMoviesHash() {
   }
   const qs = params.toString();
   const nextHash = qs ? `#/movies?${qs}` : '#/movies';
+  const nextViewKey = currentMoviesViewKey();
+  const shouldPush = nextViewKey !== lastSyncedViewKey;
+  lastSyncedViewKey = nextViewKey;
   if (window.location.hash !== nextHash) {
-    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${nextHash}`);
+    const url = `${window.location.pathname}${window.location.search}${nextHash}`;
+    if (shouldPush) window.history.pushState(null, '', url);
+    else window.history.replaceState(null, '', url);
   }
 }
 
 watch([activeMovie, isPlaying, activeEpIdx, activeActorPage], () => {
   syncMoviesHash();
 });
+
+async function onMoviesRouteChange() {
+  if (!hashSyncReady) return;
+  const hash = window.location.hash || '';
+  if (hash && !hash.startsWith('#/movies')) return;
+  isHandlingHashChange = true;
+  try {
+    const qIdx = hash.indexOf('?');
+    const params = qIdx >= 0 ? new URLSearchParams(hash.slice(qIdx + 1)) : new URLSearchParams();
+    const movieIdNum = Number(params.get('movieId') || '');
+    const playFlag = params.get('play') === '1';
+    const epRaw = params.get('ep');
+    const epNum = epRaw !== null && epRaw !== '' && Number.isFinite(Number(epRaw)) ? Number(epRaw) : undefined;
+    const actorParam = (params.get('actor') || '').trim();
+
+    if (Number.isFinite(movieIdNum) && movieIdNum > 0) {
+      activeActorPage.value = '';
+      if (activeMovie.value?.movie_id === movieIdNum) {
+        if (playFlag && !isPlaying.value) {
+          playEpisode(epNum ?? activeEpIdx.value);
+        } else if (!playFlag && isPlaying.value) {
+          stopProgressTicker();
+          void persistProgress();
+          isPlaying.value = false;
+        } else if (playFlag && isPlaying.value && epNum !== undefined && epNum !== activeEpIdx.value) {
+          playEpisode(epNum);
+        }
+      } else {
+        let found: MovieItem | null =
+          movies.value.find((m) => m.movie_id === movieIdNum) ||
+          continueList.value.find((m) => m.movie_id === movieIdNum) ||
+          actorMovies.value.find((m) => m.movie_id === movieIdNum) ||
+          null;
+        if (!found) {
+          try {
+            const detail = await movieApi.getMovie(movieIdNum);
+            found = detail?.movie || null;
+          } catch {}
+        }
+        if (found) openMovie(found, playFlag, epNum);
+      }
+    } else if (actorParam) {
+      if (activeMovie.value) {
+        stopProgressTicker();
+        void persistProgress();
+        activeMovie.value = null;
+        isPlaying.value = false;
+      }
+      activeActorPage.value = actorParam;
+    } else {
+      if (activeMovie.value) {
+        stopProgressTicker();
+        void persistProgress();
+        activeMovie.value = null;
+        isPlaying.value = false;
+        void nextTick(() => window.scrollTo({ top: browseScrollY.value, behavior: 'instant' as ScrollBehavior }));
+      }
+      if (activeActorPage.value) {
+        activeActorPage.value = '';
+        actorReturnMovie.value = null;
+      }
+    }
+    lastSyncedViewKey = currentMoviesViewKey();
+    await nextTick();
+  } finally {
+    isHandlingHashChange = false;
+  }
+}
 
 function stopDownloadPolling() {
   if (dlPollTimer !== null) {
@@ -1523,15 +1622,13 @@ async function handleRemoveDownload(dlId: string) {
 
 async function handleRescanDownloads() {
   try {
-    await movieApi.rescanMovies(undefined, false);
+    const syncRes = await movieApi.completeSyncDownloads();
     await loadLibraries();
     await loadMovies(true);
-    // Drop completed cards that are now scanned into library
-    const completed = downloadingItems.value.filter((d) => d.status === 'completed');
-    for (const c of completed) {
-      await movieApi.removeDownload(c.id);
-    }
     await loadDownloads();
+    if (syncRes?.auto_scraped?.length) {
+      showToast(`✨ 已入库并自动刮削：${syncRes.auto_scraped.slice(0, 3).join('、')}`, 'ok', 4200);
+    }
   } catch {}
 }
 
@@ -1565,6 +1662,8 @@ onMounted(async () => {
   window.addEventListener('keydown', onPlaylistKeyDown);
   window.addEventListener('scroll', onMoviesWindowScroll, { passive: true });
   window.addEventListener('beforeunload', saveMoviesBrowseState);
+  window.addEventListener('hashchange', onMoviesRouteChange);
+  window.addEventListener('popstate', onMoviesRouteChange);
   document.addEventListener('fullscreenchange', onFullscreenChange);
   document.addEventListener('webkitfullscreenchange', onFullscreenChange);
   window.addEventListener('mousemove', onPlayerStageMouseMove, { capture: true, passive: true });
@@ -1606,8 +1705,14 @@ onMounted(async () => {
     } catch {}
   }
 
+  lastSyncedViewKey = currentMoviesViewKey();
   hashSyncReady = true;
   await loadMovies(true, savedCount);
+  while (!restoredDirect && movies.value.length < savedCount && hasMore.value) {
+    const beforeLen = movies.value.length;
+    await loadMovies(false);
+    if (movies.value.length <= beforeLen) break;
+  }
   await loadHistory();
 
   if (!restoredDirect && savedScrollY > 0) {
@@ -1629,6 +1734,8 @@ onUnmounted(() => {
   window.removeEventListener('keydown', onPlaylistKeyDown);
   window.removeEventListener('scroll', onMoviesWindowScroll);
   window.removeEventListener('beforeunload', saveMoviesBrowseState);
+  window.removeEventListener('hashchange', onMoviesRouteChange);
+  window.removeEventListener('popstate', onMoviesRouteChange);
   document.removeEventListener('fullscreenchange', onFullscreenChange);
   document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
   window.removeEventListener('mousemove', onPlayerStageMouseMove, { capture: true } as any);
@@ -1717,6 +1824,7 @@ onUnmounted(() => {
             @enqueue-visible="enqueueAllVisible"
             @play-visible="playAllVisible"
             @batch-scrape="handleBatchScrapeUnscraped"
+            @backfill-metadata="handleBackfillMetadata"
             @batch-organize-jav="handleBatchOrganizeJav"
             @rescan="handleRescan(true)"
             @open-libraries="showLibModal = true"

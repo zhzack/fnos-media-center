@@ -30,7 +30,14 @@ POSTER_NAMES = ("poster.jpg", "poster.jpeg", "poster.png", "folder.jpg", "cover.
 FANART_NAMES = ("fanart.jpg", "fanart.jpeg", "fanart.png", "backdrop.jpg", "backdrop.png", "landscape.jpg", "landscape.png")
 LANDSCAPE_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 SUBTITLE_CLEAN_EXTS = {".vtt", ".srt", ".ass", ".ssa", ".sub"}
-IGNORED_DIRS = {"@eaDir", "#recycle", "$RECYCLE.BIN", ".Trash", "System Volume Information"}
+IGNORED_DIRS = {
+    "@eaDir", "#recycle", "$RECYCLE.BIN", ".Trash", "System Volume Information",
+    "Scans", "CDs", "Fonts", "Subs", "Subtitles", "Artwork", "BDMV",
+}
+_IGNORED_DIRS_LOW = {d.lower() for d in IGNORED_DIRS}
+
+_CN_NUM_MAP = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+_EN_ORD_MAP = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "sixth": 6, "seventh": 7, "eighth": 8}
 
 
 def _utc_now() -> str:
@@ -41,21 +48,56 @@ def _natural_key(s: str) -> list[Any]:
     return [int(p) if p.isdigit() else p.lower() for p in re.split(r"(\d+)", s)]
 
 
-_SEASON_DIR_RE = re.compile(r"^(?:season[\s._-]*(\d+)|s(\d{1,2})|第\s*(\d+)\s*季|(specials?|sp|ova))$", re.I)
+_SEASON_DIR_RE = re.compile(
+    r"^(?:season[\s._-]*(\d+)|s(\d{1,2})|第\s*([一二三四五六七八九十\d]+)\s*季|"
+    r"(specials?|sps?|ova|oad|extras?|bonus|menu|ncop|nced|pv|cm))$",
+    re.I,
+)
+_NAMED_SEASON_RE = re.compile(
+    r"(?:\bseason[\s._-]*(\d+)|\bs(\d{1,2})\b|\b(first|second|third|fourth|fifth|sixth)\s+season\b|"
+    r"第\s*([一二三四五六七八九十\d]+)\s*季)",
+    re.I,
+)
 _EP_CODE_RE = re.compile(
     r"(?:S(\d{1,2})[\s._-]*E(\d{1,3})|[\s._\-\[]E[Pp]?(\d{1,3})(?=[\s._\-\]]|$)|第\s*(\d{1,3})\s*[集话話])",
     re.I,
 )
 
 
-def _parse_season_dir(name: str) -> int | None:
-    m = _SEASON_DIR_RE.match(str(name or "").strip())
-    if not m:
+def _clean_dir_token(name: str) -> str:
+    s = re.sub(r"[\[【][^\]】]*[\]】]", " ", str(name or ""))
+    s = re.sub(r"[\W_]+", " ", s.lower()).strip()
+    return s
+
+
+def _to_season_int(tok: str) -> int | None:
+    t = str(tok or "").strip().lower()
+    if not t:
         return None
-    if m.group(4):
-        return 0
-    num = m.group(1) or m.group(2) or m.group(3)
-    return int(num) if num else None
+    if t.isdigit():
+        return int(t)
+    if t in _CN_NUM_MAP:
+        return _CN_NUM_MAP[t]
+    if t in _EN_ORD_MAP:
+        return _EN_ORD_MAP[t]
+    return None
+
+
+def _parse_season_dir(name: str, parent_name: str = "") -> int | None:
+    clean = str(name or "").strip()
+    m = _SEASON_DIR_RE.match(clean)
+    if m:
+        if m.group(4):
+            return 0
+        return _to_season_int(m.group(1) or m.group(2) or m.group(3) or "")
+    if parent_name:
+        p_tok = _clean_dir_token(parent_name)
+        c_tok = _clean_dir_token(clean)
+        if len(p_tok) >= 3 and p_tok in c_tok:
+            nm = _NAMED_SEASON_RE.search(clean)
+            if nm:
+                return _to_season_int(nm.group(1) or nm.group(2) or nm.group(3) or nm.group(4) or "")
+    return None
 
 
 def _parse_episode_info(filename: str, default_season: int | None = None) -> tuple[int, int | None]:
@@ -187,18 +229,29 @@ def _normalize_collection_name(raw: str) -> str:
 
 
 def _extract_sequel_base(title: str) -> str:
-    """Extract base series stem for sequel clustering (e.g. `钢铁侠3` / `碟中谍5：神秘国度`)."""
+    """Extract base series stem for sequel clustering (e.g. `钢铁侠3` / `碟中谍5：神秘国度` / `向山进发 第二季`)."""
     t = str(title or "").strip()
     if not t:
         return ""
     t = re.sub(r"\(\d{4}\)$", "", t).strip()
+    t = re.sub(r"^(?:电影|剧场版)\s+", "", t).strip()
+    # Strip trailing season / movie / OVA tags first
+    t = re.sub(
+        r"\s*(?:第\s*[一二三四五六七八九十\d]+\s*[季部辑]|Season\s*\d+|S0?\d+|(?:First|Second|Third|Fourth)\s+Season|剧场版|OVA|OAD)$",
+        "",
+        t,
+        flags=re.I,
+    ).strip(" -_.")
     m_colon = re.match(r"^([^\d:：]{2,}?)\s*(?:\d{1,2}|[IVX]{1,4}|[上中下])?\s*[:：]\s*.+$", t)
     if m_colon:
-        base = re.sub(r"\s*(?:\d{1,2}|[IVX]{1,4}|第[一二三四五六七八九十\d]+[部辑集])$", "", m_colon.group(1)).strip(" -_.")
-        if len(base) >= 2:
+        base = re.sub(r"\s*(?:\d{1,2}|[IVX]{1,4}|第[一二三四五六七八九十\d]+[部辑集季])$", "", m_colon.group(1)).strip(" -_.")
+        if len(base) >= 2 and not re.fullmatch(r"[A-Z]{2,4}", base):
             return base
-    stripped = re.sub(r"\s*(?:[IVX]{2,4}|(?<!\d)\d{1,2}|第[一二三四五六七八九十\d]+部)$", "", t).strip(" -_.")
-    return stripped if len(stripped) >= 2 else ""
+    stripped = re.sub(r"\s*(?:[IVX]{2,4}|(?<!\d)\d{1,2}|第[一二三四五六七八九十\d]+[部季])$", "", t).strip(" -_.")
+    # Reject short all-caps acronyms like `SPSC` from false sequel clustering
+    if len(stripped) < 2 or re.fullmatch(r"[A-Z]{2,4}", stripped):
+        return ""
+    return stripped
 
 
 def _compute_movie_collections(title: str, original_title: str, explicit_col: str, category: str = "") -> list[str]:
@@ -562,13 +615,25 @@ class MovieStore:
             if progress_cb:
                 progress_cb(idx_l, len(libs), f"正在扫描影视库 [{lib['label']}] ({root})...")
             for dirpath, dirnames, filenames in os.walk(root):
-                dirnames[:] = [d for d in dirnames if d not in IGNORED_DIRS and not d.startswith(".")]
+                dirnames[:] = [d for d in dirnames if d.lower() not in _IGNORED_DIRS_LOW and not d.startswith(".")]
                 dpath = Path(dirpath)
 
-                season_subdirs = sorted(
-                    [(d, _parse_season_dir(d)) for d in dirnames if _parse_season_dir(d) is not None],
-                    key=lambda x: (x[1] or 0, _natural_key(x[0])),
-                )
+                parsed_subs: list[tuple[str, int]] = []
+                if dpath != root:
+                    for d in dirnames:
+                        sn = _parse_season_dir(d, dpath.name)
+                        if sn is not None:
+                            parsed_subs.append((d, sn))
+                    # If parent has named Season 2+ subdirs (e.g. `Yuru Camp/Yuru Camp Season 2`),
+                    # also fold a same-name child (`Yuru Camp/Yuru Camp`) as Season 1!
+                    if any(s > 0 for _, s in parsed_subs):
+                        p_tok = _clean_dir_token(dpath.name)
+                        matched_names = {n for n, _ in parsed_subs}
+                        for d in dirnames:
+                            if d not in matched_names and p_tok and _clean_dir_token(d) == p_tok:
+                                parsed_subs.append((d, 1))
+
+                season_subdirs = sorted(parsed_subs, key=lambda x: (x[1], _natural_key(x[0])))
                 is_show_root = dpath != root and (
                     (dpath / "tvshow.nfo").is_file() or len(season_subdirs) > 0
                 )
@@ -631,7 +696,8 @@ class MovieStore:
                         assert sub_season is not None
                         season_dirs_map.setdefault(sub_season, sdir)
                         for s_root, s_dirs, s_files in os.walk(sdir):
-                            s_dirs[:] = [sd for sd in s_dirs if sd not in IGNORED_DIRS and not sd.startswith(".")]
+                            s_dirs[:] = [sd for sd in s_dirs if sd.lower() not in _IGNORED_DIRS_LOW and not sd.startswith(".")]
+                            cur_s = 0 if (Path(s_root) != sdir and _parse_season_dir(Path(s_root).name) == 0) else sub_season
                             for vf_name in sorted(
                                 [f for f in s_files if not f.startswith(".") and Path(f).suffix.lower() in VIDEO_EXTS],
                                 key=_natural_key,
@@ -642,22 +708,28 @@ class MovieStore:
                                 except OSError:
                                     continue
                                 if sz > 0:
-                                    _, ep_num = _parse_episode_info(vf_name, sub_season)
+                                    _, ep_num = _parse_episode_info(vf_name, cur_s)
                                     total_size += sz
                                     all_vids.append({
                                         "name": vf_name,
                                         "path": str(vp),
                                         "size": sz,
-                                        "season": sub_season,
+                                        "season": cur_s,
                                         "episode": ep_num,
                                     })
 
-                    # Prune season subdirectories so they are never scanned as separate movie cards
-                    dirnames[:] = [d for d in dirnames if _parse_season_dir(d) is None]
+                    # Prune consumed season subdirectories so they are never scanned as separate movie cards
+                    consumed_subs = {n for n, _ in season_subdirs}
+                    dirnames[:] = [d for d in dirnames if d not in consumed_subs]
 
                     if not all_vids:
                         continue
-                    all_vids.sort(key=lambda v: (int(v.get("season") or 1), int(v.get("episode") or 99999), _natural_key(v["name"])))
+                    all_vids.sort(key=lambda v: (
+                        0 if (1 if v.get("season") is None else int(v["season"])) > 0 else 1,
+                        1 if v.get("season") is None else int(v["season"]),
+                        99999 if v.get("episode") is None else int(v["episode"]),
+                        _natural_key(v["name"]),
+                    ))
                     seen_folders.add(dirpath)
 
                     primary = all_vids[0]
@@ -669,21 +741,38 @@ class MovieStore:
                             if alt_nfo.is_file():
                                 nfo_path = alt_nfo
                                 break
+                    if not nfo_path.is_file() and season_dirs_map:
+                        pref_seasons = sorted(season_dirs_map, key=lambda k: (0 if k > 0 else 1, k))
+                        for sk in pref_seasons:
+                            for alt_name in ("tvshow.nfo", "movie.nfo"):
+                                cand_nfo = season_dirs_map[sk] / alt_name
+                                if cand_nfo.is_file():
+                                    nfo_path = cand_nfo
+                                    break
+                            if nfo_path.is_file():
+                                break
                     meta = _parse_nfo(nfo_path) if nfo_path.is_file() else {}
                     poster = _find_sidecar(dpath, p_stem, POSTER_NAMES, "poster")
                     fanart = _find_sidecar(dpath, p_stem, FANART_NAMES, "fanart")
-                    if not poster and season_dirs_map:
-                        first_sdir = season_dirs_map[min(season_dirs_map)]
-                        poster = _find_sidecar(first_sdir, p_stem, POSTER_NAMES, "poster")
+                    if season_dirs_map and (not poster or not fanart):
+                        pref_seasons = sorted(season_dirs_map, key=lambda k: (0 if k > 0 else 1, k))
+                        for sk in pref_seasons:
+                            if not poster:
+                                poster = _find_sidecar(season_dirs_map[sk], p_stem, POSTER_NAMES, "poster")
+                            if not fanart:
+                                fanart = _find_sidecar(season_dirs_map[sk], p_stem, FANART_NAMES, "fanart")
+                            if poster and fanart:
+                                break
                     fallback_name = strip_ad_prefix(re.sub(r"\(\d{4}\)$", "", dpath.name).strip()) or strip_ad_prefix(p_stem)
                     clean_title = meta.get("title") or fallback_name
                     yr = meta.get("year") or (re.search(r"\((\d{4})\)", dpath.name).group(1) if re.search(r"\((\d{4})\)", dpath.name) else "")
 
                     season_buckets: dict[int, list[dict[str, Any]]] = {}
                     for v in all_vids:
-                        season_buckets.setdefault(int(v.get("season") or 1), []).append(v)
+                        s_val = 1 if v.get("season") is None else int(v["season"])
+                        season_buckets.setdefault(s_val, []).append(v)
                     seasons_meta = []
-                    for s_num in sorted(season_buckets):
+                    for s_num in sorted(season_buckets, key=lambda s: (0 if s > 0 else 1, s)):
                         sdir = season_dirs_map.get(s_num)
                         s_yr = yr
                         if sdir and (sdir / "season.nfo").is_file():
@@ -751,9 +840,9 @@ class MovieStore:
                 if len(valid_vids) > 1 or lib_cat in ("series", "anime"):
                     s_buckets: dict[int, int] = {}
                     for v in valid_vids:
-                        sn = int(v.get("season") or 1)
+                        sn = 1 if v.get("season") is None else int(v["season"])
                         s_buckets[sn] = s_buckets.get(sn, 0) + 1
-                    for sn in sorted(s_buckets):
+                    for sn in sorted(s_buckets, key=lambda s: (0 if s > 0 else 1, s)):
                         seasons_meta.append({
                             "season": sn,
                             "title": "特别篇" if sn == 0 else f"第 {sn} 季",
@@ -776,10 +865,12 @@ class MovieStore:
 
         # Infer sequel series (e.g. `钢铁侠` + `钢铁侠2` + `钢铁侠3` -> `钢铁侠系列`) when NFO lacks `<set>`
         if records:
+            lib_cat_map = {l["library_id"]: str(l["category"] or "movie").lower() for l in libs}
             base_counts: dict[str, int] = {}
             rec_bases: list[str] = []
             for rec in records:
-                b = _extract_sequel_base(str(rec[2]))
+                is_jav_lib = lib_cat_map.get(str(rec[0])) == "jav"
+                b = "" if is_jav_lib else _extract_sequel_base(str(rec[2]))
                 rec_bases.append(b)
                 if b and not rec[23]:
                     base_counts[b] = base_counts.get(b, 0) + 1
@@ -1070,7 +1161,7 @@ class MovieStore:
             order_sql = "ORDER BY m.title COLLATE NOCASE ASC, m.movie_id DESC"
         else:
             order_sql = "ORDER BY m.updated_at DESC, m.rating DESC, m.movie_id DESC"
-        clean_limit = max(1, min(limit, 120))
+        clean_limit = max(1, min(limit, 300))
         clean_offset = max(0, offset)
 
         jav_guard = " AND LOWER(COALESCE(NULLIF(m.category_override, ''), ml.category)) != 'jav'" if exclude_jav else ""
@@ -1274,7 +1365,7 @@ class MovieStore:
                     sn = int(s.get("season", 1))
                     sdir = None
                     for entry in raw_folder.iterdir():
-                        if entry.is_dir() and _parse_season_dir(entry.name) == sn:
+                        if entry.is_dir() and _parse_season_dir(entry.name, raw_folder.name) == sn:
                             sdir = entry
                             break
                     refreshed_seasons.append({
@@ -1306,6 +1397,47 @@ class MovieStore:
                 ),
             )
         return self.get_movie(movie_id) or {}
+
+    def patch_movie_extra_metadata(
+        self,
+        movie_id: int,
+        *,
+        country: str = "",
+        collection_name: str = "",
+    ) -> dict[str, Any] | None:
+        """Non-destructively backfill `<country>` and `<set><name>` into existing NFO & DB row."""
+        clean_country = str(country or "").strip()
+        clean_coll = _normalize_collection_name(collection_name)
+        if not clean_country and not clean_coll:
+            return self.get_movie(movie_id)
+        now = _utc_now()
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM movies WHERE movie_id = ?", (movie_id,)).fetchone()
+            if not row:
+                return None
+            final_country = clean_country or str(row["country"] or "")
+            final_coll = clean_coll or str(row["collection_name"] or "")
+            nfo_str = str(row["nfo_path"] or "")
+            if nfo_str and Path(nfo_str).is_file():
+                try:
+                    nfo_p = Path(nfo_str)
+                    tree = ET.parse(nfo_p)
+                    root = tree.getroot()
+                    if clean_country and not root.findall("country"):
+                        for part in [c.strip() for c in clean_country.split(",") if c.strip()]:
+                            ET.SubElement(root, "country").text = part
+                    if clean_coll and root.find("set") is None:
+                        set_el = ET.SubElement(root, "set")
+                        ET.SubElement(set_el, "name").text = clean_coll
+                    tree.write(nfo_p, encoding="utf-8", xml_declaration=True)
+                except Exception as exc:
+                    logger.debug("Backfill NFO XML patch failed for %s: %s", nfo_str, exc)
+
+            conn.execute(
+                "UPDATE movies SET country = ?, collection_name = ?, updated_at = ? WHERE movie_id = ?",
+                (final_country, final_coll, now, movie_id),
+            )
+        return self.get_movie(movie_id)
 
     def get_raw_movie_row(self, movie_id: int) -> sqlite3.Row | None:
         with self._lock, self._connect() as conn:
@@ -2490,22 +2622,37 @@ class MovieStore:
             try:
                 import httpx  # noqa: PLC0415
 
-                with httpx.Client(timeout=1.5) as cli:
-                    r = cli.get(f"{base}/api/tasks")
-                    if r.status_code == 200:
-                        data = r.json()
-                        for bucket in ("active", "waiting", "stopped"):
-                            for t in data.get(bucket) or []:
+                with httpx.Client(timeout=1.8) as cli:
+                    try:
+                        r = cli.get(f"{base}/api/tasks")
+                        if r.status_code == 200:
+                            data = r.json()
+                            for bucket in ("active", "waiting", "stopped"):
+                                for t in data.get(bucket) or []:
+                                    if isinstance(t, dict):
+                                        live_tasks.append({**t, "_client": "aria2"})
+                    except Exception:
+                        pass
+                    try:
+                        rq = cli.get(f"{base}/api/qb_tasks")
+                        if rq.status_code == 200:
+                            qdata = rq.json()
+                            for t in qdata.get("tasks") or []:
                                 if isinstance(t, dict):
-                                    live_tasks.append(t)
+                                    live_tasks.append({**t, "_client": "qb"})
+                    except Exception:
+                        pass
             except Exception:
                 pass
 
         if live_tasks:
             by_gid = {str(t.get("gid") or ""): t for t in live_tasks if t.get("gid")}
+            by_hash = {str(t.get("hash") or "").upper(): t for t in live_tasks if t.get("hash")}
             changed = False
             for dl in items:
                 matched = by_gid.get(str(dl.get("gid") or ""))
+                if not matched and dl.get("info_hash"):
+                    matched = by_hash.get(str(dl["info_hash"]).upper())
                 if not matched and dl.get("title"):
                     low_t = str(dl["title"]).lower()
                     matched = next(

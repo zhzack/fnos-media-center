@@ -124,6 +124,18 @@ export const movieApi = {
       { method: 'DELETE' }
     ),
 
+  completeSyncDownloads: () =>
+    postJson<{ ok: boolean; rescan: any; completed_cleared: number; auto_scraped: string[] }>(
+      '/api/v1/movies/downloads/complete-sync',
+      {}
+    ),
+
+  backfillMetadata: (includeCollections: boolean = false) =>
+    postJson<{ queued: boolean; task: any; target_count: number }>(
+      `/api/v1/movies/backfill-metadata${includeCollections ? '?include_collections=true' : ''}`,
+      {}
+    ),
+
   deleteMovie: (movieId: number, deleteFiles: boolean = false) =>
     apiRequest<{ deleted: boolean; movie_id: number; deleted_files: boolean }>(
       `/api/v1/movies/${movieId}?delete_files=${deleteFiles}`,

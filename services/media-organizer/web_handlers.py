@@ -150,6 +150,69 @@ def get_tasks() -> Dict[str, Any]:
     return aria2_service.Aria2Manager.get_tasks()
 
 
+def get_qb_tasks() -> Dict[str, Any]:
+    """Query configured qBittorrent WebUI `/api/v2/torrents/info` for live torrent progress."""
+    try:
+        import config_manager
+        import requests
+
+        qb_cfg = config_manager.load_config().get("qbittorrent", {})
+        host = str(qb_cfg.get("host") or "").strip().rstrip("/")
+        if not host:
+            return {"success": True, "tasks": []}
+        username = str(qb_cfg.get("username") or "admin")
+        password = str(qb_cfg.get("password") or "adminadmin")
+
+        sess = requests.Session()
+        sess.trust_env = False
+        sess.post(
+            f"{host}/api/v2/auth/login",
+            data={"username": username, "password": password},
+            timeout=2.5,
+        )
+        r = sess.get(f"{host}/api/v2/torrents/info", timeout=2.5)
+        if r.status_code != 200:
+            return {"success": True, "tasks": []}
+        raw_list = r.json()
+        if not isinstance(raw_list, list):
+            return {"success": True, "tasks": []}
+
+        hide_jav = _is_hide_jav()
+        tasks: List[Dict[str, Any]] = []
+        for t in raw_list:
+            cat = str(t.get("category") or "")
+            if hide_jav and cat.lower() == "jav":
+                continue
+            state = str(t.get("state") or "").lower()
+            prog = round(float(t.get("progress") or 0.0) * 100.0, 1)
+            if prog >= 100.0 or state in ("uploading", "stalledup", "queuedup", "forcedup", "pausedup", "stoppedup"):
+                st = "complete"
+                prog = 100.0
+            elif "paused" in state or "stopped" in state:
+                st = "paused"
+            elif "error" in state or "missing" in state:
+                st = "error"
+            else:
+                st = "active"
+            dlspeed = int(t.get("dlspeed") or 0)
+            completed = int(t.get("completed") or 0)
+            total_sz = int(t.get("size") or t.get("total_size") or 0)
+            tasks.append({
+                "hash": str(t.get("hash") or "").upper(),
+                "name": str(t.get("name") or ""),
+                "status": st,
+                "progress": prog,
+                "speed_str": aria2_service.format_speed(dlspeed),
+                "size_done": aria2_service.format_bytes(completed),
+                "size_total": aria2_service.format_bytes(total_sz),
+                "dir": str(t.get("save_path") or ""),
+                "category": cat,
+            })
+        return {"success": True, "tasks": tasks}
+    except Exception:
+        return {"success": True, "tasks": []}
+
+
 def _read_history_csv(path: Path) -> List[Dict[str, str]]:
     if not path.exists():
         return []

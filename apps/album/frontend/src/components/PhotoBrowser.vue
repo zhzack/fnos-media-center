@@ -219,6 +219,11 @@ async function restoreFromStorageAndHash() {
 
   await refreshFilters();
   await loadBatch(true, savedCount);
+  while (photos.value.length < savedCount && hasMore.value && photos.value.length < 2400) {
+    const prevLen = photos.value.length;
+    await loadBatch(false);
+    if (photos.value.length <= prevLen) break;
+  }
 
   if (savedScrollY > 0) {
     await nextTick();
