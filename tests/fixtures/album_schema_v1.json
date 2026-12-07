@@ -349,6 +349,516 @@
       }
     ]
   },
+  "bangumi_feeds": {
+    "columns": [
+      {
+        "name": "feed_id",
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      {
+        "name": "name",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "url",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "feed_type",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'mikan'",
+        "pk": 0
+      },
+      {
+        "name": "enabled",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "1",
+        "pk": 0
+      },
+      {
+        "name": "aggregate",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "1",
+        "pk": 0
+      },
+      {
+        "name": "last_checked_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "last_status",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "last_error",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "item_count",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      }
+    ],
+    "indexes": [
+      {
+        "name": "sqlite_autoindex_bangumi_feeds_1",
+        "unique": 1,
+        "columns": [
+          "feed_id"
+        ]
+      },
+      {
+        "name": "sqlite_autoindex_bangumi_feeds_2",
+        "unique": 1,
+        "columns": [
+          "url"
+        ]
+      }
+    ],
+    "foreign_keys": []
+  },
+  "bangumi_items": {
+    "columns": [
+      {
+        "name": "item_id",
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      {
+        "name": "rule_id",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "feed_id",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "raw_title",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "torrent_url",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "magnet",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "info_hash",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "group_name",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "season",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "1",
+        "pk": 0
+      },
+      {
+        "name": "episode",
+        "type": "INTEGER",
+        "notnull": 0,
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "version",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "1",
+        "pk": 0
+      },
+      {
+        "name": "resolution",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "subtitle_lang",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "file_size",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "published_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "downloader",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'aria2'",
+        "pk": 0
+      },
+      {
+        "name": "gid",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "staging_dir",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "target_path",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "status",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'discovered'",
+        "pk": 0
+      },
+      {
+        "name": "error_msg",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      }
+    ],
+    "indexes": [
+      {
+        "name": "idx_bg_items_rule_ep",
+        "unique": 0,
+        "columns": [
+          "rule_id",
+          "season",
+          "episode",
+          "version"
+        ]
+      },
+      {
+        "name": "idx_bg_items_status",
+        "unique": 0,
+        "columns": [
+          "status",
+          "updated_at"
+        ]
+      },
+      {
+        "name": "sqlite_autoindex_bangumi_items_1",
+        "unique": 1,
+        "columns": [
+          "item_id"
+        ]
+      }
+    ],
+    "foreign_keys": []
+  },
+  "bangumi_rules": {
+    "columns": [
+      {
+        "name": "rule_id",
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      {
+        "name": "feed_id",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "official_title",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "raw_title",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "season",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "1",
+        "pk": 0
+      },
+      {
+        "name": "season_raw",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "group_name",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "subtitle_lang",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "resolution",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'1080p'",
+        "pk": 0
+      },
+      {
+        "name": "include_regex",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "exclude_regex",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "ep_offset",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      {
+        "name": "downloader",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'aria2'",
+        "pk": 0
+      },
+      {
+        "name": "save_root",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "rename_mode",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'move'",
+        "pk": 0
+      },
+      {
+        "name": "poster_url",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "backdrop_url",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "bangumi_id",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "tmdb_id",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "air_weekday",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      {
+        "name": "total_episodes",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      {
+        "name": "downloaded_episodes",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      {
+        "name": "latest_episode",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      {
+        "name": "enabled",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "1",
+        "pk": 0
+      },
+      {
+        "name": "auto_scrape",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "1",
+        "pk": 0
+      },
+      {
+        "name": "filter_tags_json",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'[]'",
+        "pk": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      }
+    ],
+    "indexes": [
+      {
+        "name": "idx_bg_rules_enabled",
+        "unique": 0,
+        "columns": [
+          "enabled",
+          "air_weekday",
+          "updated_at"
+        ]
+      },
+      {
+        "name": "sqlite_autoindex_bangumi_rules_1",
+        "unique": 1,
+        "columns": [
+          "rule_id"
+        ]
+      }
+    ],
+    "foreign_keys": []
+  },
   "compute_nodes": {
     "columns": [
       {

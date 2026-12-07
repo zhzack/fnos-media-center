@@ -259,6 +259,13 @@ class AlbumStore:
         "video_seek_step_sec": 5,
         "video_subtitle_font_size": "md",
         "enable_video_shortcuts": True,
+        "bangumi_enabled": True,
+        "bangumi_poll_interval_min": 30,
+        "bangumi_default_downloader": "aria2",
+        "bangumi_default_save_root": "",
+        "bangumi_default_rename_mode": "move",
+        "bangumi_default_exclude": "720p|合集|BIG5",
+        "bangumi_auto_scrape": True,
         "player_shortcuts": {
             "play_pause": "Space",
             "seek_back": "ArrowLeft",

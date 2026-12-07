@@ -26,8 +26,9 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 
 # 全局 schema 版本。每次改动 DDL 或 post 钩子都要 +1，并说明升级方式。
-# v2: 影视域新增 scrape_cache（统一网络刮削/合集/分集/演员缓存）、scrape_history（统一搜刮历史）与 download_races（多源竞速与洗版替换）。
-SCHEMA_VERSION = 2
+# v2: 影视域新增 scrape_cache、scrape_history、download_races。
+# v3: 影视域新增 bangumi_feeds、bangumi_rules、bangumi_items（原生 AutoBangumi 自动追番与重命名归档）。
+SCHEMA_VERSION = 3
 
 # 域 → 拥有的表。CI 用它判断"新表有没有主"，运行时用它做归属断言。
 DOMAIN_TABLES: dict[str, tuple[str, ...]] = {
@@ -50,6 +51,9 @@ DOMAIN_TABLES: dict[str, tuple[str, ...]] = {
         "scrape_cache",
         "scrape_history",
         "download_races",
+        "bangumi_feeds",
+        "bangumi_rules",
+        "bangumi_items",
     ),
     "nodes": ("compute_nodes", "node_tokens"),
     "tasks": ("app_tasks",),
@@ -294,6 +298,74 @@ CREATE TABLE IF NOT EXISTS download_races (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS bangumi_feeds (
+    feed_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    url TEXT UNIQUE NOT NULL,
+    feed_type TEXT NOT NULL DEFAULT 'mikan',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    aggregate INTEGER NOT NULL DEFAULT 1,
+    last_checked_at TEXT NOT NULL DEFAULT '',
+    last_status TEXT NOT NULL DEFAULT '',
+    last_error TEXT NOT NULL DEFAULT '',
+    item_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bangumi_rules (
+    rule_id TEXT PRIMARY KEY,
+    feed_id TEXT NOT NULL DEFAULT '',
+    official_title TEXT NOT NULL,
+    raw_title TEXT NOT NULL,
+    season INTEGER NOT NULL DEFAULT 1,
+    season_raw TEXT NOT NULL DEFAULT '',
+    group_name TEXT NOT NULL DEFAULT '',
+    subtitle_lang TEXT NOT NULL DEFAULT '',
+    resolution TEXT NOT NULL DEFAULT '1080p',
+    include_regex TEXT NOT NULL DEFAULT '',
+    exclude_regex TEXT NOT NULL DEFAULT '',
+    ep_offset INTEGER NOT NULL DEFAULT 0,
+    downloader TEXT NOT NULL DEFAULT 'aria2',
+    save_root TEXT NOT NULL DEFAULT '',
+    rename_mode TEXT NOT NULL DEFAULT 'move',
+    poster_url TEXT NOT NULL DEFAULT '',
+    backdrop_url TEXT NOT NULL DEFAULT '',
+    bangumi_id TEXT NOT NULL DEFAULT '',
+    tmdb_id TEXT NOT NULL DEFAULT '',
+    air_weekday INTEGER NOT NULL DEFAULT 0,
+    total_episodes INTEGER NOT NULL DEFAULT 0,
+    downloaded_episodes INTEGER NOT NULL DEFAULT 0,
+    latest_episode INTEGER NOT NULL DEFAULT 0,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    auto_scrape INTEGER NOT NULL DEFAULT 1,
+    filter_tags_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bangumi_items (
+    item_id TEXT PRIMARY KEY,
+    rule_id TEXT NOT NULL DEFAULT '',
+    feed_id TEXT NOT NULL DEFAULT '',
+    raw_title TEXT NOT NULL,
+    torrent_url TEXT NOT NULL DEFAULT '',
+    magnet TEXT NOT NULL DEFAULT '',
+    info_hash TEXT NOT NULL DEFAULT '',
+    group_name TEXT NOT NULL DEFAULT '',
+    season INTEGER NOT NULL DEFAULT 1,
+    episode INTEGER,
+    version INTEGER NOT NULL DEFAULT 1,
+    resolution TEXT NOT NULL DEFAULT '',
+    subtitle_lang TEXT NOT NULL DEFAULT '',
+    file_size TEXT NOT NULL DEFAULT '',
+    published_at TEXT NOT NULL DEFAULT '',
+    downloader TEXT NOT NULL DEFAULT 'aria2',
+    gid TEXT NOT NULL DEFAULT '',
+    staging_dir TEXT NOT NULL DEFAULT '',
+    target_path TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'discovered',
+    error_msg TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_movies_lib ON movies(library_id, title);
 CREATE INDEX IF NOT EXISTS idx_movies_year ON movies(year DESC, rating DESC);
 CREATE INDEX IF NOT EXISTS idx_watch_recent ON watch_history(last_watched_at DESC);
@@ -301,6 +373,9 @@ CREATE INDEX IF NOT EXISTS idx_scrape_cache_updated ON scrape_cache(cache_kind, 
 CREATE INDEX IF NOT EXISTS idx_scrape_history_movie ON scrape_history(movie_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_scrape_history_recent ON scrape_history(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_download_races_status ON download_races(status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_bg_rules_enabled ON bangumi_rules(enabled, air_weekday, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_bg_items_rule_ep ON bangumi_items(rule_id, season, episode, version DESC);
+CREATE INDEX IF NOT EXISTS idx_bg_items_status ON bangumi_items(status, updated_at DESC);
 """
 
 NODES_DDL = """

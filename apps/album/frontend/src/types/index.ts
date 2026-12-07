@@ -637,3 +637,118 @@ export interface PlaylistItem {
   thumb_url: string;
   created_at: string;
 }
+
+export interface BangumiConfig {
+  enabled: boolean;
+  poll_interval_min: number;
+  default_downloader: 'aria2' | 'qb' | string;
+  default_save_root: string;
+  default_rename_mode: 'move' | 'hardlink' | 'copy' | string;
+  default_exclude: string;
+  auto_scrape: boolean;
+}
+
+export interface BangumiOverview {
+  config: BangumiConfig;
+  feed_count: number;
+  enabled_feed_count: number;
+  rule_count: number;
+  active_rule_count: number;
+  downloading_count: number;
+  archived_count: number;
+  error_count: number;
+  libraries: MovieLibrary[];
+}
+
+export interface BangumiFeed {
+  feed_id: string;
+  name: string;
+  url: string;
+  feed_type: string;
+  enabled: boolean;
+  aggregate: boolean;
+  last_checked_at: string;
+  last_status: string;
+  last_error: string;
+  item_count: number;
+  created_at: string;
+}
+
+export interface BangumiRule {
+  rule_id: string;
+  feed_id: string;
+  official_title: string;
+  raw_title: string;
+  season: number;
+  season_raw: string;
+  group_name: string;
+  subtitle_lang: string;
+  resolution: string;
+  include_regex: string;
+  exclude_regex: string;
+  ep_offset: number;
+  downloader: 'aria2' | 'qb' | string;
+  save_root: string;
+  rename_mode: 'move' | 'hardlink' | 'copy' | string;
+  poster_url: string;
+  backdrop_url: string;
+  bangumi_id: string;
+  tmdb_id: string;
+  air_weekday: number;
+  total_episodes: number;
+  downloaded_episodes: number;
+  latest_episode: number;
+  enabled: boolean;
+  auto_scrape: boolean;
+  filter_tags: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BangumiItem {
+  item_id: string;
+  rule_id: string;
+  feed_id: string;
+  official_title?: string;
+  raw_title: string;
+  torrent_url: string;
+  magnet: string;
+  info_hash: string;
+  group_name: string;
+  season: number;
+  episode: number | null;
+  version: number;
+  resolution: string;
+  subtitle_lang: string;
+  file_size: string;
+  published_at: string;
+  downloader: string;
+  gid: string;
+  staging_dir: string;
+  target_path: string;
+  status: 'discovered' | 'queued' | 'downloading' | 'completed' | 'archived' | 'skipped' | 'replaced' | 'error' | string;
+  error_msg: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BangumiCalendarShow {
+  bangumi_id: string;
+  title: string;
+  original_title: string;
+  air_date: string;
+  air_weekday: number;
+  rating: number;
+  poster_url: string;
+  subscribed: boolean;
+  rule_id: string;
+  in_library: boolean;
+  local_movie_id?: number | null;
+}
+
+export interface BangumiCalendarDay {
+  weekday: number;
+  label_cn: string;
+  label_en: string;
+  items: BangumiCalendarShow[];
+}

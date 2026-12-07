@@ -1,5 +1,11 @@
 """Pure media domain utilities shared across spatial-album, spatial-lab, and CLI organizers."""
 
+from media_core.bangumi_parser import (
+    ParsedBangumiRelease,
+    build_standard_anime_path,
+    parse_bangumi_title,
+    sanitize_filename_component,
+)
 from media_core.codes import (
     CARIB_CODE_RE,
     CODE_REGEX,

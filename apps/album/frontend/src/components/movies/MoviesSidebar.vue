@@ -120,6 +120,14 @@ function libIcon(cat?: string): string {
         <span class="sb-label">📌 想看清单</span>
         <span v-if="(watchlistCount || 0) > 0" class="sb-count">{{ watchlistCount }}</span>
       </button>
+      <a
+        href="#/hub?tab=bangumi"
+        class="sb-item"
+        style="text-decoration: none;"
+        title="进入原生 AutoBangumi 自动追番、Mikan/Nyaa RSS 订阅与自动重命名入库"
+      >
+        <span class="sb-label">🌸 自动追番</span>
+      </a>
       <button
         class="sb-item"
         :class="{ active: !activeSubPage && onlyLiked }"

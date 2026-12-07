@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { api } from '../api/client';
 import { useSettings } from '../composables/useSettings';
 import { useToast } from '../composables/useToast';
+import HubBangumiPanel from './hub/HubBangumiPanel.vue';
 import HubCodeSnifferPanel from './hub/HubCodeSnifferPanel.vue';
 import HubCompareVideosPanel from './hub/HubCompareVideosPanel.vue';
 import HubConfigPanel from './hub/HubConfigPanel.vue';
@@ -18,8 +19,8 @@ const emit = defineEmits<{
 const { showToast } = useToast();
 const { appSettings } = useSettings();
 
-type HubSubTab = 'search' | 'tasks' | 'sniffer' | 'organize' | 'compare' | 'history' | 'settings';
-const VALID_HUB_TABS: HubSubTab[] = ['search', 'tasks', 'sniffer', 'organize', 'compare', 'history', 'settings'];
+type HubSubTab = 'search' | 'bangumi' | 'tasks' | 'sniffer' | 'organize' | 'compare' | 'history' | 'settings';
+const VALID_HUB_TABS: HubSubTab[] = ['search', 'bangumi', 'tasks', 'sniffer', 'organize', 'compare', 'history', 'settings'];
 const HUB_SUBTAB_KEY = 'spatial_album_hub_subtab';
 
 function readInitialHubSubTab(): HubSubTab {
@@ -171,6 +172,9 @@ onUnmounted(() => {
         <button class="btn-sm" :class="{ active: subTab === 'search' }" @click="subTab = 'search'">
           🔍 万能搜片
         </button>
+        <button class="btn-sm" :class="{ active: subTab === 'bangumi' }" @click="subTab = 'bangumi'">
+          🌸 自动追番 (AutoBangumi)
+        </button>
         <button class="btn-sm" :class="{ active: subTab === 'tasks' }" @click="subTab = 'tasks'">
           ⬇️ 下载任务
           <span v-if="activeTasks.length" class="nav-badge">{{ activeTasks.length }}</span>
@@ -205,6 +209,12 @@ onUnmounted(() => {
       :external-trigger="externalTrigger"
       @refresh-tasks="refreshTasks"
       @sync-movies="handleSyncToMovieWall"
+    />
+
+    <HubBangumiPanel
+      v-if="subTab === 'bangumi'"
+      @refresh-movies="emit('refresh-movies')"
+      @refresh-tasks="refreshTasks"
     />
 
     <HubDownloadTasksPanel
