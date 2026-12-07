@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>媒体中心 v2 · 设计系统原型</title>
+<style>
+:root{
+  --bg-app:#f7f7f8; --bg-surface:#fff; --bg-raised:#fff; --bg-sunken:#efeff1;
+  --bg-hover:#f0f0f2; --bg-selected:#e8f1f5; --bg-chip:#efeff1;
+  --fg-default:#1a1c1e; --fg-muted:#6b7075; --fg-subtle:#9aa0a6; --fg-inverse:#fff;
+  --border-subtle:#e6e7e9; --border-default:#d6d8db; --border-strong:#b9bdc2;
+  --brand:#0f7b8a; --brand-hover:#0d6b78; --brand-surface:#e8f1f5;
+  --accent:#b8730a; --accent-surface:#fbf1e0;
+  --success:#2f7a4d; --warning:#b8730a; --danger:#b3322b; --info:#2563a8;
+  --success-surface:#eaf4ee; --warning-surface:#fbf1e0; --danger-surface:#fbeceb; --info-surface:#e9f0f9;
+  --d-photo:#2563a8; --d-cinema:#6b4fa8; --d-bangumi:#a8447a; --d-acquire:#b8730a; --d-recon:#0f7b8a; --d-platform:#6b7075;
+  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:20px; --sp-6:24px; --sp-8:32px; --sp-10:40px; --sp-12:48px;
+  --radius-xs:4px; --radius-sm:6px; --radius-md:10px; --radius-lg:14px; --radius-full:999px;
+  --shadow-1:0 1px 2px rgba(0,0,0,.06); --shadow-2:0 4px 12px rgba(0,0,0,.10); --shadow-3:0 12px 32px rgba(0,0,0,.18);
+  --dur-fast:120ms; --dur-base:200ms; --ease:cubic-bezier(.2,.8,.3,1);
+  --nav-w:216px; --topbar-h:56px; --content-max:1440px;
+  --ph-a:#c8d6dc; --ph-b:#dfe6e9; --ph-c:#cfd8c8; --ph-d:#dcd2c6; --ph-e:#c9ccd8;
+  --ph-hl:.34; --ph-hl-poster:.40;
+}
+[data-theme="dark"]{
+  --bg-app:#101214; --bg-surface:#17191c; --bg-raised:#1e2124; --bg-sunken:#0c0e10;
+  --bg-hover:#23262a; --bg-selected:#1b2a30;
+  --fg-default:#e8eaec; --fg-muted:#9aa0a6; --fg-subtle:#6b7075; --fg-inverse:#101214;
+  --border-subtle:#24272b; --border-default:#33373c; --border-strong:#4a4f55;
+  --brand:#4fb8c9; --brand-hover:#6bc9d8; --brand-surface:#16323a;
+  --accent:#e0a03c; --accent-surface:#33260f;
+  --success:#5bbd84; --warning:#e0a03c; --danger:#e07068; --info:#7aa7e0;
+  --success-surface:#14251b; --warning-surface:#33260f; --danger-surface:#2e1614; --info-surface:#151f2e;
+  --d-photo:#7aa7e0; --d-cinema:#a892e0; --d-bangumi:#e08ab4; --d-acquire:#e0a03c; --d-recon:#4fb8c9; --d-platform:#9aa0a6;
+  --shadow-1:0 1px 2px rgba(0,0,0,.4); --shadow-2:0 4px 12px rgba(0,0,0,.5); --shadow-3:0 12px 32px rgba(0,0,0,.6);
+  --bg-chip:#212429;
+  --ph-a:#25313a; --ph-b:#1f282e; --ph-c:#242c26; --ph-d:#2c2721; --ph-e:#26262e;
+  --ph-hl:.10; --ph-hl-poster:.13;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{
+  background:var(--bg-app);color:var(--fg-default);
+  font-family:"Inter","Noto Sans SC",system-ui,-apple-system,"Segoe UI",sans-serif;
+  font-size:13px;line-height:1.5;-webkit-font-smoothing:antialiased;
+  transition:background var(--dur-base) var(--ease),color var(--dur-base) var(--ease);
+}
+button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
+input{font:inherit;color:inherit}
+svg{display:block}
+
+.app{display:grid;grid-template-columns:var(--nav-w) 1fr;grid-template-rows:var(--topbar-h) 1fr;height:100vh}
+
+.topbar{grid-column:1/-1;display:flex;align-items:center;gap:var(--sp-4);
+  padding:0 var(--sp-4) 0 var(--sp-5);background:var(--bg-surface);
+  border-bottom:1px solid var(--border-subtle);z-index:10}
+.brand{display:flex;align-items:center;gap:var(--sp-2);width:calc(var(--nav-w) - var(--sp-5));flex-shrink:0}
+.brand-mark{width:26px;height:26px;border-radius:7px;background:var(--brand);display:grid;place-items:center}
+.brand-mark svg{width:15px;height:15px;stroke:var(--fg-inverse);fill:none;stroke-width:1.8}
+.brand-name{font-size:14px;font-weight:500;letter-spacing:-.01em}
+
+.search{display:flex;align-items:center;gap:var(--sp-2);height:34px;flex:0 1 420px;
+  padding:0 var(--sp-3);border:1px solid var(--border-subtle);border-radius:var(--radius-sm);
+  background:var(--bg-sunken);color:var(--fg-muted);cursor:text;transition:all var(--dur-fast) var(--ease)}
+.search:hover{border-color:var(--border-default)}
+.search:focus-within{border-color:var(--brand);background:var(--bg-surface);box-shadow:0 0 0 3px var(--brand-surface)}
+.search svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.7;flex-shrink:0}
+.search span{flex:1;font-size:13px}
+.kbd{font-size:11px;padding:1px 5px;border:1px solid var(--border-default);border-radius:var(--radius-xs);
+  background:var(--bg-surface);color:var(--fg-muted);font-family:ui-monospace,monospace}
+
+.top-actions{margin-left:auto;display:flex;align-items:center;gap:var(--sp-1)}
+.icon-btn{width:34px;height:34px;border-radius:var(--radius-sm);display:grid;place-items:center;
+  color:var(--fg-muted);position:relative;transition:all var(--dur-fast) var(--ease)}
+.icon-btn:hover{background:var(--bg-hover);color:var(--fg-default)}
+.icon-btn:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.icon-btn svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.7}
+.dot{position:absolute;top:7px;right:7px;width:6px;height:6px;border-radius:50%;background:var(--accent);
+  border:1.5px solid var(--bg-surface)}
+.avatar{width:26px;height:26px;border-radius:50%;background:var(--brand-surface);color:var(--brand);
+  display:grid;place-items:center;font-size:11px;font-weight:500;margin-left:var(--sp-2)}
+
+.sidebar{background:var(--bg-surface);border-right:1px solid var(--border-subtle);
+  padding:var(--sp-3) var(--sp-2);overflow-y:auto;display:flex;flex-direction:column;gap:var(--sp-1)}
+.nav-label{font-size:11px;color:var(--fg-subtle);padding:var(--sp-3) var(--sp-3) var(--sp-1);
+  letter-spacing:.04em;text-transform:uppercase}
+.nav-item{display:flex;align-items:center;gap:var(--sp-3);height:36px;padding:0 var(--sp-3);
+  border-radius:var(--radius-sm);color:var(--fg-muted);text-align:left;width:100%;
+  transition:all var(--dur-fast) var(--ease);position:relative}
+.nav-item:hover{background:var(--bg-hover);color:var(--fg-default)}
+.nav-item.active{background:var(--bg-selected);color:var(--fg-default);font-weight:500}
+.nav-item.active::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:2px;
+  border-radius:2px;background:var(--nav-tone,var(--brand))}
+.nav-item svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.7;flex-shrink:0}
+.nav-item .ico{color:var(--nav-tone,currentColor);display:grid;place-items:center}
+.nav-item .count{margin-left:auto;font-size:11px;color:var(--fg-subtle);
+  background:var(--bg-chip);padding:1px 6px;border-radius:var(--radius-full);font-variant-numeric:tabular-nums}
+.nav-div{height:1px;background:var(--border-subtle);margin:var(--sp-2) var(--sp-3)}
+
+.main{overflow-y:auto;background:var(--bg-app)}
+.page{max-width:var(--content-max);margin:0 auto;padding:var(--sp-6) var(--sp-6) var(--sp-12)}
+
+.page-head{display:flex;align-items:flex-end;gap:var(--sp-4);margin-bottom:var(--sp-5)}
+.page-title{font-size:24px;font-weight:500;letter-spacing:-.02em;line-height:1.25}
+.page-sub{font-size:13px;color:var(--fg-muted);margin-top:2px}
+.page-head .actions{margin-left:auto;display:flex;gap:var(--sp-2)}
+
+.btn{display:inline-flex;align-items:center;gap:var(--sp-2);height:32px;padding:0 var(--sp-3);
+  border-radius:var(--radius-sm);font-size:13px;font-weight:500;white-space:nowrap;
+  transition:all var(--dur-fast) var(--ease);border:1px solid transparent}
+.btn svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.8}
+.btn-primary{background:var(--brand);color:var(--fg-inverse)}
+.btn-primary:hover{background:var(--brand-hover)}
+.btn-secondary{background:var(--bg-surface);border-color:var(--border-default);color:var(--fg-default)}
+.btn-secondary:hover{background:var(--bg-hover);border-color:var(--border-strong)}
+.btn-ghost{color:var(--fg-muted)}
+.btn-ghost:hover{background:var(--bg-hover);color:var(--fg-default)}
+.btn:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+
+.toolbar{display:flex;align-items:center;gap:var(--sp-2);margin-bottom:var(--sp-5);
+  padding-bottom:var(--sp-4);border-bottom:1px solid var(--border-subtle);flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 var(--sp-3);
+  border:1px solid var(--border-default);border-radius:var(--radius-full);font-size:12px;
+  color:var(--fg-muted);background:var(--bg-surface);transition:all var(--dur-fast) var(--ease)}
+.chip:hover{border-color:var(--border-strong);color:var(--fg-default)}
+.chip.on{background:var(--brand-surface);border-color:var(--brand);color:var(--brand);font-weight:500}
+.chip svg{width:13px;height:13px;stroke:currentColor;fill:none;stroke-width:1.8}
+.seg{display:flex;background:var(--bg-sunken);border-radius:var(--radius-sm);padding:2px;gap:2px;margin-left:auto}
+.seg button{width:30px;height:26px;border-radius:var(--radius-xs);display:grid;place-items:center;color:var(--fg-subtle)}
+.seg button.on{background:var(--bg-surface);color:var(--fg-default);box-shadow:var(--shadow-1)}
+.seg svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.7}
+
+.month{display:flex;align-items:baseline;gap:var(--sp-3);margin:var(--sp-6) 0 var(--sp-3)}
+.month:first-of-type{margin-top:0}
+.month h2{font-size:16px;font-weight:500}
+.month span{font-size:12px;color:var(--fg-subtle);font-variant-numeric:tabular-nums}
+
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:var(--sp-2)}
+.tile{position:relative;aspect-ratio:1;border-radius:var(--radius-md);overflow:hidden;
+  box-shadow:inset 0 0 0 1px rgba(0,0,0,.035);background:var(--bg-sunken);cursor:pointer;transition:transform var(--dur-fast) var(--ease),box-shadow var(--dur-fast) var(--ease)}
+.tile:hover{transform:translateY(-1px);box-shadow:var(--shadow-2)}
+.tile.sel{box-shadow:0 0 0 2px var(--brand),var(--shadow-2)}
+.tile.sel::after{content:"";position:absolute;inset:0;background:var(--brand);opacity:.14}
+.tile-fill{position:absolute;inset:0;background:var(--tone)}
+.tile-fill::before{content:"";position:absolute;inset:0;
+  background:radial-gradient(circle at 46% 40%,rgba(255,255,255,var(--ph-hl)),rgba(255,255,255,0) 52%)}
+.tile-fill::after{content:"";position:absolute;inset:0;
+  background:linear-gradient(150deg,rgba(255,255,255,.2),transparent 50%,rgba(0,0,0,.06))}
+[data-theme="dark"] .tile-fill::after{background:linear-gradient(150deg,rgba(255,255,255,.05),transparent 55%)}
+.tile-meta{position:absolute;left:0;right:0;bottom:0;padding:22px 8px 6px;
+  background:linear-gradient(transparent,rgba(0,0,0,.5));color:#fff;font-size:11px;
+  opacity:0;transition:opacity var(--dur-fast) var(--ease);display:flex;gap:6px;align-items:center}
+.tile:hover .tile-meta{opacity:1}
+.check{position:absolute;top:7px;left:7px;width:18px;height:18px;border-radius:50%;
+  border:1.5px solid rgba(255,255,255,.85);background:rgba(0,0,0,.18);display:grid;place-items:center;
+  opacity:0;transition:all var(--dur-fast) var(--ease)}
+.tile:hover .check{opacity:1}
+.tile.sel .check{opacity:1;background:var(--brand);border-color:var(--brand)}
+.check svg{width:11px;height:11px;stroke:#fff;fill:none;stroke-width:2.4;opacity:0}
+.tile.sel .check svg{opacity:1}
+
+.posters{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:var(--sp-4) var(--sp-3)}
+.poster{cursor:pointer}
+.poster-img{position:relative;aspect-ratio:2/3;border-radius:var(--radius-md);overflow:hidden;
+  box-shadow:inset 0 0 0 1px rgba(0,0,0,.035);background:var(--bg-sunken);transition:transform var(--dur-base) var(--ease),box-shadow var(--dur-base) var(--ease)}
+.poster:hover .poster-img{transform:translateY(-2px);box-shadow:var(--shadow-2)}
+.poster-fill{position:absolute;inset:0;background:var(--tone)}
+.poster-fill::before{content:"";position:absolute;inset:0;
+  background:radial-gradient(ellipse 62% 42% at 50% 34%,rgba(255,255,255,var(--ph-hl-poster)),rgba(255,255,255,0) 60%)}
+.poster-fill::after{content:"";position:absolute;inset:0;
+  background:linear-gradient(160deg,rgba(255,255,255,.16),transparent 40%,rgba(0,0,0,.34))}
+.badge-row{position:absolute;top:8px;left:8px;display:flex;gap:4px}
+.tag{font-size:10px;font-weight:500;padding:2px 6px;border-radius:var(--radius-xs);
+  background:rgba(0,0,0,.55);color:#fff;backdrop-filter:blur(4px)}
+.tag-accent{background:var(--accent)}
+.poster-title{font-size:13px;font-weight:500;margin-top:var(--sp-2);line-height:1.35;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.poster-sub{font-size:11px;color:var(--fg-subtle);margin-top:3px;display:flex;gap:6px;align-items:center}
+.rating{color:var(--accent);font-weight:500}
+.pbar-mini{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(255,255,255,.25)}
+.pbar-mini i{display:block;height:100%;background:var(--brand)}
+
+.card{background:var(--bg-surface);border:1px solid var(--border-subtle);
+  border-radius:var(--radius-lg);overflow:hidden}
+.card-head{padding:var(--sp-4) var(--sp-5);border-bottom:1px solid var(--border-subtle);
+  display:flex;align-items:center;gap:var(--sp-3)}
+.card-head h3{font-size:14px;font-weight:500}
+.card-head p{font-size:12px;color:var(--fg-muted);margin-top:1px}
+.card-body{padding:var(--sp-5)}
+
+table{width:100%;border-collapse:collapse}
+th{text-align:left;font-size:11px;font-weight:500;color:var(--fg-subtle);text-transform:uppercase;
+  letter-spacing:.04em;padding:0 var(--sp-3) var(--sp-2);border-bottom:1px solid var(--border-subtle)}
+td{padding:var(--sp-3);border-bottom:1px solid var(--border-subtle);vertical-align:middle}
+tbody tr:hover{background:var(--bg-hover)}
+tbody tr:last-child td{border-bottom:none}
+.trow{display:flex;align-items:center;gap:var(--sp-3)}
+.tico{width:30px;height:30px;border-radius:var(--radius-sm);display:grid;place-items:center;
+  background:var(--bg-sunken);flex-shrink:0}
+.tico svg{width:15px;height:15px;stroke:var(--fg-muted);fill:none;stroke-width:1.7}
+.tname{font-weight:500}
+.tsub{font-size:11px;color:var(--fg-subtle);margin-top:1px}
+.status{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:500;
+  padding:2px 8px;border-radius:var(--radius-full)}
+.status i{width:5px;height:5px;border-radius:50%;background:currentColor}
+.st-run{background:var(--info-surface);color:var(--info)}
+.st-warn{background:var(--warning-surface);color:var(--warning)}
+.st-ok{background:var(--success-surface);color:var(--success)}
+.st-err{background:var(--danger-surface);color:var(--danger)}
+.prog{height:5px;border-radius:var(--radius-full);background:var(--bg-sunken);overflow:hidden;width:100%}
+.prog i{display:block;height:100%;border-radius:var(--radius-full);background:var(--brand);
+  transition:width 600ms var(--ease)}
+.prog.warn i{background:var(--accent)}
+.mono{font-family:ui-monospace,monospace;font-size:11px;color:var(--fg-subtle);font-variant-numeric:tabular-nums}
+
+.selbar{position:fixed;left:50%;bottom:var(--sp-6);transform:translate(-50%,calc(100% + 40px));
+  background:var(--bg-raised);border:1px solid var(--border-default);border-radius:var(--radius-lg);
+  box-shadow:var(--shadow-3);padding:var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);
+  display:flex;align-items:center;gap:var(--sp-4);transition:transform var(--dur-base) var(--ease);z-index:40}
+.selbar.show{transform:translate(-50%,0)}
+.selbar .n{font-size:13px;font-weight:500}
+.selbar .sz{font-size:12px;color:var(--fg-subtle)}
+
+.settings-wrap{display:grid;grid-template-columns:200px 1fr;gap:var(--sp-6);align-items:start}
+.subnav{display:flex;flex-direction:column;gap:2px;position:sticky;top:0}
+.subnav button{position:relative;text-align:left;padding:var(--sp-2) var(--sp-3);border-radius:var(--radius-sm);
+  font-size:13px;color:var(--fg-muted);transition:all var(--dur-fast) var(--ease)}
+.subnav button:hover{background:var(--bg-hover);color:var(--fg-default)}
+.subnav button.on{background:var(--bg-selected);color:var(--fg-default);font-weight:500}
+.subnav button.on::before{content:"";position:absolute;left:0;top:7px;bottom:7px;width:2px;
+  border-radius:2px;background:var(--brand)}
+.field{display:flex;align-items:center;gap:var(--sp-4);padding:var(--sp-3) 0;border-bottom:1px solid var(--border-subtle)}
+.field:last-child{border-bottom:none}
+.field .lbl{flex:1}
+.field .lbl b{font-weight:500;font-size:13px;display:block}
+.field .lbl span{font-size:12px;color:var(--fg-subtle)}
+.inp{height:32px;width:220px;padding:0 var(--sp-3);border:1px solid var(--border-default);
+  border-radius:var(--radius-sm);background:var(--bg-sunken);font-size:13px;transition:all var(--dur-fast) var(--ease)}
+.inp:focus{outline:none;border-color:var(--brand);background:var(--bg-surface);box-shadow:0 0 0 3px var(--brand-surface)}
+.switch{width:36px;height:20px;border-radius:var(--radius-full);background:var(--border-strong);
+  position:relative;transition:background var(--dur-fast) var(--ease);flex-shrink:0}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;
+  background:#fff;box-shadow:var(--shadow-1);transition:transform var(--dur-fast) var(--ease)}
+.switch.on{background:var(--brand)}
+.switch.on::after{transform:translateX(16px)}
+
+.view{display:none}
+.view.on{display:block}
+.hint{font-size:12px;color:var(--fg-muted);margin-top:var(--sp-2)}
+@media (max-width:1023px){
+  .app{grid-template-columns:64px 1fr}
+  .brand{width:auto}.brand-name{display:none}
+  .nav-label,.nav-item span:not(.count){display:none}
+  .nav-item{justify-content:center;padding:0}
+  .settings-wrap{grid-template-columns:1fr}
+}
+@media (max-width:767px){
+  .page{padding:var(--sp-4)}
+  .search{display:none}
+  .grid{grid-template-columns:repeat(auto-fill,minmax(104px,1fr))}
+  .posters{grid-template-columns:repeat(auto-fill,minmax(110px,1fr))}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 15l5-5 4 4 3-3 6 6"/></svg></div>
+      <span class="brand-name">媒体中心</span>
+    </div>
+    <div class="search" tabindex="0">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <span>搜索照片、影片、番剧…</span>
+      <span class="kbd">⌘K</span>
+    </div>
+    <div class="top-actions">
+      <button class="icon-btn" title="任务" onclick="go('tasks')">
+        <svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="4"/></svg>
+        <span class="dot"></span>
+      </button>
+      <button class="icon-btn" title="通知"><svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 10-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M13.7 21a2 2 0 01-3.4 0"/></svg></button>
+      <button class="icon-btn" id="themeBtn" title="切换主题"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+      <div class="avatar">G</div>
+    </div>
+  </header>
+
+  <nav class="sidebar">
+    <div class="nav-label">媒体</div>
+    <button class="nav-item active" style="--nav-tone:var(--d-photo)" onclick="go('photos',this)">
+      <span class="ico"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17l5-5 4 4 3-3 4 4"/></svg></span>
+      <span>照片</span><span class="count">23.9k</span>
+    </button>
+    <button class="nav-item" style="--nav-tone:var(--d-cinema)" onclick="go('movies',this)">
+      <span class="ico"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3 9h18M8 5v4M16 5v4"/></svg></span>
+      <span>影视</span><span class="count">202</span>
+    </button>
+    <button class="nav-item" style="--nav-tone:var(--d-bangumi)" onclick="go('bangumi',this)">
+      <span class="ico"><svg viewBox="0 0 24 24"><path d="M5 5a14 14 0 0114 14M5 11a8 8 0 018 8"/><circle cx="5.6" cy="18.4" r="1.6"/></svg></span>
+      <span>追番</span><span class="count">6</span>
+    </button>
+    <button class="nav-item" style="--nav-tone:var(--d-acquire)" onclick="go('acquire',this)">
+      <span class="ico"><svg viewBox="0 0 24 24"><path d="M12 4v10M8 11l4 4 4-4"/><path d="M4 18h16"/></svg></span>
+      <span>获取</span>
+    </button>
+    <button class="nav-item" style="--nav-tone:var(--d-recon)" onclick="go('recon',this)">
+      <span class="ico"><svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg></span>
+      <span>3D 重建</span>
+    </button>
+    <div class="nav-div"></div>
+    <div class="nav-label">系统</div>
+    <button class="nav-item" style="--nav-tone:var(--d-platform)" onclick="go('tasks',this)">
+      <span class="ico"><svg viewBox="0 0 24 24"><path d="M9 11l2 2 4-4"/><rect x="3" y="4" width="18" height="16" rx="2.5"/></svg></span>
+      <span>任务中心</span><span class="count">2</span>
+    </button>
+    <button class="nav-item" style="--nav-tone:var(--d-platform)" onclick="go('settings',this)">
+      <span class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></span>
+      <span>设置</span>
+    </button>
+  </nav>
+
+  <main class="main">
+    <!-- T1 浏览型：照片 -->
+    <section class="page view on" id="v-photos">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">照片</h1>
+          <p class="page-sub">23,984 张 · 4 个库 · 最近扫描 2 小时前</p>
+        </div>
+        <div class="actions">
+          <button class="btn btn-secondary"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>添加目录</button>
+          <button class="btn btn-primary"><svg viewBox="0 0 24 24"><path d="M20.5 12a8.5 8.5 0 11-2.6-6.1"/><path d="M20.5 3.6v5h-5"/></svg>重新扫描</button>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <button class="chip on">全部</button>
+        <button class="chip">照片</button>
+        <button class="chip">视频</button>
+        <button class="chip">Live</button>
+        <button class="chip"><svg viewBox="0 0 24 24"><path d="M3 6h18M6 12h12M10 18h4"/></svg>筛选</button>
+        <button class="chip"><svg viewBox="0 0 24 24"><path d="M8 6h10M8 12h7M8 18h4"/><path d="M4 6h.01M4 12h.01M4 18h.01"/></svg>按日期</button>
+        <div class="seg">
+          <button class="on"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></button>
+          <button><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+        </div>
+      </div>
+
+      <div class="month"><h2>2026 年 12 月</h2><span>184 项</span></div>
+      <div class="grid" id="g1"></div>
+      <div class="month"><h2>2026 年 11 月</h2><span>612 项</span></div>
+      <div class="grid" id="g2"></div>
+    </section>
+
+    <!-- T1 浏览型：影视 -->
+    <section class="page view" id="v-movies">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">影视</h1>
+          <p class="page-sub">202 部 · 5 个库 · 3 部待刮削</p>
+        </div>
+        <div class="actions">
+          <button class="btn btn-secondary"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>搜片</button>
+          <button class="btn btn-primary"><svg viewBox="0 0 24 24"><path d="M20.5 12a8.5 8.5 0 11-2.6-6.1"/><path d="M20.5 3.6v5h-5"/></svg>扫描库</button>
+        </div>
+      </div>
+      <div class="toolbar">
+        <button class="chip on">全部</button>
+        <button class="chip">继续观看</button>
+        <button class="chip">电影</button>
+        <button class="chip">剧集</button>
+        <button class="chip">待看<span style="color:var(--fg-subtle)">14</span></button>
+        <button class="chip"><svg viewBox="0 0 24 24"><path d="M3 6h18M6 12h12M10 18h4"/></svg>筛选</button>
+        <button class="chip"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h6"/></svg>最近添加</button>
+      </div>
+      <div class="posters" id="p1"></div>
+    </section>
+
+    <!-- T2 列表型：任务中心 -->
+    <section class="page view" id="v-tasks">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">任务中心</h1>
+          <p class="page-sub">2 个进行中 · 1 个待重试 · 今日完成 47 个</p>
+        </div>
+        <div class="actions"><button class="btn btn-secondary">全部取消</button></div>
+      </div>
+      <div class="toolbar">
+        <button class="chip on">全部</button>
+        <button class="chip">进行中</button>
+        <button class="chip">失败</button>
+        <button class="chip">已完成</button>
+      </div>
+      <div class="card"><div class="card-body" style="padding:0">
+        <table>
+          <thead><tr><th style="width:34%">任务</th><th>来源</th><th>状态</th><th style="width:190px">进度</th><th>耗时</th><th></th></tr></thead>
+          <tbody id="tbody"></tbody>
+        </table>
+      </div></div>
+      <p class="hint">每条失败任务标注失败阶段（拉取 / 匹配 / 推送 / 重命名），点「查看」可看结构化日志。</p>
+    </section>
+
+    <!-- T4 工作台型：设置 -->
+    <section class="page view" id="v-settings">
+      <div class="page-head">
+        <div><h1 class="page-title">设置</h1><p class="page-sub">改动即时生效 · 密钥不以明文回显</p></div>
+        <div class="actions"><button class="btn btn-secondary">导出配置</button><button class="btn btn-primary">保存</button></div>
+      </div>
+      <div class="settings-wrap">
+        <div class="subnav">
+          <button class="on">刮削与元数据</button>
+          <button>下载与竞速</button>
+          <button>存储与挂载</button>
+          <button>算力节点</button>
+          <button>通知</button>
+          <button>诊断</button>
+        </div>
+        <div style="display:grid;gap:var(--sp-4)">
+          <div class="card">
+            <div class="card-head"><div><h3>刮削</h3><p>TMDB 与豆瓣双引擎，按库分别配置</p></div></div>
+            <div class="card-body" style="padding-top:var(--sp-2);padding-bottom:var(--sp-2)">
+              <div class="field"><div class="lbl"><b>TMDB API Key</b><span>已配置 · 最后更新 12 天前</span></div><input class="inp" type="password" value="****************" ></div>
+              <div class="field"><div class="lbl"><b>首选语言</b><span>影响标题与简介</span></div><input class="inp" value="简体中文"></div>
+              <div class="field"><div class="lbl"><b>代理</b><span>留空则直连；失败自动回落</span></div><input class="inp" placeholder="http://…"></div>
+              <div class="field"><div class="lbl"><b>刮削源优先级</b><span>TMDB 优先，豆瓣兜底</span></div><div class="switch on"></div></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div><h3>下载与竞速</h3><p>多源并发择优，胜出后自动替换</p></div></div>
+            <div class="card-body" style="padding-top:var(--sp-2);padding-bottom:var(--sp-2)">
+              <div class="field"><div class="lbl"><b>并发源数</b><span>同时尝试几个来源</span></div><input class="inp" value="3"></div>
+              <div class="field"><div class="lbl"><b>最低速度</b><span>低于此值判为失败源</span></div><input class="inp" value="300 KB/s"></div>
+              <div class="field"><div class="lbl"><b>自动替换旧文件</b><span>胜出源完成后替换</span></div><div class="switch on"></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 占位视图 -->
+    <section class="page view" id="v-bangumi">
+      <div class="page-head"><div><h1 class="page-title">追番</h1><p class="page-sub">6 个源 · 6 条规则 · 本周收 4 集</p></div>
+      <div class="actions"><button class="btn btn-primary">一键订阅</button></div></div>
+      <div class="card"><div class="card-body" id="bg-body"></div></div>
+    </section>
+    <section class="page view" id="v-acquire">
+      <div class="page-head"><div><h1 class="page-title">获取</h1><p class="page-sub">8 个站点 · 单站超时不影响其它站</p></div></div>
+      <div class="card"><div class="card-body" style="padding:var(--sp-10);text-align:center;color:var(--fg-muted)">输入片名开始检索，候选按「标题相似度 + 年份 + 规格」打分</div></div>
+    </section>
+    <section class="page view" id="v-recon">
+      <div class="page-head"><div><h1 class="page-title">3D 重建</h1><p class="page-sub">2 个节点在线 · 队列 1</p></div></div>
+      <div class="card"><div class="card-body" style="padding:var(--sp-10);text-align:center;color:var(--fg-muted)">提交作业后，可在此查看进度、预览产物并发布到相册</div></div>
+    </section>
+  </main>
+</div>
+
+<div class="selbar" id="selbar">
+  <div><span class="n">已选 <b id="seln">0</b> 项</span> <span class="sz" id="selsz">· 0 MB</span></div>
+  <button class="btn btn-ghost">下载</button>
+  <button class="btn btn-ghost">加入相簿</button>
+  <button class="btn btn-secondary">移到回收站</button>
+  <button class="btn btn-ghost" onclick="clearSel()">取消</button>
+</div>
+
+<script>
+const tones=['--ph-a','--ph-b','--ph-c','--ph-d','--ph-e'];
+const names=['IMG_2481.HEIC','20261203_1412.jpg','DSC_0421.NEF','IMG_2493.jpg','VID_0250.MP4','PANO_0031.jpg','IMG_2501.HEIC','DSC_0444.JPG'];
+
+function fill(el,i,tone){el.style.setProperty('--tone',`var(${tones[tone%tones.length]})`);}
+
+// 照片网格
+[['g1',18],['g2',14]].forEach(([id,n],gi)=>{
+  const g=document.getElementById(id);
+  for(let i=0;i<n;i++){
+    const t=document.createElement('div');
+    t.className='tile';
+    t.onclick=()=>{t.classList.toggle('sel');syncSel();};
+    t.innerHTML='<div class="tile-fill"></div>'+
+      '<div class="check"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-9"/></svg></div>'+
+      '<div class="tile-meta">'+names[i%names.length]+'</div>';
+    fill(t.querySelector('.tile-fill'),i,gi*2+i);
+    g.appendChild(t);
+  }
+});
+
+// 影视海报
+const movies=[
+  ['沙丘：第二部','2024','8.4',0,'4K'],['繁花','2023','8.7',1,'剧集'],['奥本海默','2023','8.8',2,''],
+  ['流浪地球 3','2026','—',3,'新'],['怒海战记','2025','7.9',4,''],['宇宙探索编辑部','2023','8.1',0,''],
+  ['进击的巨人 最终季','2023','9.1',1,'完结'],['蜘蛛侠：纵横宇宙','2023','8.5',2,'4K'],
+  ['周处除三害','2024','7.6',3,''],['看不见的顶峰','2024','8.2',4,''],['缝合世界','2025','6.9',0,''],['深海','2023','7.8',2,'4K']
+];
+const p1=document.getElementById('p1');
+movies.forEach(([t,y,r,tn,tag],i)=>{
+  const d=document.createElement('div');
+  d.className='poster';
+  d.innerHTML=`<div class="poster-img"><div class="poster-fill"></div>
+    <div class="badge-row">${tag?`<span class="tag ${tag==='新'?'tag-accent':''}">${tag}</span>`:''}</div>
+    ${i===1?'<div class="pbar-mini"><i style="width:62%"></i></div>':''}</div>
+    <div class="poster-title">${t}</div>
+    <div class="poster-sub"><span>${y}</span><span class="rating">★ ${r}</span></div>`;
+  fill(d.querySelector('.poster-fill'),i,tn*2+i);
+  p1.appendChild(d);
+});
+
+// 任务表
+const tasks=[
+  ['扫描「照片库 2026」','照片','运行中','正在扫描 8 421 / 23 984','12:04','st-run','brand',35],
+  ['刮削 3 部待处理影片','影视','运行中','TMDB 匹配 2 / 3','0:41','st-run','brand',66],
+  ['推送《进击的巨人》第 5 集','追番','待重试','推送阶段超时 · 第 2 次重试','—','st-warn','warn',0],
+  ['整理「沙丘：第二部」','获取','已完成','落地到 影视库 A','1:12','st-ok','brand',100],
+  ['去重扫描（哈希）','照片','已完成','发现 214 组重复','3:28','st-ok','brand',100],
+  ['拉取「进击的巨人」RSS','追番','已完成','新增 1 条 · 已匹配规则','0:06','st-ok','brand',100],
+  ['转码 4 个 HEIC 缩略图','照片','已完成','4 项 · 平均 38 ms/项','0:18','st-ok','brand',100],
+  ['探测节点 mac-mini-m4','3D 重建','已完成','M4 / 16 GB · 可用','0:04','st-ok','brand',100],
+  ['备份索引库（WAL）','任务中心','已完成','sqlite3 .backup · 214 MB','1:51','st-ok','brand',100]
+];
+const tb=document.getElementById('tbody');
+tasks.forEach(([n,src,st,step,time,cls,pc,pct])=>{
+  const tr=document.createElement('tr');
+  tr.innerHTML=`<td><div class="trow"><div class="tico"><svg viewBox="0 0 24 24"><path d="M9 11l2 2 4-4"/><rect x="3" y="4" width="18" height="16" rx="2.5"/></svg></div>
+    <div><div class="tname">${n}</div><div class="tsub">${step}</div></div></div></td>
+    <td style="color:var(--fg-muted)">${src}</td>
+    <td><span class="status ${cls}"><i></i>${st}</span></td>
+    <td><div class="prog ${pc==='warn'?'warn':''}"><i style="width:${pct}%"></i></div></td>
+    <td class="mono">${time}</td>
+    <td style="text-align:right"><button class="btn btn-ghost" style="height:26px">查看</button></td>`;
+  tb.appendChild(tr);
+});
+
+// 追番列表
+const bgs=[['进击的巨人 最终季','Mikan','第 5 集已收','st-ok'],['葬送的芙莉莲','Mikan','第 28 集已收','st-ok'],['某科学的超电磁炮 F','Nyaa','推送超时 · 可重试','st-warn']];
+document.getElementById('bg-body').innerHTML=bgs.map(([t,src,s,cls])=>
+  `<div class="field"><div class="lbl"><b>${t}</b><span>${src}</span></div><span class="status ${cls}"><i></i>${s}</span><button class="btn btn-ghost" style="height:26px">详情</button></div>`
+).join('');
+
+function syncSel(){
+  const n=document.querySelectorAll('.tile.sel').length;
+  document.getElementById('seln').textContent=n;
+  document.getElementById('selsz').textContent='· '+(n*3.2).toFixed(1)+' MB';
+  document.getElementById('selbar').classList.toggle('show',n>0);
+}
+function clearSel(){document.querySelectorAll('.tile.sel').forEach(t=>t.classList.remove('sel'));syncSel();}
+
+const views=['photos','movies','tasks','settings','bangumi','acquire','recon'];
+function go(name,btn){
+  views.forEach(v=>document.getElementById('v-'+v).classList.toggle('on',v===name));
+  document.querySelectorAll('.nav-item').forEach(b=>b.classList.remove('active'));
+  if(btn){btn.classList.add('active')}
+  else{document.querySelectorAll('.nav-item').forEach(b=>{
+    if(b.getAttribute('onclick')&&b.getAttribute('onclick').includes("'"+name+"'"))b.classList.add('active');});}
+  document.querySelector('.main').scrollTop=0;
+  clearSel();
+  if(location.hash.slice(1)!==name) history.replaceState(null,'','#'+name);
+}
+function fromHash(){
+  const h=location.hash.slice(1);
+  if(views.includes(h)) go(h);
+}
+window.addEventListener('hashchange',fromHash);
+fromHash();
+
+document.getElementById('themeBtn').onclick=()=>{
+  const h=document.documentElement;
+  h.dataset.theme=h.dataset.theme==='dark'?'light':'dark';
+};
+</script>
+</body>
+</html>
