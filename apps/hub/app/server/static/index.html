@@ -239,8 +239,8 @@
     <!-- 3. Embedded Unified Workspaces (Same-origin Reverse Proxied) -->
     <div id="pane-media" class="embed-pane">
       <div class="embed-bar">
-        <span>🎬 Media Hub（媒体检索 · 磁力精选 · Aria2 下载 · 刮削整理）</span>
-        <a id="ext-media" href="#" target="_blank">↗ 独立窗口打开 (:8090)</a>
+        <span>🎬 Media Hub（已并入 8810 /api/v1/acquire：媒体检索 · 磁力精选 · Aria2 · 工具）</span>
+        <a id="ext-media" href="#" target="_blank">↗ 独立窗口打开 (:8810)</a>
       </div>
       <iframe id="frame-media" class="embed-frame"></iframe>
     </div>
@@ -302,7 +302,7 @@
       return `${(b / Math.pow(1024, i)).toFixed(i >= 2 ? 2 : 0)} ${u[i]}`;
     };
 
-    document.getElementById("ext-media").href = urlFor(8090, "/");
+    document.getElementById("ext-media").href = urlFor(8810, "/");
     document.getElementById("ext-album").href = urlFor(8810, "/");
     document.getElementById("ext-3d").href = urlFor(8765, "/");
 

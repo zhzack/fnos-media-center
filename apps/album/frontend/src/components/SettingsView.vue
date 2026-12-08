@@ -403,7 +403,7 @@ async function triggerBatchJavOrganize() {
         </label>
         <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted);">
           <span>Media Hub 搜片下载服务地址</span>
-          <input v-model="appSettings.media_hub_url" type="text" placeholder="http://127.0.0.1:8090" />
+          <input v-model="appSettings.media_hub_url" type="text" placeholder="留空默认内置 /api/v1/acquire（外置可填 http://...）" />
         </label>
       </div>
 

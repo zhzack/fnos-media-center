@@ -42,7 +42,6 @@ PROTECTED_APPS = {"fnos_hub"}
 
 PROXY_TARGETS: dict[str, tuple[str, int]] = {
     "album": ("127.0.0.1", 8810),
-    "media": ("127.0.0.1", 8090),
     "3d": ("127.0.0.1", 8765),
 }
 
@@ -61,38 +60,16 @@ HOP_BY_HOP_HEADERS = {
 
 CUSTOM_SERVICE_META: dict[str, dict[str, Any]] = {
     "fnos-media-hub.service": {
-        "title": "Media Hub 媒体检索与下载",
-        "desc": "磁力检索、刮削整理与飞牛影视库联动 Web 服务",
-        "port": 8090,
-        "path": "/",
-        "tab": "media",
+        "title": "Media Hub（已并入 8810 /api/v1/acquire）", "desc": "原 8090 服务已并入空间相册 8810 进程内运行，验收后可停止",
+        "port": 8810, "path": "/", "tab": "album",
     },
     "spatial-3d-lab.service": {
-        "title": "Spatial 3D Lab 工作台",
-        "desc": "单图 3D 视角与三维重建 Studio（联动空间相册与 Mac mini）",
-        "port": 8765,
-        "path": "/",
-        "tab": "3d",
+        "title": "Spatial 3D Lab 工作台", "desc": "单图 3D 视角与三维重建 Studio（联动空间相册与 Mac mini）",
+        "port": 8765, "path": "/", "tab": "3d",
     },
-    "pc-controller-mqtt.service": {
-        "title": "PC 控制器 MQTT 桥接",
-        "desc": "NAS MQTT 与 ESP32-S3 台式机免驱硬件控制桥接守护进程",
-        "port": None,
-        "path": "",
-    },
-    "mosquitto.service": {
-        "title": "Mosquitto MQTT 中枢",
-        "desc": "局域网智能家居与 IoT 设备核心 MQTT Broker",
-        "port": 1883,
-        "path": "",
-    },
-    "mihomo-forward.service": {
-        "title": "Mihomo 旁路由转发规则",
-        "desc": "Meta 虚拟网卡 iptables FORWARD 放行守护",
-        "port": None,
-        "path": "",
-        "tab": "clash",
-    },
+    "pc-controller-mqtt.service": {"title": "PC 控制器 MQTT 桥接", "desc": "NAS MQTT 与 ESP32-S3 台式机免驱硬件控制桥接守护进程", "port": None, "path": ""},
+    "mosquitto.service": {"title": "Mosquitto MQTT 中枢", "desc": "局域网智能家居与 IoT 设备核心 MQTT Broker", "port": 1883, "path": ""},
+    "mihomo-forward.service": {"title": "Mihomo 旁路由转发规则", "desc": "Meta 虚拟网卡 iptables FORWARD 放行守护", "port": None, "path": "", "tab": "clash"},
 }
 
 KNOWN_APP_LINKS: dict[str, dict[str, Any]] = {
@@ -317,7 +294,7 @@ def discover_custom_services() -> list[dict[str, Any]]:
         "enabled": "daemon",
         "port": 6800,
         "path": "",
-        "tab": "media",
+        "tab": "album",
         "protected": True,
     })
     return services
@@ -533,6 +510,8 @@ class HubHandler(BaseHTTPRequestHandler):
 
     def _detect_proxy_target(self, raw_path: str) -> tuple[str, str] | None:
         """Match /p/<target>/... directly or infer from Referer for root-relative subresource requests."""
+        if raw_path.startswith("/p/media/api/"):
+            return "album", "/api/v1/acquire/" + raw_path[len("/p/media/api/"):]
         for key in PROXY_TARGETS:
             prefix = f"/p/{key}"
             if raw_path == prefix:
@@ -618,9 +597,14 @@ class HubHandler(BaseHTTPRequestHandler):
 
     def _dispatch(self) -> None:
         parsed = urlparse(self.path)
-        if self.path == "/p/album" or self.path == "/p/media" or self.path == "/p/3d":
-            self.send_response(HTTPStatus.MOVED_PERMANENTLY)
-            self.send_header("Location", self.path + "/")
+        if self.path in ("/p/media", "/p/media/", "/p/album", "/p/3d"):
+            status, loc = (
+                (HTTPStatus.FOUND, "/p/album/")
+                if self.path.startswith("/p/media")
+                else (HTTPStatus.MOVED_PERMANENTLY, self.path + "/")
+            )
+            self.send_response(status)
+            self.send_header("Location", loc)
             self.send_header("Content-Length", "0")
             self.end_headers()
             return

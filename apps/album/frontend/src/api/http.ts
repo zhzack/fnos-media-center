@@ -28,17 +28,17 @@ export function setMediaHubBase(url: string | undefined | null): void {
   _configuredMediaHubUrl = (url || '').trim().replace(/\/+$/, '');
 }
 
+const INPROC_HUB_SENTINELS = new Set(['', 'internal', 'inproc', 'http://127.0.0.1:8090', 'http://localhost:8090']);
+
 export function resolveMediaHubUrl(subpath: string): string {
   const cleanSub = subpath.replace(/^\/+/, '');
-  if (typeof window !== 'undefined' && window.location.pathname.startsWith('/p/album')) {
-    return `/p/media/api/${cleanSub}`;
+  const normBase = _configuredMediaHubUrl.toLowerCase();
+  if (INPROC_HUB_SENTINELS.has(normBase)) {
+    return `/api/v1/acquire/${cleanSub}`;
   }
   const host = typeof window !== 'undefined' ? window.location.hostname : '127.0.0.1';
-  const proto = typeof window !== 'undefined' ? window.location.protocol : 'http:';
   let base = _configuredMediaHubUrl;
-  if (!base) {
-    base = `${proto}//${host}:8090`;
-  } else if (host && host !== '127.0.0.1' && host !== 'localhost') {
+  if (host && host !== '127.0.0.1' && host !== 'localhost') {
     try {
       const u = new URL(base);
       if (u.hostname === '127.0.0.1' || u.hostname === 'localhost') {

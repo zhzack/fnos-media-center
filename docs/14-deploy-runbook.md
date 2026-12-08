@@ -192,12 +192,25 @@ NAS 上这一份把 **sudo 密码明文写进了脚本**（仓库里的是干净
 ```bash
 # 8810
 curl -s http://192.168.68.146:8810/api/v1/health | python -c "import sys,json;d=json.load(sys.stdin);print(d['version'],d['stats'])"
+# 8810 验收内置 acquire（M3b 并入原 8090 后）
+curl -s http://192.168.68.146:8810/api/v1/acquire/health
+curl -s http://192.168.68.146:8810/api/v1/acquire/config
 # 8765
 curl -s http://192.168.68.146:8765/api/health | python -c "import sys,json;d=json.load(sys.stdin);print(d['python'],d['viewer_index'])"
-# 8090（M6 起有健康检查，别只看首页 200）
+# 8090（过渡期仍可检查；确认 8810 /api/v1/acquire/* 验收通过后按下方清单下线）
 curl -s http://192.168.68.146:8090/api/health
 python scripts/deploy_media_hub.py --check
 ```
+
+### 8090 并入 8810（M3b）上线与退场清单
+
+1. **8810 依赖补齐**：[`apps/album/app/server/requirements.txt`](../apps/album/app/server/requirements.txt) 已包含 `requests>=2.31` 与 `beautifulsoup4>=4.12`；部署至 NAS 后确认 `/vol1/@appdata/spatial_album/.venv/bin/python -c "import requests, bs4"` 正常。
+2. **配置与台账幂等迁移**：8810 启动时 [`AcquireConfigStore`](../apps/album/app/server/spatial_album/acquire/config.py) 自动将 `/vol1/1000/tools/media-organizer/config.json` 与 `history/` 幂等导入 `/vol1/@appdata/spatial_album/acquire_config.json` 及 `acquire_history/`（仅在目标缺失时复制，不覆盖已有修改）。
+3. **8090 服务退场（验收通过后在 NAS root/chroot 执行）**：
+   ```bash
+   systemctl disable --now fnos-media-hub.service
+   ```
+   Portal (`apps/hub`) 已将 `/p/media/api/*` 重写到 8810 `/api/v1/acquire/*`，并将 `/p/media` 重定向至 `/p/album/`，退场后不再依赖 8090 端口。
 
 再看日志（都以 root 写入，普通用户读不到 `journalctl`）：
 

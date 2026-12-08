@@ -23,7 +23,7 @@ const appSettings = ref<AppSettings>({
   http_proxy: 'http://127.0.0.1:7897',
   tmdb_api_key: '',
   javinfo_api_key: '',
-  media_hub_url: 'http://127.0.0.1:8090',
+  media_hub_url: '',
   default_hide_raw: true,
   hide_jav: false,
   auto_skip_movie_libs: true,
