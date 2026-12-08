@@ -106,4 +106,38 @@ export const hubApi = {
     if (params.start && params.start > 0.5) qs.set('start', String(params.start));
     return resolveMediaHubUrl(`torrserver/stream?${qs.toString()}`);
   },
+  hubOnlineRules: () => apiRequest<{ success: boolean; rules: any[] }>(resolveMediaHubUrl('online/rules')),
+  hubOnlineImportRules: (rules: any) => postJson<any>(resolveMediaHubUrl('online/rules/import'), { rules }),
+  hubOnlineSyncRules: (payload: { index_url: string; names?: string[]; limit?: number }) =>
+    postJson<any>(resolveMediaHubUrl('online/rules/sync'), payload),
+  hubOnlineToggleRule: (name: string, enabled: boolean) =>
+    apiRequest<any>(resolveMediaHubUrl(`online/rules/${encodeURIComponent(name)}`), {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+    }),
+  hubOnlineDeleteRule: (name: string) =>
+    apiRequest<any>(resolveMediaHubUrl(`online/rules/${encodeURIComponent(name)}`), { method: 'DELETE' }),
+  hubOnlineSearch: (query: string, rules?: string[]) =>
+    postJson<{ success: boolean; query: string; items: any[]; rule_stats: any[] }>(
+      resolveMediaHubUrl('online/search'),
+      { query, rules }
+    ),
+  hubOnlineChapters: (rule_name: string, source_url: string) =>
+    postJson<{ success: boolean; rule_name: string; roads: Array<{ name: string; episodes: Array<{ index: number; title: string; url: string }> }> }>(
+      resolveMediaHubUrl('online/chapters'),
+      { rule_name, source_url }
+    ),
+  hubOnlineResolve: (rule_name: string, episode_url: string) =>
+    postJson<{ success: boolean; stream_url?: string; stream_type?: string; referer?: string; user_agent?: string; page_url?: string; error?: string }>(
+      resolveMediaHubUrl('online/resolve'),
+      { rule_name, episode_url }
+    ),
+  resolveOnlineProxyUrl: (params: { url: string; referer?: string; ua?: string; remux?: boolean }) => {
+    const qs = new URLSearchParams({ url: params.url });
+    if (params.referer) qs.set('referer', params.referer);
+    if (params.ua) qs.set('ua', params.ua);
+    if (params.remux) qs.set('remux', '1');
+    return resolveMediaHubUrl(`online/proxy?${qs.toString()}`);
+  },
 };

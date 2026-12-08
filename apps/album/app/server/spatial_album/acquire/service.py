@@ -14,6 +14,7 @@ from typing import Any, Callable
 from media_core.codes import extract_codes_from_text
 from spatial_album.acquire.aria2_client import Aria2Client, default_download_dir
 from spatial_album.acquire.config import AcquireConfigStore, test_indexer_connection
+from spatial_album.acquire.kazumi_engine import KazumiEngine, KazumiRuleStore
 from spatial_album.acquire.qb_client import fetch_qb_tasks, push_to_qbittorrent, qb_task_action, test_qb_connection
 from spatial_album.acquire.routing import list_routing_presets
 from spatial_album.acquire.torrserver_client import (
@@ -80,6 +81,8 @@ class AcquireService:
             torrents_dir=self.data_dir / "acquire_torrents",
             fallback_download_dir=self.downloads_dir,
         )
+        self.kazumi_store = KazumiRuleStore(self.data_dir)
+        self.kazumi_engine = KazumiEngine(self.kazumi_store, proxy_getter=self._resolve_search_proxy)
         self._org_lock = threading.Lock()
         self._org_history_file = self.history_dir / "organize_tasks.json"
         self.config_store.import_legacy_if_needed()
@@ -92,6 +95,10 @@ class AcquireService:
         except Exception as exc:
             logger.debug("Failed reading hide_jav setting: %s", exc)
             return False
+
+    def _resolve_search_proxy(self) -> str:
+        cfg = self.config_store.load()
+        return str((cfg.get("search") or {}).get("proxy") or self._app_settings().get("http_proxy") or "").strip()
 
     def _app_settings(self) -> dict[str, Any]:
         try:

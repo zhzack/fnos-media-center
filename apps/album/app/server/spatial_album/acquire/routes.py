@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 import requests
 
 from media_asset import iter_live_remux_url
+from spatial_album.acquire.online_routes import register_online_routes
 from spatial_album.acquire.service import AcquireService
 
 
@@ -234,3 +235,5 @@ def register_acquire_routes(
                 upstream.close()
 
         return StreamingResponse(_iter_upstream(), status_code=upstream.status_code, media_type=media_type, headers=fwd_headers)
+
+    register_online_routes(app, acquire_svc=acquire_svc)

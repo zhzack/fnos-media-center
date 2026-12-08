@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router';
 import { bangumiApi } from '../../api/bangumiApi';
 import { useToast } from '../../composables/useToast';
 import BangumiAllEraSearchModal from './BangumiAllEraSearchModal.vue';
+import OnlineWatchModal from './OnlineWatchModal.vue';
 import TorrentStreamModal from './TorrentStreamModal.vue';
 import type {
   BangumiCalendarDay,
@@ -24,6 +25,9 @@ const router = useRouter();
 const { showToast } = useToast();
 
 const streamTarget = ref<{ magnet: string; torrentUrl: string; title: string; poster: string; saveDir: string } | null>(null);
+const showOnlineModal = ref(false);
+const onlineQuery = ref('');
+function openOnlineWatch(q = '') { onlineQuery.value = q; showOnlineModal.value = true; }
 function openWatchMovie(movieId?: number | null, playNow = true) {
   if (!movieId) return;
   void router.push({ name: 'movies', query: playNow ? { movieId: String(movieId), play: '1' } : { movieId: String(movieId) } });
@@ -548,6 +552,7 @@ onMounted(() => {
           {{ backfilling ? '⏳ 补缺中...' : '🩹 一键补缺' }}
         </button>
         <button class="btn-sm" @click="showAllEraModal = true">🔎 搜全年代番剧</button>
+        <button class="btn-sm" @click="openOnlineWatch('')">📺 在线直看</button>
         <button class="btn-sm" @click="openAddFeed">+ 添加 RSS 订阅</button>
         <button class="btn-sm" @click="openCreateRule">+ 手动建规则</button>
         <button class="btn-sm" @click="showConfigModal = true">⚙️ 追番设置</button>
@@ -619,6 +624,7 @@ onMounted(() => {
                 <button class="btn-sm" title="编辑过滤/重命名规则" @click="openEditRule(rule)">✏️</button>
                 <button class="btn-sm" :title="rule.enabled ? '暂停自动追番' : '恢复自动追番'" @click="toggleRuleEnabled(rule)">{{ rule.enabled ? '⏸' : '▶️' }}</button>
                 <button class="btn-sm" title="查看该番下载归档记录" @click="itemRuleFilter = rule.rule_id; activeTab = 'logs'; loadItemsOnly()">📋</button>
+                <button class="btn-sm" title="使用 Kazumi 在线规则免下载直接看" @click="openOnlineWatch(rule.official_title)">📺</button>
                 <button class="btn-sm danger" title="移除追番规则" @click="removeRule(rule)">🗑</button>
               </div>
             </div>
@@ -1002,6 +1008,7 @@ onMounted(() => {
       @close="streamTarget = null"
       @saved-to-qb="emit('refresh-tasks')"
     />
+    <OnlineWatchModal :visible="showOnlineModal" :initial-query="onlineQuery" @close="showOnlineModal = false" />
   </div>
 </template>
 
@@ -1123,7 +1130,7 @@ onMounted(() => {
 .ab-rule-actions { display: flex; flex-direction: column; gap: 6px; margin-top: auto; padding-top: 6px; }
 .ab-rule-actions-main { display: flex; gap: 6px; }
 .ab-rule-actions-main > button { flex: 1; white-space: nowrap; justify-content: center; }
-.ab-rule-actions-sub { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+.ab-rule-actions-sub { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
 .ab-rule-actions-sub > button { justify-content: center; }
 .ab-cal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 12px; }
 .ab-cal-card { background: var(--surface2); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
