@@ -1,16 +1,24 @@
 import { createApp } from 'vue';
+import { createPinia } from 'pinia';
 import App from './App.vue';
+import { router } from './app/router';
 import BaseScrollArea from './components/BaseScrollArea.vue';
-// 开源设计令牌 Open Props (MIT)：按需引入，避免加载完整令牌集
+// Open Props (MIT) + legacy theme + v2 tokens (dark default, light optional)
 import 'open-props/sizes';
 import 'open-props/borders';
 import 'open-props/easings';
 import 'open-props/fonts';
-import './assets/theme.css'; // 项目统一主题层：语义色板 + 兼容别名 + 基础类
+import './assets/theme.css';
+import './design/tokens.css';
 import './assets/styles.css';
 import './assets/scrollbar.css';
+import { initTheme } from './shared/theme';
+
+initTheme();
 
 createApp(App)
+  .use(createPinia())
+  .use(router)
   .component('ScrollArea', BaseScrollArea)
   .mount('#app');
 

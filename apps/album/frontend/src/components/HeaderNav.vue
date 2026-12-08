@@ -6,11 +6,13 @@ defineProps<{
   stats?: Stats | null;
   dupSummary?: DuplicateSummary | null;
   runningTasks?: number;
+  theme?: 'dark' | 'light';
 }>();
 
 const emit = defineEmits<{
   (e: 'update:activeTab', tab: string): void;
   (e: 'open-tasks'): void;
+  (e: 'toggle-theme'): void;
 }>();
 </script>
 
@@ -67,6 +69,12 @@ const emit = defineEmits<{
         >
           📋 任务
           <span v-if="(runningTasks || 0) > 0" class="nav-badge pulse">{{ runningTasks }}</span>
+        </button>
+        <button
+          :title="theme === 'light' ? '切换暗色主题' : '切换浅色主题'"
+          @click="emit('toggle-theme')"
+        >
+          {{ theme === 'light' ? '🌙' : '☀️' }}
         </button>
       </div>
     </nav>
