@@ -5,6 +5,7 @@ import { useToast } from '../../composables/useToast';
 import { formatBytes, formatDuration } from '../../composables/useFormat';
 import type { EpisodeMetaItem, MovieItem, MovieMediaInfo } from '../../types';
 import { categoryLabel, withPosterBust } from './movieUtils';
+import OnlineSourceStrip from './OnlineSourceStrip.vue';
 
 const props = defineProps<{
   movie: MovieItem;
@@ -43,6 +44,7 @@ const emit = defineEmits<{
 }>();
 
 const { showToast } = useToast();
+const isOnline = computed(() => props.movie.source_mode === 'online' || props.movie.movie_id <= 0);
 
 const fanartList = ref<{ index: number; name: string; url: string }[]>([]);
 const fanartIdx = ref(0);
@@ -71,7 +73,7 @@ const hasEpisodeMeta = computed(() => Object.keys(episodeMetaMap.value).length >
 
 async function loadEpisodeMeta(movieId: number, seasonNum: number | null) {
   episodeMetaMap.value = {};
-  if (seasonNum === null || (props.movie.videos?.length || 0) <= 1) return;
+  if (movieId <= 0 || seasonNum === null || (props.movie.videos?.length || 0) <= 1) return;
   episodeMetaLoading.value = true;
   try {
     const res = await movieApi.getEpisodeMeta(movieId, seasonNum);
@@ -193,6 +195,7 @@ async function loadMovieDetails(m: MovieItem, epIdx: number) {
   fanartIdx.value = 0;
   mediaInfo.value = null;
   moreMenuOpen.value = false;
+  if (m.source_mode === 'online' || m.movie_id <= 0) return;
 
   const [fanartRes, infoRes] = await Promise.allSettled([
     movieApi.getMovieFanarts(m.movie_id),
@@ -211,6 +214,7 @@ async function loadMovieDetails(m: MovieItem, epIdx: number) {
 }
 
 const currentFanartUrl = computed(() => {
+  if (isOnline.value) return props.movie.fanart_url || props.movie.poster_url || '';
   const item = fanartList.value[fanartIdx.value];
   if (item?.url) {
     return withPosterBust(item.url, props.movie.movie_id, props.posterBump);
@@ -365,12 +369,13 @@ onBeforeUnmount(stopFanartTimer);
       <div class="mdp-hero-bottom">
         <div class="mdp-container mdp-hero-title-wrap">
           <div class="mdp-poster-side">
-            <img :src="withPosterBust(movie.poster_url, movie.movie_id, posterBump)" :alt="movie.title" />
+            <img v-if="isOnline ? movie.poster_url : true" :src="isOnline ? movie.poster_url : withPosterBust(movie.poster_url, movie.movie_id, posterBump)" :alt="movie.title" />
           </div>
           <div class="mdp-title-block">
             <div class="mdp-title-eyebrow">
               <span class="mdp-cat-pill">{{ categoryLabel(movie.category) }}</span>
-              <span v-if="!movie.has_nfo" class="mdp-warn-pill">⏳ 待刮削</span>
+              <span v-if="isOnline" class="mdp-soft-pill" style="border-color: var(--brand); color: var(--brand);">🌐 在线片源</span>
+              <span v-else-if="!movie.has_nfo" class="mdp-warn-pill">⏳ 待刮削</span>
               <span v-if="(movie.season_count || seasonsList.length) > 1" class="mdp-soft-pill">
                 共 {{ movie.season_count || seasonsList.length }} 季
               </span>
@@ -393,28 +398,14 @@ onBeforeUnmount(stopFanartTimer);
       <!-- Feiniu 风格操作栏与右侧技术规格徽章 -->
       <div class="mdp-action-bar">
         <div class="mdp-action-left">
-          <button class="mdp-play-cta" @click="emit('play-episode', activeEpIdx)">
+          <button class="mdp-play-cta" :disabled="isOnline && !movie.videos.length" @click="emit('play-episode', activeEpIdx)">
             <span class="cta-icon">▶</span>
-            <span>{{ playCtaLabel }}</span>
+            <span>{{ isOnline ? (movie.videos.length ? `在线播放 · ${playCtaLabel}` : '⏳ 正在寻源...') : playCtaLabel }}</span>
           </button>
 
-          <button
-            class="mdp-circle-btn"
-            :class="{ liked: movie.liked }"
-            :title="movie.liked ? '取消喜欢' : '标记喜欢 / 收藏'"
-            @click="emit('set-marks', movie, { liked: !movie.liked })"
-          >
-            {{ movie.liked ? '❤️' : '🤍' }}
-          </button>
-
-          <button
-            class="mdp-circle-btn"
-            :class="{ watched: isWatched }"
-            :title="isWatched ? '已观看（点击取消）' : '标记为已观看'"
-            @click="emit('set-marks', movie, { watched: !isWatched })"
-          >
-            {{ isWatched ? '✅' : '👁️' }}
-          </button>
+          <template v-if="!isOnline">
+          <button class="mdp-circle-btn" :class="{ liked: movie.liked }" :title="movie.liked ? '取消喜欢' : '标记喜欢 / 收藏'" @click="emit('set-marks', movie, { liked: !movie.liked })">{{ movie.liked ? '❤️' : '🤍' }}</button>
+          <button class="mdp-circle-btn" :class="{ watched: isWatched }" :title="isWatched ? '已观看（点击取消）' : '标记为已观看'" @click="emit('set-marks', movie, { watched: !isWatched })">{{ isWatched ? '✅' : '👁️' }}</button>
 
           <!-- 个人打分弹出选择器 -->
           <div class="mdp-more-wrap" @click.stop>
@@ -569,6 +560,7 @@ onBeforeUnmount(stopFanartTimer);
               </button>
             </div>
           </div>
+          </template>
         </div>
 
         <div class="mdp-meta-right">
@@ -674,6 +666,9 @@ onBeforeUnmount(stopFanartTimer);
         </div>
       </section>
 
+      <!-- 🌐 在线片源与线路控制条（仅在线详情显示，复用下方选集与播放器） -->
+      <OnlineSourceStrip v-if="isOnline" :movie="movie" />
+
       <!-- 选集 / 视频文件清单 -->
       <section v-if="movie.videos.length > 0" class="mdp-section">
         <div class="mdp-section-head">
@@ -687,21 +682,8 @@ onBeforeUnmount(stopFanartTimer);
             </template>
           </h2>
           <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-            <button
-              v-if="movie.videos.length > 1"
-              class="btn-sm"
-              @click="showEpFileRows = !showEpFileRows"
-            >
-              {{ showEpFileRows ? '🎞 紧凑选集' : '📁 文件管理' }}
-            </button>
-            <button
-              v-if="hasDirtyFilename"
-              class="btn-sm"
-              title="自动去除 4k688.com@ 等广告前缀并同步重命名配套字幕"
-              @click="emit('clean-filenames', movie)"
-            >
-              ✂️ 去广告重命名
-            </button>
+            <button v-if="!isOnline && movie.videos.length > 1" class="btn-sm" @click="showEpFileRows = !showEpFileRows">{{ showEpFileRows ? '🎞 紧凑选集' : '📁 文件管理' }}</button>
+            <button v-if="!isOnline && hasDirtyFilename" class="btn-sm" title="自动去除 4k688.com@ 等广告前缀并同步重命名配套字幕" @click="emit('clean-filenames', movie)">✂️ 去广告重命名</button>
             <label class="chk-lbl">
               <input
                 :checked="autoPlayNext"
@@ -792,7 +774,7 @@ onBeforeUnmount(stopFanartTimer);
               <span class="mdp-ep-name">{{ v.name }}</span>
               <span class="mdp-ep-size">{{ formatBytes(v.size) }}</span>
             </button>
-            <div class="mdp-ep-actions">
+            <div v-if="!isOnline" class="mdp-ep-actions">
               <button class="btn-sm" title="加入待播清单" @click="emit('add-to-queue', movie, origIdx)">➕ 待播</button>
               <button class="btn-sm" title="仅从选集移除" @click="emit('remove-episode', movie, v.path, origIdx, false)">🧹 移出</button>
               <button class="danger btn-sm" title="删除硬盘文件" @click="emit('remove-episode', movie, v.path, origIdx, true)">🗑️ 删文件</button>
@@ -802,7 +784,7 @@ onBeforeUnmount(stopFanartTimer);
       </section>
 
       <!-- 底部「文件信息」卡片（参考飞牛影视底部栏） -->
-      <section class="mdp-section">
+      <section v-if="!isOnline" class="mdp-section">
         <div class="mdp-section-head">
           <h2>文件信息</h2>
         </div>

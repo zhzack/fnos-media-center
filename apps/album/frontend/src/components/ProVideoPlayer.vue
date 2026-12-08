@@ -8,6 +8,7 @@ import PlayerContextMenu from './player/PlayerContextMenu.vue';
 import PlayerControlBar from './player/PlayerControlBar.vue';
 import PlayerSettingsPanel, { type PlayerSettingsTab } from './player/PlayerSettingsPanel.vue';
 import { formatSec } from './player/playerUtils';
+import { useHlsAttachment } from './player/useHlsAttachment';
 
 const { showToast } = useToast();
 const { appSettings } = useSettings();
@@ -29,6 +30,7 @@ const props = withDefaults(
     remuxMode?: boolean;
     remuxOffsetSec?: number;
     knownDurationSec?: number;
+    streamType?: 'mp4' | 'hls';
   }>(),
   {
     episodeIndex: 0,
@@ -157,12 +159,11 @@ const audioTracks = ref<{ index: number; label: string; enabled: boolean }[]>([]
 const videoInfo = ref({ width: 0, height: 0 });
 
 const speedOptions = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
-
+const { nativeSrc, destroyHls } = useHlsAttachment({ videoRef, src: computed(() => props.src), streamType: computed(() => props.streamType), autoplay: computed(() => props.autoplay), onFatalError: (c, m) => emit('media-error', c, m) });
 let noticeTimer: number | null = null;
 let controlsTimer: number | null = null;
 let clickTimer: number | null = null;
 let didInitialSeek = false;
-
 const CONTROLS_HOLD_MS = 1500;
 
 const subSizeLabel = computed(() => {
@@ -387,7 +388,7 @@ async function loadSubtitles() {
   selectedSubPath.value = '';
   lastSubPath.value = '';
   activeCues.value = [];
-  if (!props.mediaKind || !props.mediaId) return;
+  if (!props.mediaKind || !props.mediaId || props.mediaId <= 0) return;
   try {
     const res = await api.getSubtitles(props.mediaKind, props.mediaId, props.episodeIndex ?? 0);
     subtitles.value = res.items || [];
@@ -982,6 +983,7 @@ onBeforeUnmount(() => {
   if (clickTimer !== null) clearTimeout(clickTimer);
   if (noticeTimer !== null) clearTimeout(noticeTimer);
   clearUploadedSubtitles();
+  destroyHls();
   const v = videoRef.value;
   if (v && !v.paused) {
     try {
@@ -1046,7 +1048,7 @@ defineExpose({
       <video
         ref="videoRef"
         :key="src"
-        :src="src"
+        :src="nativeSrc || undefined"
         :poster="poster || undefined"
         :autoplay="autoplay"
         :loop="loopEnabled"

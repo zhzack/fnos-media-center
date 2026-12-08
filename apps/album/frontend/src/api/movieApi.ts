@@ -175,6 +175,11 @@ export const movieApi = {
   getActorProfile: (name: string) =>
     apiRequest<{ actor: ActorProfile }>(`/api/v1/movies/actor?name=${encodeURIComponent(name)}`),
 
+  getRemoteDetail: (tmdbId: number, mediaType: string = 'movie') =>
+    apiRequest<{ ok: boolean; detail: any }>(
+      `/api/v1/movies/remote-detail?tmdb_id=${encodeURIComponent(String(tmdbId))}&media_type=${encodeURIComponent(mediaType)}`
+    ),
+
   getSearchHistory: () =>
     apiRequest<{ items: SearchHistoryEntry[] }>('/api/v1/movies/search-history'),
 

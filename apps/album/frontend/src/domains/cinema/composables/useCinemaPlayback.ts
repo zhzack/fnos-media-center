@@ -191,6 +191,7 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
   async function persistProgress() {
     if (!deps.activeMovie.value || !deps.isPlaying.value) return;
     const m = deps.activeMovie.value;
+    if (m.source_mode === 'online' || m.movie_id <= 0) return;
     const cur = curPlayerTime.value || 0;
     const dur = curPlayerDur.value || 0;
     if (cur < 2 && dur <= 0) return;
@@ -233,7 +234,11 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
     if (curHash && !curHash.startsWith('#/movies')) return;
     const params = new URLSearchParams();
     if (deps.activeMovie.value) {
-      params.set('movieId', String(deps.activeMovie.value.movie_id));
+      if (deps.activeMovie.value.source_mode === 'online' || deps.activeMovie.value.movie_id <= 0) {
+        params.set('online', '1');
+      } else {
+        params.set('movieId', String(deps.activeMovie.value.movie_id));
+      }
       if (deps.isPlaying.value) {
         params.set('play', '1');
         if (deps.activeEpIdx.value > 0) params.set('ep', String(deps.activeEpIdx.value));
@@ -660,6 +665,9 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
           }
           if (found) openMovie(found, playFlag, epNum);
         }
+      } else if (params.get('online') === '1' && deps.activeMovie.value?.source_mode === 'online') {
+        if (playFlag && !deps.isPlaying.value) playEpisode(epNum ?? deps.activeEpIdx.value);
+        else if (!playFlag && deps.isPlaying.value) deps.isPlaying.value = false;
       } else if (subParam === 'discover' || subParam === 'watchlist') {
         if (deps.activeMovie.value) {
           stopProgressTicker();

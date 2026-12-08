@@ -5,8 +5,7 @@ import { useToast } from '../../composables/useToast';
 import type { ActorProfile, ActorRemoteWork, MovieItem } from '../../types';
 import { categoryLabel, withPosterBust } from './movieUtils';
 import { pickBestTorrent, rankTorrentResults } from './torrentSmartPick';
-import OnlineWatchModal from '../hub/OnlineWatchModal.vue';
-import TorrentStreamModal from '../hub/TorrentStreamModal.vue';
+import { useOnlineCinema } from '@/domains/cinema/composables/useOnlineCinema';
 
 const props = defineProps<{
   actorName: string;
@@ -23,6 +22,7 @@ const emit = defineEmits<{
 }>();
 
 const { showToast } = useToast();
+const onlineCinema = useOnlineCinema();
 
 const loading = ref(false);
 const profile = ref<ActorProfile | null>(null);
@@ -57,16 +57,41 @@ const pushingIdx = ref<number | null>(null);
 const smartBusyId = ref<number | null>(null);
 const searchHistory = ref<any[]>([]);
 const watchlistIdSet = ref<Set<number>>(new Set());
-const onlineWork = ref<ActorRemoteWork | null>(null);
-const streamTarget = ref<{ magnet: string; torrentUrl: string; title: string; poster: string } | null>(null);
 
-function openOnlineWatch(work: ActorRemoteWork) {
+function openOnlineWork(work: ActorRemoteWork, autoPlay = false) {
   void ensureHubPaths();
-  onlineWork.value = work;
+  onlineCinema.openOnlineMedia(
+    {
+      title: work.title,
+      originalTitle: work.original_title || '',
+      year: work.year || '',
+      rating: work.rating || 0,
+      plot: work.overview || '',
+      posterUrl: work.poster_url || '',
+      mediaType: work.media_type === 'tv' ? 'tv' : 'movie',
+      tmdbId: work.tmdb_id,
+      saveDir: dlDir.value || '',
+    },
+    { autoPlay }
+  );
 }
 function openTorrentStream(item: any) {
   if (!item?.magnet && !item?.torrent_url) return;
-  streamTarget.value = { magnet: item.magnet || '', torrentUrl: item.torrent_url || '', title: dlWork.value?.title || item.title || '', poster: dlWork.value?.poster_url || '' };
+  dlModalOpen.value = false;
+  onlineCinema.openOnlineMedia(
+    {
+      title: dlWork.value?.title || item.title || '',
+      originalTitle: dlWork.value?.original_title || '',
+      year: dlWork.value?.year || '',
+      posterUrl: dlWork.value?.poster_url || '',
+      mediaType: dlWork.value?.media_type === 'tv' ? 'tv' : 'movie',
+      tmdbId: dlWork.value?.tmdb_id,
+      saveDir: dlDir.value || '',
+      initialMagnet: item.magnet || '',
+      initialTorrentUrl: item.torrent_url || '',
+    },
+    { autoPlay: true }
+  );
 }
 
 async function refreshWatchlistIds() {
@@ -712,7 +737,7 @@ watch(
             v-for="rw in filteredRemoteWorks"
             :key="`rw-${rw.media_type}-${rw.tmdb_id}`"
             class="map-poster-card map-remote-card"
-            @click="rw.in_library && rw.local_movie_id ? emit('open-movie-id', rw.local_movie_id) : openWorkSearch(rw)"
+            @click="rw.in_library && rw.local_movie_id ? emit('open-movie-id', rw.local_movie_id) : openOnlineWork(rw, false)"
           >
             <div class="map-poster-wrap">
               <img v-if="rw.poster_url" :src="rw.poster_url" loading="lazy" :alt="rw.title" />
@@ -752,7 +777,7 @@ watch(
                   ▶ 观看
                 </button>
                 <div v-else style="display: flex; gap: 3px;">
-                  <button class="primary btn-sm map-rw-btn" title="通过 TorrServer 免下载在线观看" @click.stop="openOnlineWatch(rw)">▶ 在线</button>
+                  <button class="primary btn-sm map-rw-btn" title="进入统一播放器免下载在线观看" @click.stop="openOnlineWork(rw, true)">▶ 在线</button>
                   <button class="btn-sm map-rw-btn" :disabled="smartBusyId === rw.tmdb_id" title="自动找最佳高清片源并推入下载" @click.stop="smartAutoDownload(rw)">{{ smartBusyId === rw.tmdb_id ? '...' : '⬇️' }}</button>
                   <button class="btn-sm map-rw-btn" title="展开完整磁力列表自行挑选下载或播放" @click.stop="openWorkSearch(rw)">🔍</button>
                   <button class="btn-sm map-rw-btn" :title="watchlistIdSet.has(rw.tmdb_id) ? '移出想看清单' : '加入想看清单'" @click.stop="toggleRemoteWatchlist(rw)">{{ watchlistIdSet.has(rw.tmdb_id) ? '📌' : '☆' }}</button>
@@ -864,29 +889,6 @@ watch(
         </div>
       </div>
     </div>
-
-    <OnlineWatchModal
-      :visible="!!onlineWork"
-      :initial-query="onlineWork?.title || ''"
-      :original-title="onlineWork?.original_title || ''"
-      :year="onlineWork?.year || ''"
-      :poster="onlineWork?.poster_url || ''"
-      :media-type="onlineWork?.media_type === 'tv' ? 'tv' : 'movie'"
-      :save-dir="dlDir"
-      @close="onlineWork = null"
-      @saved-to-qb="emit('download-started')"
-    />
-    <TorrentStreamModal
-      :visible="!!streamTarget"
-      :magnet="streamTarget?.magnet || ''"
-      :torrent-url="streamTarget?.torrentUrl || ''"
-      :title="streamTarget?.title || ''"
-      :poster="streamTarget?.poster || ''"
-      :save-dir="dlDir"
-      :qb-category="dlWork?.media_type === 'tv' ? 'TV' : 'Movie'"
-      @close="streamTarget = null"
-      @saved-to-qb="emit('download-started')"
-    />
   </div>
 </template>
 

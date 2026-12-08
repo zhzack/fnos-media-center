@@ -7,8 +7,11 @@ import type { MovieItem, MovieMediaInfo, PlaylistItem } from '../../types';
 import ProVideoPlayer from '../ProVideoPlayer.vue';
 import PlaylistSidePane from './PlaylistSidePane.vue';
 import { withPosterBust } from './movieUtils';
+import { fmtOnlineBytes, useOnlineCinema } from '../../domains/cinema/composables/useOnlineCinema';
 
 const { showToast } = useToast();
+const online = useOnlineCinema();
+const isOnline = computed(() => props.movie.source_mode === 'online' || props.movie.movie_id <= 0);
 
 const props = defineProps<{
   movie: MovieItem;
@@ -84,7 +87,12 @@ const needsAudioRemuxHint = computed(() => {
   return Boolean(first?.needs_remux && !remuxMode.value);
 });
 
+const onlineStream = computed(() =>
+  isOnline.value ? online.getStreamUrl(props.activeEpIdx, { remux: remuxMode.value, transcodeVideo: transcodeVideo.value }) : { url: '', streamType: 'mp4' as const }
+);
+
 const streamSrc = computed(() => {
+  if (isOnline.value) return onlineStream.value.url;
   const params = new URLSearchParams({ index: String(props.activeEpIdx) });
   if (remuxMode.value || selectedAudioIdx.value > 0 || transcodeVideo.value) {
     params.set('remux', '1');
@@ -97,6 +105,10 @@ const streamSrc = computed(() => {
 
 const absoluteDirectStreamUrl = computed(() => {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  if (isOnline.value) {
+    const u = onlineStream.value.url;
+    return u.startsWith('http') ? u : (u ? `${origin}${u}` : '');
+  }
   return `${origin}/api/v1/movies/${props.movie.movie_id}/stream?index=${props.activeEpIdx}`;
 });
 
@@ -252,7 +264,7 @@ async function fetchMediaInfo(movieId: number, epIdx: number) {
 }
 
 watch(
-  () => [props.movie.movie_id, props.activeEpIdx] as const,
+  () => [props.movie.movie_id, props.activeEpIdx, online.engine.value, online.activeRoadIdx.value] as const,
   ([mid, ep]) => {
     remuxMode.value = false;
     selectedAudioIdx.value = 0;
@@ -263,6 +275,19 @@ watch(
     liveCurSec.value = 0;
     liveDurSec.value = 0;
     skipIntroSec.value = props.movie.skip_intro_sec ?? 85;
+    if (isOnline.value) {
+      mediaInfo.value = null;
+      if (online.engine.value === 'kazumi') {
+        void online.resolveKazumiEpisode(ep);
+      } else {
+        const vid = props.movie.videos?.[ep];
+        if (vid?.suggested_transcode) {
+          remuxMode.value = true;
+          transcodeVideo.value = true;
+        }
+      }
+      return;
+    }
     void fetchMediaInfo(mid, ep);
   },
   { immediate: true }
@@ -294,6 +319,18 @@ defineExpose({
       </div>
 
       <div class="mpp-top-right">
+        <span v-if="isOnline" class="mpp-queue-badge" style="border-color: var(--brand); color: var(--brand);">
+          {{ online.engine.value === 'kazumi' ? '📺 在线直链' : `⚡ 磁力秒播 · ${fmtOnlineBytes(online.torrSpeed.value)}/s` }}
+        </span>
+        <button
+          v-if="isOnline && online.torrResults.value.length"
+          class="btn-sm primary"
+          :disabled="online.pushingQb.value"
+          title="把当前磁力源推送到 qBittorrent 永久下载到本地片库"
+          @click="online.saveCurrentToQb()"
+        >
+          {{ online.pushingQb.value ? '⏳ 转存中...' : '📥 转存 qB' }}
+        </button>
         <span v-if="queuePositionLabel" class="mpp-queue-badge">{{ queuePositionLabel }}</span>
 
         <!-- 音轨与兼容转码菜单 -->
@@ -459,14 +496,39 @@ defineExpose({
       }"
     >
       <div class="mpp-video-box">
+        <div
+          v-if="isOnline && (!streamSrc || online.isBusy.value)"
+          class="mpp-online-overlay"
+        >
+          <template v-if="online.isBusy.value || (online.engine.value === 'torrent' && online.torrHash.value && !online.torrError.value)">
+            <div>⏳ {{ online.engine.value === 'kazumi' ? '正在解析在线直链视频流...' : (online.torrStat.value || '正在连接 NAS TorrServer 解析种子文件列表...') }}</div>
+            <div v-if="online.engine.value === 'torrent' && online.torrTotalPeers.value > 0" style="font-size: 12px; color: var(--muted);">
+              Peers: {{ online.torrActivePeers.value }}/{{ online.torrTotalPeers.value }} · {{ fmtOnlineBytes(online.torrSpeed.value) }}/s
+            </div>
+          </template>
+          <template v-else-if="online.kazumiError.value || online.torrError.value">
+            <div style="color: #fca5a5;">⚠️ {{ online.engine.value === 'kazumi' ? online.kazumiError.value : online.torrError.value }}</div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;">
+              <button v-if="online.engine.value === 'kazumi' && online.torrResults.value.length" class="btn-sm primary" @click="online.switchEngine('torrent')">⚡ 切换磁力秒播 ({{ online.torrResults.value.length }})</button>
+              <button class="btn-sm" @click="emit('back-detail')">← 返回详情页换源</button>
+              <a v-if="online.fallbackPageUrl.value" :href="online.fallbackPageUrl.value" target="_blank" rel="noopener" class="btn-sm" style="text-decoration: none;">🔗 打开原站</a>
+            </div>
+          </template>
+          <template v-else>
+            <div>暂无可用在线片源</div>
+            <button class="btn-sm primary" @click="emit('back-detail')">← 返回详情页搜源</button>
+          </template>
+        </div>
         <ProVideoPlayer
+          v-else
           ref="playerRef"
           :src="streamSrc"
+          :stream-type="onlineStream.streamType"
           media-kind="movie"
           :media-id="movie.movie_id"
           :episode-index="activeEpIdx"
           :initial-time="remuxMode ? 0 : initialSeekTime"
-          :poster="withPosterBust(movie.fanart_url || movie.poster_url, movie.movie_id, posterBump)"
+          :poster="isOnline ? (movie.fanart_url || movie.poster_url) : withPosterBust(movie.fanart_url || movie.poster_url, movie.movie_id, posterBump)"
           :title="movie.title"
           :autoplay="true"
           fullscreen-target-id="movie-player-stage"
@@ -668,6 +730,11 @@ defineExpose({
 .mpp-side-col {
   grid-area: side;
   min-width: 0;
+}
+.mpp-online-overlay {
+  width: 100%; aspect-ratio: 16 / 9; background: #070b14; border-radius: 10px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  padding: 20px; text-align: center; color: var(--ui-text-soft); font-size: 13.5px;
 }
 
 .mpp-stage.theater-active .mpp-video-box {

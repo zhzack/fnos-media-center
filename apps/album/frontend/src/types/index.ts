@@ -231,6 +231,9 @@ export interface MovieVideoFile {
   size: number;
   season?: number;
   episode?: number | null;
+  online_url?: string;
+  torr_file_id?: number;
+  suggested_transcode?: boolean;
 }
 
 export interface MovieSeasonInfo {
@@ -299,8 +302,23 @@ export interface CollectionMissingResult {
   missing: DiscoverItem[];
 }
 
+export interface OnlineMediaMeta {
+  mediaType: 'anime' | 'movie' | 'tv';
+  bangumiId?: string;
+  tmdbId?: number;
+  subscribed?: boolean;
+  airDate?: string;
+  airWeekday?: number;
+  rank?: number;
+  bgmUrl?: string;
+  infobox?: Array<{ key: string; value: string }>;
+  saveDir?: string;
+}
+
 export interface MovieItem {
   movie_id: number;
+  source_mode?: 'local' | 'online';
+  online_meta?: OnlineMediaMeta;
   library_id: string;
   category?: string;
   folder_path: string;

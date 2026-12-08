@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import { api, movieApi } from '../../api/client';
 import { useToast } from '../../composables/useToast';
 import type { SearchHistoryEntry } from '../../types';
 import { pickBestTorrent } from '../movies/torrentSmartPick';
 import HubSourceMatrixBar from './HubSourceMatrixBar.vue';
-import OnlineWatchModal from './OnlineWatchModal.vue';
-import TorrentStreamModal from './TorrentStreamModal.vue';
+import { useOnlineCinema } from '@/domains/cinema/composables/useOnlineCinema';
 
 const props = defineProps<{
   paths: any[];
@@ -22,7 +22,9 @@ const emit = defineEmits<{
   (e: 'sync-movies'): void;
 }>();
 
+const router = useRouter();
 const { showToast } = useToast();
+const onlineCinema = useOnlineCinema();
 
 const query = ref('');
 const searchType = ref('auto');
@@ -45,11 +47,15 @@ const blockedNotice = ref('');
 const selectedIndices = ref<Set<number>>(new Set());
 const searchHistory = ref<SearchHistoryEntry[]>([]);
 const smartDownloading = ref(false);
-const showOnlineModal = ref(false);
-const streamTarget = ref<{ magnet: string; torrentUrl: string; title: string; poster: string } | null>(null);
+function openOnlineSearchPage() {
+  const q = query.value.trim();
+  if (!q) return showToast('请先输入片名或番剧名', 'warn');
+  const poster = movieMeta.value?.poster ? `https://image.tmdb.org/t/p/w500${movieMeta.value.poster}` : '';
+  onlineCinema.openOnlineMedia({ title: movieMeta.value?.title || q, originalTitle: movieMeta.value?.original_title || '', year: movieMeta.value?.year || '', posterUrl: poster, mediaType: searchType.value === 'anime' ? 'anime' : 'movie', tmdbId: movieMeta.value?.tmdb_id || movieMeta.value?.id, saveDir: props.selectedDir || '', returnRoute: { name: 'hub' } }, { autoPlay: false, router });
+}
 function openStreamModal(item: any) {
-  const poster = movieMeta.value?.poster ? `https://image.tmdb.org/t/p/w300${movieMeta.value.poster}` : '';
-  streamTarget.value = { magnet: item.magnet || '', torrentUrl: item.torrent_url || '', title: item.title || query.value, poster };
+  const poster = movieMeta.value?.poster ? `https://image.tmdb.org/t/p/w500${movieMeta.value.poster}` : '';
+  onlineCinema.openOnlineMedia({ title: movieMeta.value?.title || item.title || query.value, originalTitle: movieMeta.value?.original_title || '', year: movieMeta.value?.year || '', posterUrl: poster, mediaType: searchType.value === 'anime' ? 'anime' : 'movie', tmdbId: movieMeta.value?.tmdb_id || movieMeta.value?.id, saveDir: props.selectedDir || '', initialMagnet: item.magnet || '', initialTorrentUrl: item.torrent_url || '', returnRoute: { name: 'hub' } }, { autoPlay: true, router });
 }
 
 async function loadSearchHistory() {
@@ -450,7 +456,7 @@ function copySelectedMagnets() {
         <button class="primary" :disabled="searching" @click="handleSearch">{{ searching ? '⏳ 检索中...' : '🔍 全网搜片' }}</button>
         <button class="btn-sm" style="background: var(--success-surface); border-color: var(--success); color: var(--success);" :disabled="searching || smartDownloading" title="自动全网检索并一键下载最优健康高清片源" @click="handleSmartAutoDownload">{{ smartDownloading ? '⏳ 优选下载中...' : '⚡ 智能找源一键下' }}</button>
         <button class="btn-sm" style="background: var(--brand-surface); border-color: var(--brand); color: var(--brand);" :disabled="searching || smartDownloading" title="同时保留 2 个以上不同片源并发竞速，低速自动切换备用源，首个完成后自动删除其余慢速任务" @click="handleStartMultiSourceRace">🏁 多源竞速下</button>
-        <button class="btn-sm" title="用已导入 Kazumi 在线规则免下载直看" @click="showOnlineModal = true">📺 在线直看</button>
+        <button class="btn-sm" title="进入统一影院详情/播放器在线观看" @click="openOnlineSearchPage">📺 在线直看</button>
       </div>
       <HubSourceMatrixBar v-model="searchType" v-model:selected-sources="selectedSources" :hide-jav="hideJav" />
 
@@ -637,16 +643,5 @@ function copySelectedMagnets() {
         </div>
       </div>
     </div>
-    <TorrentStreamModal
-      :visible="!!streamTarget"
-      :magnet="streamTarget?.magnet || ''"
-      :torrent-url="streamTarget?.torrentUrl || ''"
-      :title="streamTarget?.title || ''"
-      :poster="streamTarget?.poster || ''"
-      :save-dir="selectedDir"
-      @close="streamTarget = null"
-      @saved-to-qb="emit('refresh-tasks')"
-    />
-    <OnlineWatchModal :visible="showOnlineModal" :initial-query="query" :save-dir="selectedDir" @close="showOnlineModal = false" @saved-to-qb="emit('refresh-tasks')" />
   </div>
 </template>

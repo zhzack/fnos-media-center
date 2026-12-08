@@ -4,9 +4,7 @@ import { useRouter } from 'vue-router';
 import { bangumiApi } from '../../api/bangumiApi';
 import { useToast } from '../../composables/useToast';
 import BangumiAllEraSearchModal from './BangumiAllEraSearchModal.vue';
-import BangumiDetailModal, { type BangumiPreviewShow } from './BangumiDetailModal.vue';
-import OnlineWatchModal from './OnlineWatchModal.vue';
-import TorrentStreamModal from './TorrentStreamModal.vue';
+import { useOnlineCinema } from '@/domains/cinema/composables/useOnlineCinema';
 import type {
   BangumiCalendarDay,
   BangumiCalendarShow,
@@ -24,27 +22,63 @@ const emit = defineEmits<{
 
 const router = useRouter();
 const { showToast } = useToast();
+const onlineCinema = useOnlineCinema();
 
-const streamTarget = ref<{ magnet: string; torrentUrl: string; title: string; poster: string; saveDir: string } | null>(null);
-const showOnlineModal = ref(false);
-const onlineQuery = ref('');
-const onlineOrigTitle = ref('');
-const onlinePoster = ref('');
-const detailShow = ref<BangumiPreviewShow | null>(null);
-function openOnlineWatch(q = '', orig = '', poster = '') {
-  onlineQuery.value = q;
-  onlineOrigTitle.value = orig;
-  onlinePoster.value = poster;
-  showOnlineModal.value = true;
+function openOnlineWatch(q = '', orig = '', poster = '', bangumiId = '', autoPlay = false) {
+  const title = q.trim() || '番剧在线搜索';
+  onlineCinema.openOnlineMedia(
+    {
+      title,
+      originalTitle: orig,
+      posterUrl: poster,
+      mediaType: 'anime',
+      bangumiId,
+      saveDir: overview.value?.config?.default_save_root || '',
+      returnRoute: { name: 'hub' },
+    },
+    { autoPlay, router }
+  );
 }
-function openBangumiDetail(show: BangumiPreviewShow) { detailShow.value = show; }
+function openBangumiDetail(show: any) {
+  if (show.in_library && show.local_movie_id) {
+    openWatchMovie(show.local_movie_id, false);
+    return;
+  }
+  onlineCinema.openOnlineMedia(
+    {
+      title: show.title || show.official_title || '',
+      originalTitle: show.original_title || show.raw_title || '',
+      posterUrl: show.poster_url || '',
+      rating: show.rating || 0,
+      plot: show.summary || '',
+      airDate: show.air_date || '',
+      airWeekday: show.air_weekday || 0,
+      subscribed: Boolean(show.subscribed),
+      mediaType: 'anime',
+      bangumiId: show.bangumi_id || '',
+      saveDir: overview.value?.config?.default_save_root || '',
+      returnRoute: { name: 'hub' },
+    },
+    { autoPlay: false, router }
+  );
+}
 function openWatchMovie(movieId?: number | null, playNow = true) {
   if (!movieId) return;
   void router.push({ name: 'movies', query: playNow ? { movieId: String(movieId), play: '1' } : { movieId: String(movieId) } });
 }
 function openStreamItem(it: BangumiItem) {
   if (!it.magnet && !it.torrent_url) return;
-  streamTarget.value = { magnet: it.magnet || '', torrentUrl: it.torrent_url || '', title: it.raw_title, poster: '', saveDir: '' };
+  onlineCinema.openOnlineMedia(
+    {
+      title: it.official_title || it.raw_title,
+      mediaType: 'anime',
+      saveDir: overview.value?.config?.default_save_root || '',
+      initialMagnet: it.magnet || '',
+      initialTorrentUrl: it.torrent_url || '',
+      returnRoute: { name: 'hub' },
+    },
+    { autoPlay: true, router }
+  );
 }
 
 type BgTab = 'rules' | 'calendar' | 'feeds' | 'logs';
@@ -409,7 +443,7 @@ async function removeRule(rule: BangumiRule) {
   }
 }
 
-async function handleQuickSubscribe(show: BangumiCalendarShow | BangumiPreviewShow, sourceOverride?: 'mikan' | 'acgnx' | 'nyaa' | 'dmhy') {
+async function handleQuickSubscribe(show: BangumiCalendarShow | any, sourceOverride?: 'mikan' | 'acgnx' | 'nyaa' | 'dmhy') {
   const src = sourceOverride || quickSubSource.value;
   quickSubBusy.value = show.bangumi_id || show.title;
   try {
@@ -424,9 +458,6 @@ async function handleQuickSubscribe(show: BangumiCalendarShow | BangumiPreviewSh
     });
     show.subscribed = true;
     show.rule_id = res.rule?.rule_id || '';
-    if (detailShow.value && (detailShow.value.bangumi_id === show.bangumi_id || detailShow.value.title === show.title)) {
-      detailShow.value = { ...detailShow.value, subscribed: true, rule_id: show.rule_id };
-    }
     const pushed = res.poll?.pushed_count || 0;
     showToast(
       `🌸 已一键订阅「${show.title}」（${src.toUpperCase()}）${pushed > 0 ? `并推送 ${pushed} 集下载` : ''}`,
@@ -632,7 +663,7 @@ onMounted(() => {
             <div class="ab-rule-actions">
               <div class="ab-rule-actions-main">
                 <button v-if="rule.local_movie_id" class="btn-sm primary" title="直接播放本地已入库剧集" @click="openWatchMovie(rule.local_movie_id, true)">▶ 观看</button>
-                <button class="btn-sm" :class="{ primary: !rule.local_movie_id }" title="免下载在线观看（直链 + 磁力秒播）" @click="openOnlineWatch(rule.official_title, rule.raw_title, rule.poster_url)">📺 在线</button>
+                <button class="btn-sm" :class="{ primary: !rule.local_movie_id }" title="进入统一详情/播放器免下载在线观看" @click="openOnlineWatch(rule.official_title, rule.raw_title, rule.poster_url, rule.bangumi_id, false)">📺 在线</button>
                 <button class="btn-sm" :disabled="backfilling || polling" title="扫描并多源补齐本番缺失/孤儿集数" @click="handleBackfill(rule.rule_id)">🩹 补缺</button>
               </div>
               <div class="ab-rule-actions-sub">
@@ -704,8 +735,8 @@ onMounted(() => {
               <button
                 v-else
                 class="btn-sm"
-                title="在线直链或磁力秒播观看"
-                @click="openOnlineWatch(show.title, show.original_title, show.poster_url)"
+                title="进入统一详情/播放器在线观看"
+                @click="openOnlineWatch(show.title, show.original_title, show.poster_url, show.bangumi_id, true)"
               >📺 在线</button>
               <button
                 class="btn-sm"
@@ -1018,39 +1049,9 @@ onMounted(() => {
       :visible="showAllEraModal"
       @close="showAllEraModal = false"
       @subscribed="loadAll(); emit('refresh-tasks')"
-      @watch-online="(p) => openOnlineWatch(p.title, p.originalTitle, p.poster)"
-      @watch-local="(mid) => openWatchMovie(mid, true)"
-      @open-detail="(sh) => openBangumiDetail(sh)"
-    />
-    <BangumiDetailModal
-      :visible="!!detailShow"
-      :show="detailShow"
-      :default-source="quickSubSource"
-      :sub-busy="!!(detailShow && quickSubBusy === (detailShow.bangumi_id || detailShow.title))"
-      @close="detailShow = null"
-      @watch-local="(mid) => openWatchMovie(mid, true)"
-      @watch-online="(p) => openOnlineWatch(p.title, p.originalTitle, p.poster)"
-      @subscribe="(p) => handleQuickSubscribe(p.show, p.source)"
-    />
-    <TorrentStreamModal
-      :visible="!!streamTarget"
-      :magnet="streamTarget?.magnet || ''"
-      :torrent-url="streamTarget?.torrentUrl || ''"
-      :title="streamTarget?.title || ''"
-      :save-dir="overview?.config?.default_save_root || ''"
-      qb-category="Bangumi"
-      @close="streamTarget = null"
-      @saved-to-qb="emit('refresh-tasks')"
-    />
-    <OnlineWatchModal
-      :visible="showOnlineModal"
-      :initial-query="onlineQuery"
-      :original-title="onlineOrigTitle"
-      :poster="onlinePoster"
-      :save-dir="overview?.config?.default_save_root || ''"
-      media-type="anime"
-      @close="showOnlineModal = false"
-      @saved-to-qb="emit('refresh-tasks')"
+      @watch-online="(p) => { showAllEraModal = false; openOnlineWatch(p.title, p.originalTitle, p.poster, '', true); }"
+      @watch-local="(mid) => { showAllEraModal = false; openWatchMovie(mid, true); }"
+      @open-detail="(sh) => { showAllEraModal = false; openBangumiDetail(sh); }"
     />
   </div>
 </template>

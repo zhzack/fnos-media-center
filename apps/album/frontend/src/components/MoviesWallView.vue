@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import { useSettings } from '@/composables/useSettings';
 import { useToast } from '@/composables/useToast';
 import ContinueWatchingStrip from './movies/ContinueWatchingStrip.vue';
@@ -21,6 +22,7 @@ import { useCinemaCatalog } from '@/domains/cinema/composables/useCinemaCatalog'
 import { filterDownloadsForWall, filterRacesForWall, useCinemaDownloads } from '@/domains/cinema/composables/useCinemaDownloads';
 import { useCinemaPlayback } from '@/domains/cinema/composables/useCinemaPlayback';
 import { useCinemaScrape } from '@/domains/cinema/composables/useCinemaScrape';
+import { useOnlineCinema } from '@/domains/cinema/composables/useOnlineCinema';
 import { usePlayerFullscreenStage } from '@/domains/cinema/composables/usePlayerFullscreenStage';
 import type { MovieItem } from '@/types';
 import '@/domains/cinema/cinemaWall.css';
@@ -29,6 +31,8 @@ const emit = defineEmits<{
   (e: 'open-tasks'): void;
 }>();
 
+const router = useRouter();
+const onlineCinema = useOnlineCinema();
 const { showToast } = useToast();
 const { appSettings } = useSettings();
 const hideJav = computed(() => Boolean(appSettings.value.hide_jav));
@@ -161,6 +165,20 @@ const lifecycle = catalog.setupWallLifecycle({
   stopDownloadPolling: downloads.stopDownloadPolling,
   stopProgressTicker: playback.stopProgressTicker,
 });
+
+watch(() => onlineCinema.pendingOpen.value, (pend) => {
+  if (!pend || !onlineCinema.onlineMovie.value) return;
+  playback.openMovie(onlineCinema.onlineMovie.value, pend.autoPlay, 0);
+  onlineCinema.pendingOpen.value = null;
+}, { immediate: true });
+watch(() => onlineCinema.onlineMovie.value, (m) => { if (m && activeMovie.value?.source_mode === 'online') activeMovie.value = m; });
+async function handleCloseMovie() {
+  const wasOnline = activeMovie.value?.source_mode === 'online';
+  const ret = wasOnline ? onlineCinema.returnRoute.value : null;
+  if (wasOnline) onlineCinema.cleanupSession();
+  await playback.closeMovie();
+  if (ret) void router.push(ret);
+}
 
 onMounted(lifecycle.mount);
 onUnmounted(lifecycle.unmount);
@@ -337,7 +355,7 @@ onUnmounted(lifecycle.unmount);
       :actor-movies="catalog.actorMovies.value"
       :actor-movies-loading="catalog.actorMoviesLoading.value"
       :hide-jav="hideJav"
-      @back="playback.closeMovie"
+      @back="handleCloseMovie"
       @play-episode="playback.playEpisode"
       @play-whole-movie="playback.playWholeMovie"
       @add-to-queue="playback.addMovieToQueue"
@@ -379,7 +397,7 @@ onUnmounted(lifecycle.unmount);
       :history-categories="playback.historyCategories.value"
       :poster-bump="catalog.posterBump.value"
       @back-detail="playback.showMovieDetails"
-      @close-library="playback.closeMovie"
+      @close-library="handleCloseMovie"
       @timeupdate="playback.onPlayerTimeUpdate"
       @pause="playback.onPlayerPause"
       @ended="playback.onPlayerEnded"

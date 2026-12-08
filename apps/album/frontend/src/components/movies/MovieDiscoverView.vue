@@ -4,8 +4,7 @@ import { api, movieApi } from '../../api/client';
 import { useToast } from '../../composables/useToast';
 import type { DiscoverItem, WatchlistItem } from '../../types';
 import { pickBestTorrent, rankTorrentResults } from './torrentSmartPick';
-import OnlineWatchModal from '../hub/OnlineWatchModal.vue';
-import TorrentStreamModal from '../hub/TorrentStreamModal.vue';
+import { useOnlineCinema } from '@/domains/cinema/composables/useOnlineCinema';
 
 const props = defineProps<{
   mode: 'discover' | 'watchlist';
@@ -21,6 +20,7 @@ const emit = defineEmits<{
 }>();
 
 const { showToast } = useToast();
+const onlineCinema = useOnlineCinema();
 
 const discoverKind = ref<'trending' | 'popular_movie' | 'popular_tv' | 'anime' | 'top_rated'>('trending');
 const discoverPage = ref(1);
@@ -35,15 +35,43 @@ const sourceLoading = ref(false);
 const sourceResults = ref<any[]>([]);
 const sourceDownloadDir = ref('');
 const hubPaths = ref<any[]>([]);
-const onlineWork = ref<{ title: string; original_title?: string; year?: string; poster_url?: string; media_type?: string } | null>(null);
-const streamTarget = ref<{ magnet: string; torrentUrl: string; title: string; poster: string } | null>(null);
-function openOnlineWork(w: { title: string; original_title?: string; year?: string; poster_url?: string; media_type?: string }) {
+function openOnlineWork(
+  w: { tmdb_id?: number; title: string; original_title?: string; year?: string; rating?: number; overview?: string; poster_url?: string; fanart_url?: string; media_type?: string },
+  autoPlay = false
+) {
   void loadHubPaths();
-  onlineWork.value = w;
+  onlineCinema.openOnlineMedia(
+    {
+      title: w.title,
+      originalTitle: w.original_title || '',
+      year: w.year || '',
+      rating: w.rating || 0,
+      plot: w.overview || '',
+      posterUrl: w.poster_url || '',
+      fanartUrl: w.fanart_url || w.poster_url || '',
+      mediaType: discoverKind.value === 'anime' ? 'anime' : (w.media_type === 'tv' ? 'tv' : 'movie'),
+      tmdbId: w.tmdb_id,
+      saveDir: sourceDownloadDir.value || '',
+    },
+    { autoPlay }
+  );
 }
 function openStreamSource(item: any) {
   if (!item?.magnet && !item?.torrent_url) return;
-  streamTarget.value = { magnet: item.magnet || '', torrentUrl: item.torrent_url || '', title: sourceTarget.value?.title || item.title || '', poster: sourceTarget.value?.poster_url || '' };
+  sourceModalOpen.value = false;
+  onlineCinema.openOnlineMedia(
+    {
+      title: sourceTarget.value?.title || item.title || '',
+      originalTitle: sourceTarget.value?.original_title || '',
+      year: sourceTarget.value?.year || '',
+      posterUrl: sourceTarget.value?.poster_url || '',
+      mediaType: discoverKind.value === 'anime' ? 'anime' : (sourceTarget.value?.media_type === 'tv' ? 'tv' : 'movie'),
+      saveDir: sourceDownloadDir.value || '',
+      initialMagnet: item.magnet || '',
+      initialTorrentUrl: item.torrent_url || '',
+    },
+    { autoPlay: true }
+  );
 }
 
 const kindTabs: Array<{ key: typeof discoverKind.value; label: string }> = [
@@ -307,7 +335,7 @@ async function downloadChosenSource(item: any, client: 'aria2' | 'qb') {
       </div>
       <div v-else class="mdv-grid">
         <div v-for="item in discoverItems" :key="`${item.media_type}-${item.tmdb_id}`" class="mdv-card">
-          <div class="mdv-poster">
+          <div class="mdv-poster" style="cursor: pointer;" @click="item.in_library && item.local_movie_id ? emit('open-movie-id', item.local_movie_id) : openOnlineWork(item, false)">
             <img v-if="item.poster_url" :src="item.poster_url" loading="lazy" :alt="item.title" />
             <div v-else class="mdv-poster-ph">🎬</div>
             <span v-if="item.rating > 0" class="mdv-rating">★ {{ item.rating.toFixed(1) }}</span>
@@ -326,7 +354,7 @@ async function downloadChosenSource(item: any, client: 'aria2' | 'qb') {
                 ▶ 播放
               </button>
               <template v-else>
-                <button class="btn-sm primary" title="免下载在线秒播观看" @click="openOnlineWork(item)">▶ 在线</button>
+                <button class="btn-sm primary" title="免下载在线秒播观看" @click="openOnlineWork(item, true)">▶ 在线</button>
                 <button class="btn-sm" :disabled="autoPickingKey === `${item.title}:${item.year || ''}`" title="自动筛选高分中字健康片源并立即开始下载" @click="smartAutoDownload(item)">{{ autoPickingKey === `${item.title}:${item.year || ''}` ? '...' : '⬇️' }}</button>
                 <button class="btn-sm" title="手动挑选磁力源" @click="openSourcePicker(item)">🔍</button>
               </template>
@@ -357,7 +385,7 @@ async function downloadChosenSource(item: any, client: 'aria2' | 'qb') {
       </div>
       <div v-else class="mdv-grid">
         <div v-for="w in watchlist" :key="w.id" class="mdv-card">
-          <div class="mdv-poster">
+          <div class="mdv-poster" style="cursor: pointer;" @click="openOnlineWork(w, false)">
             <img v-if="w.poster_url" :src="w.poster_url" loading="lazy" :alt="w.title" />
             <div v-else class="mdv-poster-ph">📌</div>
             <span v-if="w.rating > 0" class="mdv-rating">★ {{ w.rating.toFixed(1) }}</span>
@@ -367,7 +395,7 @@ async function downloadChosenSource(item: any, client: 'aria2' | 'qb') {
             <div class="mdv-title" :title="w.title">{{ w.title }}</div>
             <div class="mdv-sub">{{ w.year || '未知年份' }}</div>
             <div class="mdv-actions">
-              <button class="btn-sm primary" title="免下载在线秒播观看" @click="openOnlineWork(w)">▶ 在线</button>
+              <button class="btn-sm primary" title="免下载在线秒播观看" @click="openOnlineWork(w, true)">▶ 在线</button>
               <button class="btn-sm" :disabled="autoPickingKey === `${w.title}:${w.year || ''}`" title="自动筛选健康片源下载" @click="smartAutoDownload(w)">{{ autoPickingKey === `${w.title}:${w.year || ''}` ? '...' : '⬇️' }}</button>
               <button class="btn-sm" title="手动挑源" @click="openSourcePicker(w)">🔍</button>
               <button class="btn-sm danger" title="移出想看清单" @click="toggleWatchlist(w)">✕</button>
@@ -417,29 +445,6 @@ async function downloadChosenSource(item: any, client: 'aria2' | 'qb') {
         </div>
       </div>
     </div>
-
-    <OnlineWatchModal
-      :visible="!!onlineWork"
-      :initial-query="onlineWork?.title || ''"
-      :original-title="onlineWork?.original_title || ''"
-      :year="onlineWork?.year || ''"
-      :poster="onlineWork?.poster_url || ''"
-      :media-type="discoverKind === 'anime' ? 'anime' : (onlineWork?.media_type === 'tv' ? 'tv' : 'movie')"
-      :save-dir="sourceDownloadDir"
-      @close="onlineWork = null"
-      @saved-to-qb="emit('download-started')"
-    />
-    <TorrentStreamModal
-      :visible="!!streamTarget"
-      :magnet="streamTarget?.magnet || ''"
-      :torrent-url="streamTarget?.torrentUrl || ''"
-      :title="streamTarget?.title || ''"
-      :poster="streamTarget?.poster || ''"
-      :save-dir="sourceDownloadDir"
-      :qb-category="sourceTarget?.media_type === 'tv' ? 'TV' : 'Movie'"
-      @close="streamTarget = null"
-      @saved-to-qb="emit('download-started')"
-    />
   </div>
 </template>
 
