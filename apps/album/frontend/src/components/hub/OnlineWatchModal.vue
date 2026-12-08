@@ -146,7 +146,7 @@ onUnmounted(ow.cleanup);
 
         <div class="ow-player-col">
           <div class="ow-stage">
-            <div v-if="torrPreparing" class="meta">⏳ {{ torrStat || '正在连接 TorrServer 预缓冲片头...' }}</div>
+            <div v-if="torrPreparing || (torrHash && !torrStreamSrc && !torrError)" class="meta">⏳ {{ torrStat || '正在连接 TorrServer 解析种子文件列表...' }} <template v-if="torrTotalPeers > 0">(Peers: {{ torrActivePeers }}/{{ torrTotalPeers }})</template></div>
             <div v-else-if="torrError" class="ow-err">
               <div style="color: var(--danger); font-weight: 600;">⚠️ {{ torrError }}</div>
               <button v-if="selectedTorrent" class="btn-sm primary" @click="ow.selectTorrent(selectedTorrent)">🔄 重试连接</button>
