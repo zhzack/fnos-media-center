@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -13,6 +14,7 @@ from typing import Any
 from urllib.parse import quote
 
 from spatial_album.cinema.parsing import _utc_now
+from spatial_album.cinema.user_lists import is_json_migrated, mark_json_migrated
 
 logger = logging.getLogger("spatial_album.movies")
 
@@ -30,19 +32,64 @@ def get_actor_avatar_file(store: Any, name: str) -> Path | None:
     legacy = store.legacy_actors_dir / p.name
     return legacy if legacy.is_file() and legacy.stat().st_size > 100 else None
 
-def load_actors_cache(store: Any) -> dict[str, dict[str, Any]]:
+def _ensure_actors_cache_migrated(store: Any, conn: Any) -> None:
+    if is_json_migrated(conn, "cinema_actor_cache"):
+        return
     if not store.actors_cache_file.is_file():
-        return {}
+        return
     try:
         raw = json.loads(store.actors_cache_file.read_text(encoding="utf-8"))
-        return raw if isinstance(raw, dict) else {}
-    except Exception:
-        return {}
+    except Exception as exc:
+        logger.warning("读取旧演员缓存 JSON 失败 %s: %s", store.actors_cache_file, exc)
+        return
+    if isinstance(raw, dict):
+        now = _utc_now()
+        for name, val in raw.items():
+            clean_name = str(name or "").strip()
+            if not clean_name or not isinstance(val, dict):
+                continue
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO cinema_actor_cache (actor_name, payload_json, updated_at)
+                VALUES (?, ?, ?)
+                """,
+                (clean_name, json.dumps(val, ensure_ascii=False), now),
+            )
+    mark_json_migrated(conn, "cinema_actor_cache")
+
+
+def load_actors_cache(store: Any) -> dict[str, dict[str, Any]]:
+    with store._lock, contextlib.closing(store._connect()) as conn, conn:
+        _ensure_actors_cache_migrated(store, conn)
+        rows = conn.execute("SELECT actor_name, payload_json FROM cinema_actor_cache").fetchall()
+    out: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        try:
+            parsed = json.loads(row["payload_json"])
+        except Exception as exc:
+            logger.warning("解析演员缓存失败 %s: %s", row["actor_name"], exc)
+            continue
+        if isinstance(parsed, dict):
+            out[str(row["actor_name"])] = parsed
+    return out
+
 
 def save_actors_cache(store: Any, cache: dict[str, dict[str, Any]]) -> None:
-    tmp = store.actors_cache_file.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(store.actors_cache_file)
+    now = _utc_now()
+    with store._lock, contextlib.closing(store._connect()) as conn, conn:
+        conn.execute("DELETE FROM cinema_actor_cache")
+        for name, meta in (cache or {}).items():
+            clean_name = str(name or "").strip()
+            if not clean_name or not isinstance(meta, dict):
+                continue
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO cinema_actor_cache (actor_name, payload_json, updated_at)
+                VALUES (?, ?, ?)
+                """,
+                (clean_name, json.dumps(meta, ensure_ascii=False), now),
+            )
+        mark_json_migrated(conn, "cinema_actor_cache")
 
 def get_actor_profile(store: Any,
     name: str,
