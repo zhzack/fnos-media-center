@@ -2,8 +2,6 @@
   "apps/album/app/server/spatial_album/album_queries.py": 677,
   "apps/album/app/server/spatial_album/app.py": 1068,
   "apps/album/app/server/spatial_album/autobangumi.py": 1462,
-  "apps/album/app/server/spatial_album/extra_routes.py": 1749,
-  "apps/album/app/server/spatial_album/movies.py": 4356,
   "apps/album/app/server/spatial_album/scraper_and_subs.py": 1372,
   "apps/album/frontend/src/components/HoneyviewLightbox.vue": 609,
   "apps/album/frontend/src/components/MoviesWallView.vue": 2600,
