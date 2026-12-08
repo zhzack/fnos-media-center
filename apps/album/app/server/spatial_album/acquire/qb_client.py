@@ -34,7 +34,8 @@ def _qb_session(
             data={"username": username or "admin", "password": password or ""},
             timeout=timeout,
         )
-        if resp.status_code != 200 or "Ok." not in resp.text:
+        ok_login = (resp.status_code == 204) or (resp.status_code == 200 and "Ok." in resp.text)
+        if not ok_login:
             return None, base_url, f"qBittorrent 登录失败 (HTTP {resp.status_code})"
         return sess, base_url, ""
     except Exception as exc:

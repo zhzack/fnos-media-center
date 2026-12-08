@@ -160,6 +160,17 @@ def test_qb_client_sequential_push_and_v5_v4_actions(monkeypatch):
     ok_conn, _, msg = qb_client.test_qb_connection({"host": "http://127.0.0.1:8080"})
     assert ok_conn is True and "v5.0.3" in msg
 
+    # Verify qBittorrent v5.3+ HTTP 204 empty-body login also succeeds
+    class _V53Sess(_FakeSess):
+        def post(self, url: str, data=None, files=None, timeout=5):
+            if url.endswith("/auth/login"):
+                return _FakeResp(status_code=204, text="")
+            return super().post(url, data=data, files=files, timeout=timeout)
+
+    monkeypatch.setattr(qb_client.requests, "Session", lambda: _V53Sess())
+    ok_53, _, _ = qb_client.test_qb_connection({"host": "http://127.0.0.1:8080"})
+    assert ok_53 is True
+
 
 def test_bangumi_all_era_search_cross_rule_dedup_and_failover(tmp_path: Path):
     anime_root = tmp_path / "anime"
