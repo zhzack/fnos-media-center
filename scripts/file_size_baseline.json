@@ -1,7 +1,7 @@
 {
   "apps/album/app/server/spatial_album/album_queries.py": 677,
   "apps/album/app/server/spatial_album/app.py": 1068,
-  "apps/album/app/server/spatial_album/autobangumi.py": 1462,
+  "apps/album/app/server/spatial_album/autobangumi.py": 1453,
   "apps/album/app/server/spatial_album/scraper_and_subs.py": 1372,
   "apps/album/frontend/src/components/HoneyviewLightbox.vue": 609,
   "apps/album/frontend/src/components/MoviesWallView.vue": 2600,
@@ -19,7 +19,7 @@
   "apps/album/frontend/src/components/player/PlayerControlBar.vue": 530,
   "apps/album/frontend/src/components/player/PlayerSettingsPanel.vue": 501,
   "apps/album/scripts/deploy.py": 640,
-  "apps/hub/app/server/app.py": 799,
+  "apps/hub/app/server/app.py": 783,
   "apps/studio3d/src/spatial_lab/api_app.py": 628,
   "apps/studio3d/src/spatial_lab/catalog.py": 1014,
   "apps/studio3d/src/spatial_lab/gaussian_preview.py": 854,
