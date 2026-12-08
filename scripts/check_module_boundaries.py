@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DOMAIN_PACKAGES = ("photo", "cinema", "bangumi", "acquire", "nodes")
+DOMAIN_PACKAGES = ("photo", "cinema", "bangumi", "acquire", "recon")
 SUBPACKAGES = ("platform", *DOMAIN_PACKAGES)
 SKIP_DIRS = {"__pycache__", ".pytest_cache", ".mypy_cache", "static"}
 
