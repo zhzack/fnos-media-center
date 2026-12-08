@@ -21,10 +21,8 @@
   justify-content: space-between;
   gap: var(--sp-2);
   flex-wrap: wrap;
-  padding: var(--sp-2) var(--sp-3);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
+  padding: var(--sp-2) 0 var(--sp-3);
+  border-bottom: 1px solid var(--border-subtle);
 }
 .ds-toolbar-side {
   display: flex;

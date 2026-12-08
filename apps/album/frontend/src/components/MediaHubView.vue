@@ -169,7 +169,7 @@ onUnmounted(() => {
 <template>
   <div class="pane">
     <PageHeader
-      title="📥 下载搜片与追番中心"
+      title="下载搜片与追番中心"
       subtitle="全网磁力/BT 搜片 · AutoBangumi 自动追番 · Aria2 下载队列与刮削整理"
       domain="acquire"
     >

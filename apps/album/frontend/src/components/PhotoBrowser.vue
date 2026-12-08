@@ -749,8 +749,8 @@ async function open3dViewerForPhoto(p: Photo) {
   padding: 0;
   border-radius: 10px;
   overflow: hidden;
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  background: #0f172a;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-sunken);
 }
 
 .otd-card img {
@@ -766,8 +766,8 @@ async function open3dViewerForPhoto(p: Photo) {
   bottom: 4px;
   padding: 1px 5px;
   border-radius: 5px;
-  background: rgba(15, 23, 42, 0.85);
-  color: #f8fafc;
+  background: rgba(0, 0, 0, 0.68);
+  color: #ffffff;
   font-size: 10.5px;
   font-weight: 600;
 }

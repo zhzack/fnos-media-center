@@ -227,7 +227,7 @@ async function triggerBatchJavOrganize() {
 <template>
   <div class="pane">
     <PageHeader
-      title="⚙️ 系统设置 · 播放偏好 · 存储挂载与规则"
+      title="系统设置"
       subtitle="所有播放习惯、快捷键、Live 图行为、网络代理、刮削规则与磁盘挂载统一在此配置"
       domain="platform"
     >
@@ -243,7 +243,7 @@ async function triggerBatchJavOrganize() {
     <div
       class="row-card"
       style="justify-content: space-between; gap: 12px; flex-wrap: wrap;"
-      :style="appSettings.hide_jav ? 'border-color: rgba(56, 189, 248, 0.45); background: rgba(14, 165, 233, 0.08);' : ''"
+      :style="appSettings.hide_jav ? 'border-color: var(--brand); background: var(--brand-surface);' : ''"
     >
       <div style="display: flex; flex-direction: column; gap: 3px;">
         <strong style="color: var(--ui-text-bright); font-size: 14px;">

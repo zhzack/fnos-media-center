@@ -11,6 +11,7 @@
   --bg-sunken: #0c0e10;
   --bg-hover: #23262a;
   --bg-selected: #1b2a30;
+  --bg-chip: #212429;
 
   --fg-default: #e8eaec;
   --fg-muted: #9aa0a6;
@@ -102,6 +103,7 @@
   --bg-sunken: #efeff1;
   --bg-hover: #f0f0f2;
   --bg-selected: #e8f1f5;
+  --bg-chip: #efeff1;
 
   --fg-default: #1a1c1e;
   --fg-muted: #5a6068;
@@ -161,6 +163,7 @@
   --ui-accent-soft: var(--brand-hover);
   --ui-accent-strong: var(--brand);
   --ui-accent-strong-hover: var(--brand-hover);
+  --ui-accent-rgb: 15, 123, 138;
   --ui-ok: var(--success);
   --ui-ok-soft: var(--success);
   --ui-warn: var(--warning);
@@ -179,18 +182,8 @@
   --ok: var(--success);
 }
 
-[data-theme="light"] header,
-[data-theme="light"] .app-header {
-  background: rgba(255, 255, 255, 0.92);
-}
-
-[data-theme="light"] .nav-group {
-  background: var(--bg-sunken);
-  border-color: var(--border-default);
-}
-
-[data-theme="light"] button.active,
-[data-theme="light"] .nav-group button.active {
+[data-theme="light"] button.active {
   color: var(--brand);
   background: var(--brand-surface);
+  border-color: var(--brand);
 }

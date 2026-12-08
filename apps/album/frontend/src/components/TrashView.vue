@@ -124,7 +124,7 @@ async function handleClearPendingRo() {
 <template>
   <div class="trash-pane">
     <PageHeader
-      title="🗑️ 回收站"
+      title="回收站"
       subtitle="可点击单张还原；只读盘清空时保留待删清单，磁盘恢复可写后一键补删源文件。"
       domain="photo"
     >

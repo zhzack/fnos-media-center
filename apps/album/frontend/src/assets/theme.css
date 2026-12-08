@@ -7,39 +7,39 @@
  *   theme.css → design/tokens.css → styles.css → scrollbar.css
  */
 :root {
-  /* ---------- 语义色板 ---------- */
-  --ui-bg: #090d14;
-  --ui-bg-deep: #05080f;
-  --ui-surface: #101724;
-  --ui-surface-2: #162032;
-  --ui-surface-3: #1e293b;
-  --ui-surface-sunken: #0c121e;
-  --ui-surface-deep: #0f172a;
-  --ui-surface-alt: #161f33;
-  --ui-border-alt: #2a3750;
-  --ui-purple: #a855f7;
-  --ui-purple-soft: #d8b4fe;
-  --ui-border: #1e293b;
-  --ui-border-strong: #334155;
-  --ui-text: #e2e8f0;
-  --ui-text-strong: #f1f5f9;
-  --ui-text-bright: #f8fafc;
-  --ui-text-soft: #cbd5e1;
-  --ui-muted: #94a3b8;
-  --ui-faint: #64748b;
-  --ui-inverse: #ffffff;
-  --ui-accent: #38bdf8;
-  --ui-accent-soft: #7dd3fc;
-  --ui-accent-strong: #0284c7;
-  --ui-accent-strong-hover: #0369a1;
-  --ui-accent-rgb: 56, 189, 248;
-  --ui-ok: #34d399;
-  --ui-ok-soft: #a7f3d0;
-  --ui-warn: #fbbf24;
-  --ui-warn-soft: #fde68a;
-  --ui-err: #f87171;
-  --ui-err-soft: #fca5a5;
-  --ui-err-bright: #fecaca;
+  /* ---------- 语义色板（映射至 v2 design/tokens.css 中性炭灰 + 品牌青） ---------- */
+  --ui-bg: var(--bg-app, #101214);
+  --ui-bg-deep: var(--bg-sunken, #0c0e10);
+  --ui-surface: var(--bg-surface, #17191c);
+  --ui-surface-2: var(--bg-raised, #1e2124);
+  --ui-surface-3: var(--bg-hover, #23262a);
+  --ui-surface-sunken: var(--bg-sunken, #0c0e10);
+  --ui-surface-deep: var(--bg-raised, #1e2124);
+  --ui-surface-alt: var(--bg-raised, #1e2124);
+  --ui-border-alt: var(--border-default, #33373c);
+  --ui-purple: var(--domain-cinema, #a892e0);
+  --ui-purple-soft: var(--domain-cinema, #a892e0);
+  --ui-border: var(--border-subtle, #24272b);
+  --ui-border-strong: var(--border-strong, #4a4f55);
+  --ui-text: var(--fg-default, #e8eaec);
+  --ui-text-strong: var(--fg-default, #e8eaec);
+  --ui-text-bright: var(--fg-default, #e8eaec);
+  --ui-text-soft: var(--fg-muted, #9aa0a6);
+  --ui-muted: var(--fg-muted, #9aa0a6);
+  --ui-faint: var(--fg-subtle, #6b7075);
+  --ui-inverse: var(--fg-inverse, #101214);
+  --ui-accent: var(--brand, #4fb8c9);
+  --ui-accent-soft: var(--brand-hover, #6bc9d8);
+  --ui-accent-strong: var(--brand, #4fb8c9);
+  --ui-accent-strong-hover: var(--brand-hover, #6bc9d8);
+  --ui-accent-rgb: 79, 184, 201;
+  --ui-ok: var(--success, #5bbd84);
+  --ui-ok-soft: var(--success, #5bbd84);
+  --ui-warn: var(--warning, #e0a03c);
+  --ui-warn-soft: var(--warning, #e0a03c);
+  --ui-err: var(--danger, #e07068);
+  --ui-err-soft: var(--danger, #e07068);
+  --ui-err-bright: var(--danger, #e07068);
 
   /* ---------- 圆角 / 间距（复用 v2 design/tokens.css） ---------- */
   --ui-radius-xs: var(--radius-xs, 4px);
@@ -53,9 +53,9 @@
   --ui-space-4: var(--sp-5, 20px);
 
   /* ---------- 阴影 / 动效 / 字体 ---------- */
-  --ui-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35);
-  --ui-shadow-md: 0 12px 30px rgba(0, 0, 0, 0.55);
-  --ui-shadow-lg: 0 20px 50px rgba(0, 0, 0, 0.7);
+  --ui-shadow-sm: var(--shadow-1, 0 2px 8px rgba(0, 0, 0, 0.35));
+  --ui-shadow-md: var(--shadow-2, 0 8px 24px rgba(0, 0, 0, 0.48));
+  --ui-shadow-lg: var(--shadow-3, 0 16px 40px rgba(0, 0, 0, 0.62));
   --ui-ease: var(--ease, cubic-bezier(0.2, 0.8, 0.3, 1));
   --ui-font: var(--font-sans, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif);
 
@@ -68,10 +68,10 @@
   /* ---------- 滚动条 ---------- */
   --ui-scrollbar-size: 8px;
   --ui-scrollbar-size-thin: 5px;
-  --ui-scrollbar-track: rgba(148, 163, 184, 0.08);
-  --ui-scrollbar-thumb: rgba(148, 163, 184, 0.32);
-  --ui-scrollbar-thumb-hover: rgba(56, 189, 248, 0.65);
-  --ui-scrollbar-thumb-active: rgba(56, 189, 248, 0.85);
+  --ui-scrollbar-track: transparent;
+  --ui-scrollbar-thumb: rgba(154, 160, 166, 0.28);
+  --ui-scrollbar-thumb-hover: rgba(79, 184, 201, 0.65);
+  --ui-scrollbar-thumb-active: rgba(79, 184, 201, 0.85);
 
   /* ---------- 兼容别名：历史组件继续使用这些变量名 ---------- */
   --bg: var(--ui-bg);

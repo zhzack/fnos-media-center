@@ -210,7 +210,7 @@ function computeSelectedBytes() {
 <template>
   <div class="pane">
     <PageHeader
-      title="🪞 重复照片查重与清理"
+      title="重复照片查重与清理"
       subtitle="智能识别 MD5 完全一致副本与衍生命名副本，每组原件自动受保护"
       domain="photo"
     >
@@ -306,7 +306,7 @@ function computeSelectedBytes() {
             <span
               v-if="grp.kind === 'exact'"
               class="tag art"
-              style="background: rgba(56,189,248,0.18); border-color: var(--ui-accent); color: var(--ui-accent-soft);"
+              style="background: var(--brand-surface); border-color: var(--brand); color: var(--brand);"
             >
               MD5 完全一致
             </span>

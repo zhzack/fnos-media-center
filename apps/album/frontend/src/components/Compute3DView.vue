@@ -150,7 +150,7 @@ async function handleRun3D() {
   <div class="pane">
     <!-- Compute Nodes Section -->
     <PageHeader
-      title="🖥️ 外部 3D 算力节点管理"
+      title="3D 重建与算力节点"
       subtitle="支持 Mac Apple Silicon / NVIDIA CUDA / AMD ROCm 多设备接入"
       domain="recon"
     >
