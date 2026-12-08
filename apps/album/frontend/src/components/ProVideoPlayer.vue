@@ -55,6 +55,7 @@ const emit = defineEmits<{
   (e: 'toggle-playlist'): void;
   (e: 'toggle-theater'): void;
   (e: 'remux-seek', targetSec: number): void;
+  (e: 'media-error', code: number, message: string): void;
 }>();
 
 const rootRef = ref<HTMLDivElement | null>(null);
@@ -524,11 +525,12 @@ function onVolumeChangeEvent() {
 function onMediaError() {
   isPlaying.value = false;
   isBuffering.value = false;
-  const code = videoRef.value?.error?.code;
+  const code = videoRef.value?.error?.code || 0;
   const detail = code === 3 || code === 4
     ? '文件可能未下载完整/已损坏，或当前编码不受浏览器直接支持，可尝试右上角「音轨/解码」切换转码或更换片源'
     : '媒体加载失败，请检查文件是否完整或切换其他集数';
   mediaErrorText.value = `无法播放${code ? `（代码 ${code}）` : ''}：${detail}`;
+  emit('media-error', code, mediaErrorText.value);
 }
 
 function togglePlay() {
@@ -1325,12 +1327,8 @@ defineExpose({
   pointer-events: none;
 }
 .pvp-center-error {
-  border-radius: 10px;
-  max-width: min(520px, 90%);
-  line-height: 1.5;
-  text-align: center;
-  border: 1px solid var(--danger, #e07068);
-  background: rgba(20, 12, 14, 0.9);
+  border-radius: 10px; max-width: min(520px, 90%); line-height: 1.5; text-align: center;
+  border: 1px solid var(--danger, #e07068); background: rgba(20, 12, 14, 0.9);
 }
 
 .pvp-notice {

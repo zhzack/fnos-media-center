@@ -538,9 +538,9 @@ const currentHeading = computed(() => {
   flex-direction: column;
   gap: 8px;
   padding: 10px 14px;
-  border-radius: 12px;
-  background: rgba(15, 23, 42, 0.72);
-  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
 }
 
 .mw-bar-primary,
@@ -554,7 +554,7 @@ const currentHeading = computed(() => {
 
 .mw-bar-secondary {
   padding-top: 8px;
-  border-top: 1px solid rgba(148, 163, 184, 0.12);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .mw-left-cluster,
@@ -577,12 +577,12 @@ const currentHeading = computed(() => {
   margin: 0;
   font-size: 16px;
   font-weight: 600;
-  color: #fff;
+  color: var(--fg-default);
 }
 
 .mw-view-count {
   font-size: 12px;
-  color: var(--muted);
+  color: var(--fg-muted);
 }
 
 .mw-filter-trigger {
@@ -597,8 +597,8 @@ const currentHeading = computed(() => {
   font-size: 10px;
   padding: 0 5px;
   border-radius: 999px;
-  background: #2563eb;
-  color: #fff;
+  background: var(--brand);
+  color: var(--fg-inverse);
   font-weight: 700;
 }
 
@@ -625,9 +625,9 @@ const currentHeading = computed(() => {
   flex-direction: column;
   gap: 8px;
   padding: 12px 14px;
-  border-radius: 10px;
-  background: rgba(11, 16, 27, 0.88);
-  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: var(--radius-md);
+  background: var(--bg-sunken);
+  border: 1px solid var(--border-subtle);
 }
 
 .mw-f-row {
@@ -640,7 +640,7 @@ const currentHeading = computed(() => {
   width: 84px;
   flex-shrink: 0;
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--fg-muted);
   padding-top: 3px;
 }
 
@@ -658,18 +658,18 @@ const currentHeading = computed(() => {
   border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
-  color: #cbd5e1;
+  color: var(--fg-default);
 }
 
 .mw-f-chip:hover {
-  background: rgba(148, 163, 184, 0.12);
-  color: #fff;
+  background: var(--bg-hover);
+  color: var(--fg-default);
 }
 
 .mw-f-chip.active {
-  color: #38bdf8;
-  background: rgba(56, 189, 248, 0.14);
-  border-color: rgba(56, 189, 248, 0.35);
+  color: var(--brand);
+  background: var(--brand-surface);
+  border-color: var(--brand);
   font-weight: 600;
 }
 
@@ -684,19 +684,19 @@ const currentHeading = computed(() => {
   justify-content: center;
   gap: 14px;
   padding-top: 6px;
-  border-top: 1px solid rgba(148, 163, 184, 0.1);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .mw-f-collapse {
   border: none;
   background: transparent;
-  color: #94a3b8;
+  color: var(--fg-muted);
   font-size: 12px;
   padding: 2px 10px;
 }
 
 .mw-f-collapse:hover {
-  color: #fff;
+  color: var(--fg-default);
 }
 
 .mw-active-summary {
@@ -704,7 +704,7 @@ const currentHeading = computed(() => {
   align-items: center;
   gap: 8px;
   font-size: 12px;
-  color: var(--ui-accent-soft);
+  color: var(--brand);
 }
 
 @media (max-width: 720px) {

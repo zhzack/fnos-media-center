@@ -257,10 +257,10 @@ function cardSubtitle(m: MovieItem): string {
                 class="tag"
                 :style="
                   t.status === 'completed'
-                    ? 'color:#4ade80;'
+                    ? 'color: var(--success);'
                     : t.status === 'switched_slow' || t.status === 'cancelled_by_winner'
                       ? 'opacity:0.65;'
-                      : 'color:#38bdf8;'
+                      : 'color: var(--brand);'
                 "
               >
                 {{
@@ -548,9 +548,9 @@ function cardSubtitle(m: MovieItem): string {
   justify-content: space-between;
   gap: 10px;
   padding: 6px 10px;
-  border-radius: 8px;
-  background: rgba(15, 23, 42, 0.72);
-  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
 }
 
 .mw-group-toggle {
@@ -560,7 +560,7 @@ function cardSubtitle(m: MovieItem): string {
   background: transparent;
   border: none;
   padding: 0;
-  color: var(--ui-text-bright);
+  color: var(--fg-default);
   font-size: 14px;
   cursor: pointer;
 }
@@ -738,7 +738,7 @@ function cardSubtitle(m: MovieItem): string {
 
 /* 手机安装 App 风格的下载进度海报卡 */
 .poster-card-dl {
-  border-color: rgba(56, 189, 248, 0.45);
+  border-color: var(--brand);
 }
 
 .poster-dl-img {
@@ -753,7 +753,7 @@ function cardSubtitle(m: MovieItem): string {
   align-items: center;
   justify-content: center;
   font-size: 40px;
-  background: linear-gradient(145deg, #0f172a, #1e293b);
+  background: var(--bg-sunken);
 }
 
 .poster-dl-veil {
@@ -941,9 +941,9 @@ function cardSubtitle(m: MovieItem): string {
 }
 
 .race-card {
-  background: rgba(15, 23, 42, 0.85);
-  border: 1px solid rgba(56, 189, 248, 0.35);
-  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--brand);
+  border-radius: var(--radius-md);
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
@@ -994,12 +994,12 @@ function cardSubtitle(m: MovieItem): string {
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
-  border-radius: 8px;
-  background: rgba(30, 41, 59, 0.55);
+  border-radius: var(--radius-sm);
+  background: var(--bg-sunken);
 }
 
 .race-task-title {
-  color: var(--ui-text-soft);
+  color: var(--fg-default);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1010,14 +1010,14 @@ function cardSubtitle(m: MovieItem): string {
   margin-top: 4px;
   height: 4px;
   border-radius: 99px;
-  background: rgba(148, 163, 184, 0.2);
+  background: var(--bg-hover);
   overflow: hidden;
 }
 
 .race-bar > span {
   display: block;
   height: 100%;
-  background: linear-gradient(90deg, #38bdf8, #4ade80);
+  background: linear-gradient(90deg, var(--brand), var(--success));
   transition: width 0.3s ease;
 }
 </style>

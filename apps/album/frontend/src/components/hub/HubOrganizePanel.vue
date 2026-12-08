@@ -128,19 +128,19 @@ async function openTaskLogs(taskId: string) {
     <div
       v-if="activeTask && (!hideJav || activeTask.category !== 'jav')"
       class="row-card"
-      style="flex-direction: column; align-items: stretch; gap: 8px; border-color: rgba(99, 102, 241, 0.45); background: rgba(99, 102, 241, 0.08);"
+      style="flex-direction: column; align-items: stretch; gap: 8px; border-color: var(--brand); background: var(--brand-surface);"
     >
       <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-        <strong style="color: var(--ui-text-bright);">
+        <strong style="color: var(--fg-default);">
           ⏳ {{ activeTask.category_desc }} · {{ activeTask.action_desc }}
         </strong>
         <span class="tag art">{{ activeTask.progress }}% · 已运行 {{ activeTask.duration_sec || 0 }}s</span>
       </div>
       <div class="meta">{{ activeTask.step }} · 📁 {{ activeTask.target_dir }}</div>
-      <div style="height: 8px; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden;">
-        <div style="height: 100%; background: var(--primary);" :style="{ width: `${activeTask.progress || 5}%` }"></div>
+      <div style="height: 8px; border-radius: 999px; background: var(--bg-sunken); overflow: hidden;">
+        <div style="height: 100%; background: var(--brand);" :style="{ width: `${activeTask.progress || 5}%` }"></div>
       </div>
-      <pre style="margin: 0; max-height: 160px; overflow-y: auto; padding: 8px; border-radius: 6px; background: rgba(0,0,0,0.45); font-size: 11px; color: #cbd5e1; white-space: pre-wrap;">{{ (activeTask.logs || []).join('\n') }}</pre>
+      <pre style="margin: 0; max-height: 160px; overflow-y: auto; padding: 8px; border-radius: 6px; background: var(--bg-sunken); border: 1px solid var(--border-subtle); font-size: 11px; color: var(--fg-default); white-space: pre-wrap;">{{ (activeTask.logs || []).join('\n') }}</pre>
     </div>
 
     <!-- Junk Clean Preview / Result Card -->
@@ -211,7 +211,7 @@ async function openTaskLogs(taskId: string) {
         <div class="meta" style="margin-bottom: 8px;">
           任务 ID：{{ inspectingTask.task_id }} · 目录：{{ inspectingTask.target_dir }} · 耗时 {{ inspectingTask.duration_sec || 0 }}s
         </div>
-        <pre style="max-height: 55vh; overflow-y: auto; padding: 10px; border-radius: 8px; background: rgba(0,0,0,0.55); font-size: 12px; color: #e2e8f0; white-space: pre-wrap;">{{ (inspectingTask.logs || []).join('\n') || '暂无日志' }}</pre>
+        <pre style="max-height: 55vh; overflow-y: auto; padding: 10px; border-radius: 8px; background: var(--bg-sunken); border: 1px solid var(--border-subtle); font-size: 12px; color: var(--fg-default); white-space: pre-wrap;">{{ (inspectingTask.logs || []).join('\n') || '暂无日志' }}</pre>
       </div>
     </div>
   </div>

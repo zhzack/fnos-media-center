@@ -446,6 +446,7 @@ export interface MovieMediaInfo {
   } | null;
   audio: {
     codec: string;
+    needs_remux?: boolean;
     channels: number;
     channel_layout: string;
     sample_rate: number;

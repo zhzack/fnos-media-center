@@ -873,8 +873,8 @@ onBeforeUnmount(stopFanartTimer);
 .mdp-shell {
   margin: -14px -18px 0;
   min-height: calc(100vh - 60px);
-  background: #0b101b;
-  color: #e2e8f0;
+  background: var(--bg-app);
+  color: var(--fg-default);
   padding-bottom: 64px;
 }
 
@@ -889,7 +889,7 @@ onBeforeUnmount(stopFanartTimer);
   width: 100%;
   height: clamp(360px, 52vh, 540px);
   overflow: hidden;
-  background: #05080f;
+  background: #0c0e10;
 }
 
 .mdp-hero-bg {
@@ -905,8 +905,8 @@ onBeforeUnmount(stopFanartTimer);
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(180deg, rgba(11, 16, 27, 0.52) 0%, rgba(11, 16, 27, 0.08) 38%, rgba(11, 16, 27, 0.78) 78%, #0b101b 100%),
-    linear-gradient(90deg, rgba(11, 16, 27, 0.72) 0%, rgba(11, 16, 27, 0.16) 52%, transparent 100%);
+    linear-gradient(180deg, rgba(16, 18, 20, 0.48) 0%, rgba(16, 18, 20, 0.08) 38%, rgba(16, 18, 20, 0.72) 82%, var(--bg-app) 100%),
+    linear-gradient(90deg, rgba(16, 18, 20, 0.68) 0%, rgba(16, 18, 20, 0.14) 52%, transparent 100%);
   pointer-events: none;
 }
 
@@ -1116,9 +1116,9 @@ onBeforeUnmount(stopFanartTimer);
   height: 38px;
   padding: 0;
   border-radius: 999px;
-  background: rgba(30, 41, 59, 0.75);
-  border: 1px solid rgba(148, 163, 184, 0.24);
-  color: #e2e8f0;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  color: var(--fg-default);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1127,39 +1127,39 @@ onBeforeUnmount(stopFanartTimer);
 
 .mdp-circle-btn:hover,
 .mdp-circle-btn.active {
-  background: rgba(56, 189, 248, 0.22);
-  border-color: rgba(56, 189, 248, 0.6);
-  color: #fff;
+  background: var(--brand-surface);
+  border-color: var(--brand);
+  color: var(--brand);
 }
 
 .mdp-circle-btn.liked {
-  background: rgba(239, 68, 68, 0.2);
-  border-color: rgba(239, 68, 68, 0.55);
+  background: var(--danger-surface);
+  border-color: var(--danger);
 }
 
 .mdp-circle-btn.watched {
-  background: rgba(16, 185, 129, 0.2);
-  border-color: rgba(16, 185, 129, 0.55);
+  background: var(--success-surface);
+  border-color: var(--success);
 }
 
 .mdp-pill-btn {
   padding: 7px 14px;
   border-radius: 999px;
-  background: rgba(30, 41, 59, 0.72);
-  border: 1px solid rgba(148, 163, 184, 0.24);
-  color: #e2e8f0;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  color: var(--fg-default);
   font-size: 12.5px;
 }
 
 .mdp-pill-btn.scored {
-  background: rgba(56, 189, 248, 0.18);
-  border-color: rgba(56, 189, 248, 0.55);
-  color: #fff;
+  background: var(--brand-surface);
+  border-color: var(--brand);
+  color: var(--brand);
 }
 
 .mdp-pill-btn:hover {
-  border-color: var(--accent);
-  color: #fff;
+  border-color: var(--brand);
+  color: var(--brand);
 }
 
 .mdp-more-wrap {
@@ -1173,10 +1173,10 @@ onBeforeUnmount(stopFanartTimer);
   z-index: 32;
   width: 240px;
   padding: 12px;
-  border-radius: 12px;
-  background: #131b2b;
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-2);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1193,16 +1193,16 @@ onBeforeUnmount(stopFanartTimer);
   border-radius: 8px;
   font-size: 12.5px;
   font-weight: 600;
-  background: rgba(30, 41, 59, 0.8);
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  color: #cbd5e1;
+  background: var(--bg-sunken);
+  border: 1px solid var(--border-default);
+  color: var(--fg-default);
 }
 
 .mdp-score-btn:hover,
 .mdp-score-btn.active {
-  background: rgba(56, 189, 248, 0.28);
-  border-color: rgba(56, 189, 248, 0.65);
-  color: #fff;
+  background: var(--brand-surface);
+  border-color: var(--brand);
+  color: var(--brand);
 }
 
 .mdp-more-menu {
@@ -1212,10 +1212,10 @@ onBeforeUnmount(stopFanartTimer);
   z-index: 30;
   min-width: 220px;
   padding: 10px;
-  border-radius: 12px;
-  background: #131b2b;
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-2);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1223,12 +1223,12 @@ onBeforeUnmount(stopFanartTimer);
 
 .mdp-menu-title {
   font-size: 11px;
-  color: var(--muted);
+  color: var(--fg-muted);
 }
 
 .mdp-menu-divider {
   height: 1px;
-  background: rgba(148, 163, 184, 0.16);
+  background: var(--border-subtle);
 }
 
 .mdp-menu-item {
@@ -1238,14 +1238,15 @@ onBeforeUnmount(stopFanartTimer);
   border-color: transparent;
   background: transparent;
   font-size: 12.5px;
+  color: var(--fg-default);
 }
 
 .mdp-menu-item:hover {
-  background: rgba(148, 163, 184, 0.12);
+  background: var(--bg-hover);
 }
 
 .mdp-menu-item.danger {
-  color: #fca5a5;
+  color: var(--danger);
 }
 
 .mdp-meta-right {
@@ -1257,16 +1258,16 @@ onBeforeUnmount(stopFanartTimer);
 }
 
 .mdp-rating-badge {
-  color: #fbbf24;
+  color: var(--warning);
   font-weight: 700;
 }
 
 .mdp-meta-text {
-  color: #cbd5e1;
+  color: var(--fg-default);
 }
 
 .mdp-genre-text {
-  color: #94a3b8;
+  color: var(--fg-muted);
 }
 
 .mdp-tech-badge {
@@ -1274,15 +1275,15 @@ onBeforeUnmount(stopFanartTimer);
   border-radius: 5px;
   font-size: 11px;
   font-weight: 600;
-  background: rgba(30, 41, 59, 0.85);
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  color: #cbd5e1;
+  background: var(--bg-sunken);
+  border: 1px solid var(--border-default);
+  color: var(--fg-default);
 }
 
 .mdp-plot {
   font-size: 14px;
   line-height: 1.75;
-  color: rgba(226, 232, 240, 0.86);
+  color: var(--fg-default);
   max-width: 1100px;
 }
 
@@ -1302,7 +1303,7 @@ onBeforeUnmount(stopFanartTimer);
 .mdp-section-head h2 {
   font-size: 16px;
   font-weight: 600;
-  color: #fff;
+  color: var(--fg-default);
   margin: 0;
 }
 
@@ -1358,7 +1359,7 @@ onBeforeUnmount(stopFanartTimer);
 .mdp-cast-name {
   width: 100%;
   font-size: 12px;
-  color: #e2e8f0;
+  color: var(--fg-default);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1366,18 +1367,18 @@ onBeforeUnmount(stopFanartTimer);
 
 .mdp-cast-role {
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--fg-muted);
 }
 
 .mdp-cast-role.director {
-  color: #38bdf8;
+  color: var(--brand);
 }
 
 .mdp-actor-works {
   padding: 14px;
-  border-radius: 12px;
-  background: rgba(15, 23, 42, 0.85);
-  border: 1px solid rgba(56, 189, 248, 0.28);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--brand);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1391,7 +1392,7 @@ onBeforeUnmount(stopFanartTimer);
 
 .mdp-actor-empty {
   font-size: 13px;
-  color: var(--muted);
+  color: var(--fg-muted);
   padding: 8px 0;
 }
 
@@ -1403,16 +1404,16 @@ onBeforeUnmount(stopFanartTimer);
 
 .mdp-actor-card {
   cursor: pointer;
-  background: rgba(30, 41, 59, 0.65);
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  background: var(--bg-sunken);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
   overflow: hidden;
   transition: transform 0.14s ease, border-color 0.14s ease;
 }
 
 .mdp-actor-card:hover {
   transform: translateY(-2px);
-  border-color: var(--accent);
+  border-color: var(--brand);
 }
 
 .mdp-actor-card img {
@@ -1426,7 +1427,7 @@ onBeforeUnmount(stopFanartTimer);
   padding: 6px 8px 2px;
   font-size: 12px;
   font-weight: 600;
-  color: #fff;
+  color: var(--fg-default);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1435,7 +1436,7 @@ onBeforeUnmount(stopFanartTimer);
 .mdp-actor-card-sub {
   padding: 0 8px 7px;
   font-size: 11px;
-  color: var(--muted);
+  color: var(--fg-muted);
 }
 
 .mdp-seasons-strip {
@@ -1452,21 +1453,21 @@ onBeforeUnmount(stopFanartTimer);
   align-items: center;
   gap: 4px;
   padding: 6px;
-  border-radius: 10px;
-  background: rgba(18, 25, 40, 0.72);
-  border: 1.5px solid rgba(148, 163, 184, 0.16);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1.5px solid var(--border-subtle);
   cursor: pointer;
   transition: transform 0.14s ease, border-color 0.14s ease;
 }
 
 .mdp-season-card:hover {
   transform: translateY(-2px);
-  border-color: rgba(56, 189, 248, 0.5);
+  border-color: var(--brand);
 }
 
 .mdp-season-card.active {
-  border-color: #2563eb;
-  background: rgba(37, 99, 235, 0.14);
+  border-color: var(--brand);
+  background: var(--brand-surface);
 }
 
 .mdp-season-poster {
@@ -1475,7 +1476,7 @@ onBeforeUnmount(stopFanartTimer);
   aspect-ratio: 2 / 3;
   border-radius: 7px;
   overflow: hidden;
-  background: rgba(15, 23, 42, 0.8);
+  background: var(--bg-sunken);
 }
 
 .mdp-season-poster img {
@@ -1501,12 +1502,12 @@ onBeforeUnmount(stopFanartTimer);
   margin-top: 2px;
   font-size: 13px;
   font-weight: 600;
-  color: #f8fafc;
+  color: var(--fg-default);
 }
 
 .mdp-season-sub {
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--fg-muted);
 }
 
 .mdp-ep-pills {
@@ -1520,22 +1521,22 @@ onBeforeUnmount(stopFanartTimer);
   border-radius: 8px;
   font-size: 13px;
   font-weight: 500;
-  color: #e2e8f0;
-  background: rgba(30, 41, 59, 0.78);
-  border: 1px solid rgba(148, 163, 184, 0.2);
+  color: var(--fg-default);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
   cursor: pointer;
   transition: background 0.12s ease, border-color 0.12s ease;
 }
 
 .mdp-ep-pill:hover {
-  border-color: rgba(56, 189, 248, 0.55);
-  background: rgba(30, 41, 59, 0.95);
+  border-color: var(--brand);
+  background: var(--bg-hover);
 }
 
 .mdp-ep-pill.active {
-  background: #2563eb;
-  border-color: #3b82f6;
-  color: #fff;
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--fg-inverse);
   font-weight: 600;
 }
 
@@ -1551,13 +1552,13 @@ onBeforeUnmount(stopFanartTimer);
   justify-content: space-between;
   gap: 10px;
   padding: 8px 12px;
-  border-radius: 10px;
-  background: rgba(18, 25, 40, 0.85);
-  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
 }
 
 .mdp-ep-row.active {
-  border-color: rgba(56, 189, 248, 0.6);
+  border-color: var(--brand);
 }
 
 .mdp-ep-play {
@@ -1570,15 +1571,15 @@ onBeforeUnmount(stopFanartTimer);
   background: transparent;
   padding: 4px 0;
   text-align: left;
-  color: #e2e8f0;
+  color: var(--fg-default);
 }
 
 .mdp-ep-idx {
   font-size: 11px;
   padding: 2px 7px;
   border-radius: 6px;
-  background: rgba(56, 189, 248, 0.16);
-  color: #38bdf8;
+  background: var(--brand-surface);
+  color: var(--brand);
   font-weight: 600;
 }
 
@@ -1591,7 +1592,7 @@ onBeforeUnmount(stopFanartTimer);
 
 .mdp-ep-size {
   font-size: 11px;
-  color: var(--muted);
+  color: var(--fg-muted);
   margin-left: auto;
   flex-shrink: 0;
 }
@@ -1609,11 +1610,11 @@ onBeforeUnmount(stopFanartTimer);
   gap: 16px;
   flex-wrap: wrap;
   padding: 14px 18px;
-  border-radius: 12px;
-  background: rgba(18, 24, 38, 0.88);
-  border: 1px solid rgba(148, 163, 184, 0.15);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
   font-size: 12.5px;
-  color: #94a3b8;
+  color: var(--fg-muted);
 }
 
 .mdp-file-info-rows {
@@ -1632,7 +1633,7 @@ onBeforeUnmount(stopFanartTimer);
 }
 
 .mdp-file-path {
-  color: #cbd5e1;
+  color: var(--fg-default);
   word-break: break-all;
   font-size: 12px;
 }
@@ -1660,18 +1661,18 @@ onBeforeUnmount(stopFanartTimer);
 .mdp-ext-link {
   padding: 3px 9px;
   border-radius: 999px;
-  border: 1px solid rgba(148, 163, 184, 0.25);
-  background: rgba(15, 23, 42, 0.72);
-  color: #7dd3fc;
+  border: 1px solid var(--border-default);
+  background: var(--bg-sunken);
+  color: var(--brand);
   font-size: 12px;
   text-decoration: none;
   transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
 }
 
 .mdp-ext-link:hover {
-  border-color: rgba(56, 189, 248, 0.7);
-  background: rgba(56, 189, 248, 0.15);
-  color: #fff;
+  border-color: var(--brand);
+  background: var(--brand-surface);
+  color: var(--brand);
 }
 
 .mdp-file-danger {
@@ -1711,28 +1712,28 @@ onBeforeUnmount(stopFanartTimer);
   flex-direction: column;
   text-align: left;
   padding: 0;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   overflow: hidden;
-  background: rgba(15, 23, 42, 0.72);
-  border: 1px solid rgba(148, 163, 184, 0.16);
-  color: #e2e8f0;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--fg-default);
   transition: transform 0.16s ease, border-color 0.16s ease;
 }
 
 .mdp-ep-rich-card:hover {
   transform: translateY(-2px);
-  border-color: rgba(96, 165, 250, 0.55);
+  border-color: var(--brand);
 }
 
 .mdp-ep-rich-card.active {
-  border-color: #3b82f6;
-  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.45);
+  border-color: var(--brand);
+  box-shadow: 0 0 0 1px var(--brand);
 }
 
 .mdp-ep-still-wrap {
   position: relative;
   aspect-ratio: 16 / 9;
-  background: #0f172a;
+  background: var(--bg-sunken);
   overflow: hidden;
 }
 
@@ -1801,7 +1802,7 @@ onBeforeUnmount(stopFanartTimer);
 }
 
 .mdp-ep-rich-num {
-  color: #60a5fa;
+  color: var(--brand);
   flex-shrink: 0;
 }
 
@@ -1815,7 +1816,7 @@ onBeforeUnmount(stopFanartTimer);
   margin: 0;
   font-size: 12px;
   line-height: 1.45;
-  color: var(--muted);
+  color: var(--fg-muted);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -1826,23 +1827,16 @@ onBeforeUnmount(stopFanartTimer);
   display: flex;
   justify-content: space-between;
   font-size: 11px;
-  color: rgba(148, 163, 184, 0.75);
+  color: var(--fg-muted);
 }
 
-.mdp-ep-pill {
-  position: relative;
-  overflow: hidden;
-}
-
-.mdp-ep-pill.watched {
-  border-color: rgba(16, 185, 129, 0.45);
-  color: #a7f3d0;
-}
+.mdp-ep-pill { position: relative; overflow: hidden; }
+.mdp-ep-pill.watched { border-color: var(--success); color: var(--success); }
 
 .mdp-pill-done {
   margin-left: 4px;
   font-size: 11px;
-  color: #34d399;
+  color: var(--success);
 }
 
 .mdp-pill-prog {
@@ -1851,12 +1845,12 @@ onBeforeUnmount(stopFanartTimer);
   right: 0;
   bottom: 0;
   height: 2.5px;
-  background: rgba(255, 255, 255, 0.14);
+  background: var(--bg-sunken);
 }
 
 .mdp-pill-prog > span {
   display: block;
   height: 100%;
-  background: #38bdf8;
+  background: var(--brand);
 }
 </style>

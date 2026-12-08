@@ -210,9 +210,9 @@ function libIcon(cat?: string): string {
   flex-direction: column;
   gap: 14px;
   padding: 12px 10px;
-  border-radius: 14px;
-  background: rgba(13, 18, 29, 0.88);
-  border: 1px solid rgba(148, 163, 184, 0.14);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
   align-self: flex-start;
   position: sticky;
   top: 74px;
@@ -233,7 +233,7 @@ function libIcon(cat?: string): string {
   padding: 4px 10px 2px;
   font-size: 11px;
   font-weight: 600;
-  color: var(--muted);
+  color: var(--fg-muted);
   letter-spacing: 0.04em;
 }
 
@@ -242,28 +242,28 @@ function libIcon(cat?: string): string {
   background: transparent;
   padding: 2px 5px;
   font-size: 12px;
-  color: var(--muted);
-  border-radius: 6px;
+  color: var(--fg-muted);
+  border-radius: var(--radius-sm);
 }
 
 .sb-head-btn:hover {
-  background: rgba(148, 163, 184, 0.14);
-  color: #fff;
+  background: var(--bg-hover);
+  color: var(--fg-default);
 }
 
 .sb-head-pill {
-  border: 1px solid rgba(148, 163, 184, 0.2);
+  border: 1px solid var(--border-default);
   background: transparent;
   padding: 1px 7px;
   font-size: 10px;
   border-radius: 999px;
-  color: var(--muted);
+  color: var(--fg-muted);
 }
 
 .sb-head-pill.active {
-  background: rgba(56, 189, 248, 0.2);
-  border-color: rgba(56, 189, 248, 0.5);
-  color: #fff;
+  background: var(--brand-surface);
+  border-color: var(--brand);
+  color: var(--brand);
 }
 
 .sb-list {
@@ -279,25 +279,25 @@ function libIcon(cat?: string): string {
   justify-content: space-between;
   gap: 8px;
   padding: 8px 10px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
-  color: rgba(226, 232, 240, 0.86);
+  color: var(--fg-default);
   font-size: 13px;
   text-align: left;
   transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .sb-item:hover {
-  background: rgba(148, 163, 184, 0.1);
-  border-color: rgba(148, 163, 184, 0.15);
-  color: #fff;
+  background: var(--bg-hover);
+  border-color: var(--border-subtle);
+  color: var(--fg-default);
 }
 
 .sb-item.active {
-  background: linear-gradient(90deg, rgba(37, 99, 235, 0.85), rgba(59, 130, 246, 0.65));
-  border-color: rgba(96, 165, 250, 0.55);
-  color: #fff;
+  background: var(--brand-surface);
+  border-color: var(--brand);
+  color: var(--brand);
   font-weight: 600;
 }
 
@@ -309,18 +309,18 @@ function libIcon(cat?: string): string {
 
 .sb-count {
   font-size: 11px;
-  color: rgba(203, 213, 225, 0.72);
+  color: var(--fg-muted);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
 
 .sb-item.active .sb-count {
-  color: rgba(255, 255, 255, 0.92);
+  color: var(--brand);
 }
 
 .sb-empty {
   font-size: 12px;
-  color: var(--muted);
+  color: var(--fg-muted);
   padding: 6px 10px;
 }
 

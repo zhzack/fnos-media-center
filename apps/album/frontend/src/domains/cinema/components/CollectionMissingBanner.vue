@@ -63,9 +63,9 @@ const emit = defineEmits<{
 <style scoped>
 .mw-missing-box {
   padding: 12px 14px;
-  border-radius: 12px;
-  background: rgba(15, 23, 42, 0.78);
-  border: 1px solid rgba(96, 165, 250, 0.25);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -77,18 +77,18 @@ const emit = defineEmits<{
   gap: 10px;
   flex-wrap: wrap;
 }
-.mw-missing-sub { margin-left: 10px; font-size: 12.5px; color: var(--muted); }
+.mw-missing-sub { margin-left: 10px; font-size: 12.5px; color: var(--fg-muted); }
 .mw-missing-strip { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; }
 .mw-missing-card {
   width: 124px; flex-shrink: 0; display: flex; flex-direction: column; gap: 4px; padding: 6px;
-  border-radius: 10px; background: rgba(15, 23, 42, 0.85); border: 1px dashed rgba(148, 163, 184, 0.28);
+  border-radius: var(--radius-md); background: var(--bg-sunken); border: 1px dashed var(--border-default);
 }
-.mw-missing-poster { position: relative; aspect-ratio: 2 / 3; border-radius: 7px; overflow: hidden; background: #0f172a; }
+.mw-missing-poster { position: relative; aspect-ratio: 2 / 3; border-radius: 7px; overflow: hidden; background: var(--bg-hover); }
 .mw-missing-poster img { width: 100%; height: 100%; object-fit: cover; filter: grayscale(65%) opacity(0.78); }
 .mw-missing-ph { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 24px; }
 .mw-missing-tag {
   position: absolute; top: 5px; left: 5px; padding: 1px 6px; border-radius: 5px;
-  background: rgba(245, 158, 11, 0.9); color: #111827; font-size: 10px; font-weight: 700;
+  background: var(--warning-surface); color: var(--warning); font-size: 10px; font-weight: 700;
 }
 .mw-missing-title { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mw-missing-yr { font-size: 11px; color: var(--muted); }

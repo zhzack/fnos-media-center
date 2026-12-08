@@ -166,7 +166,7 @@ async function handleStartRace() {
 
       <!-- 当前本地资源信息 -->
       <div
-        style="background: rgba(15, 23, 42, 0.72); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;"
+        style="background: var(--bg-sunken); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 10px 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;"
       >
         <div style="display: flex; flex-direction: column; gap: 3px; min-width: 0;">
           <div style="font-size: 13px; color: var(--ui-text-bright);">
@@ -202,7 +202,7 @@ async function handleStartRace() {
 
       <!-- 多源竞速 & 低速自动切换配置条 -->
       <div
-        style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 10px; background: rgba(30, 41, 59, 0.55); border: 1px solid rgba(96, 165, 250, 0.25); font-size: 12px;"
+        style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 10px; background: var(--bg-sunken); border: 1px solid var(--border-subtle); font-size: 12px;"
       >
         <label style="display: inline-flex; align-items: center; gap: 4px;">
           <span>🏁 同时竞速任务:</span>
@@ -252,7 +252,7 @@ async function handleStartRace() {
           :key="item.hash || item.magnet || idx"
           class="row-card"
           style="gap: 10px; cursor: pointer;"
-          :style="selectedIndices.has(idx) ? 'border-color: rgba(56, 189, 248, 0.75); background: rgba(14, 165, 233, 0.12);' : ''"
+          :style="selectedIndices.has(idx) ? 'border-color: var(--brand); background: var(--brand-surface);' : ''"
           @click="toggleSelect(idx)"
         >
           <input
@@ -268,7 +268,7 @@ async function handleStartRace() {
             <div style="display: flex; gap: 6px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted);">
               <span v-if="item.resolution" class="tag art">{{ item.resolution }}</span>
               <span v-if="item.size" class="tag">💾 {{ item.size }}</span>
-              <span v-if="item.seeders > 0" class="tag" style="color: #4ade80;">🌱 {{ item.seeders }} 做种</span>
+              <span v-if="item.seeders > 0" class="tag" style="color: var(--success);">🌱 {{ item.seeders }} 做种</span>
               <span v-if="item.source" class="tag">{{ item.source }}</span>
               <span v-for="tg in (item.tags || []).slice(0, 4)" :key="tg" class="tag">{{ tg }}</span>
             </div>

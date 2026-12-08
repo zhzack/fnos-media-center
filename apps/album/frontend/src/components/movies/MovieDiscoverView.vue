@@ -432,41 +432,29 @@ async function downloadChosenSource(item: any, client: 'aria2' | 'qb') {
   gap: 12px;
   flex-wrap: wrap;
   padding: 12px 16px;
-  border-radius: 12px;
-  background: rgba(15, 23, 42, 0.78);
-  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
 }
 
-.mdv-head-left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.mdv-head-left h2 {
-  margin: 0;
-  font-size: 16px;
-}
-
-.mdv-tabs {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
+.mdv-head-left { display: flex; align-items: center; gap: 12px; }
+.mdv-head-left h2 { margin: 0; font-size: 16px; }
+.mdv-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
 
 .mdv-tab {
   padding: 6px 12px;
   border-radius: 999px;
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  background: rgba(15, 23, 42, 0.6);
-  color: #cbd5e1;
+  border: 1px solid var(--border-default);
+  background: var(--bg-sunken);
+  color: var(--fg-default);
   font-size: 12.5px;
 }
 
 .mdv-tab.active {
-  background: rgba(37, 99, 235, 0.85);
-  border-color: rgba(96, 165, 250, 0.6);
-  color: #fff;
+  background: var(--brand-surface);
+  border-color: var(--brand);
+  color: var(--brand);
+  font-weight: 600;
 }
 
 .mdv-grid {
@@ -478,16 +466,16 @@ async function downloadChosenSource(item: any, client: 'aria2' | 'qb') {
 .mdv-card {
   display: flex;
   flex-direction: column;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   overflow: hidden;
-  background: rgba(15, 23, 42, 0.78);
-  border: 1px solid rgba(148, 163, 184, 0.14);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
 }
 
 .mdv-poster {
   position: relative;
   aspect-ratio: 2 / 3;
-  background: #0f172a;
+  background: var(--bg-sunken);
 }
 
 .mdv-poster img {
@@ -572,8 +560,9 @@ async function downloadChosenSource(item: any, client: 'aria2' | 'qb') {
 }
 
 .mdv-wl-active {
-  border-color: rgba(251, 191, 36, 0.6) !important;
-  background: rgba(245, 158, 11, 0.2) !important;
+  border-color: var(--warning) !important;
+  background: var(--warning-surface) !important;
+  color: var(--warning) !important;
 }
 
 .mdv-empty {
@@ -606,9 +595,9 @@ async function downloadChosenSource(item: any, client: 'aria2' | 'qb') {
   justify-content: space-between;
   gap: 10px;
   padding: 9px 12px;
-  border-radius: 10px;
-  background: rgba(15, 23, 42, 0.72);
-  border: 1px solid rgba(148, 163, 184, 0.14);
+  border-radius: var(--radius-md);
+  background: var(--bg-sunken);
+  border: 1px solid var(--border-subtle);
 }
 
 .mdv-src-main {
@@ -627,8 +616,8 @@ async function downloadChosenSource(item: any, client: 'aria2' | 'qb') {
   margin-right: 6px;
   padding: 1px 6px;
   border-radius: 6px;
-  background: rgba(16, 185, 129, 0.22);
-  color: #6ee7b7;
+  background: var(--success-surface);
+  color: var(--success);
   font-size: 11px;
 }
 
@@ -638,14 +627,14 @@ async function downloadChosenSource(item: any, client: 'aria2' | 'qb') {
   flex-wrap: wrap;
   margin-top: 4px;
   font-size: 11.5px;
-  color: var(--muted);
+  color: var(--fg-muted);
 }
 
 .mdv-reason {
   padding: 1px 6px;
   border-radius: 5px;
-  background: rgba(56, 189, 248, 0.14);
-  color: #7dd3fc;
+  background: var(--brand-surface);
+  color: var(--brand);
 }
 
 .mdv-src-btns {

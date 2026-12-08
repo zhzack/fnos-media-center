@@ -178,9 +178,10 @@ onMounted(() => {
   background: var(--bg-app);
 }
 .v2-page {
-  max-width: var(--content-max);
-  margin: 0 auto;
-  padding: var(--sp-5) var(--sp-6) 96px;
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  padding: var(--sp-4) var(--sp-5) 88px;
 }
 .v2-mob-nav {
   display: none;

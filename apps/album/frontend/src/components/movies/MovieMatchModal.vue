@@ -49,9 +49,9 @@ function fillCurrentTitle() {
 }
 
 function confidenceLabel(conf?: string) {
-  if (conf === 'high') return { text: '高匹配', color: '#4ade80' };
-  if (conf === 'medium') return { text: '中匹配', color: '#fbbf24' };
-  if (conf === 'low') return { text: '低匹配', color: '#f87171' };
+  if (conf === 'high') return { text: '高匹配', color: 'var(--success)' };
+  if (conf === 'medium') return { text: '中匹配', color: 'var(--warning)' };
+  if (conf === 'low') return { text: '低匹配', color: 'var(--danger)' };
   return null;
 }
 </script>
@@ -129,15 +129,15 @@ function confidenceLabel(conf?: string) {
           >
             🎬 填当前片名
           </button>
-          <span v-if="fromCache" class="tag" style="color: #38bdf8;">💾 命中数据库缓存</span>
-          <span v-if="target.has_nfo" style="color: #fbbf24;">重新应用后自动清理旧 NFO/旧海报</span>
+          <span v-if="fromCache" class="tag" style="color: var(--brand);">💾 命中数据库缓存</span>
+          <span v-if="target.has_nfo" style="color: var(--warning);">重新应用后自动清理旧 NFO/旧海报</span>
         </div>
       </div>
 
       <!-- 统一数据库搜刮历史（零网络开销一键复用） -->
       <div
         v-if="history && history.length"
-        style="background: rgba(15, 23, 42, 0.55); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;"
+        style="background: var(--bg-sunken); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;"
       >
         <div style="font-size: 12px; color: var(--ui-text-soft); display: flex; justify-content: space-between; align-items: center;">
           <span>🗂️ 搜刮历史与本地数据库缓存（点一下直接载入，无需重复联网）</span>

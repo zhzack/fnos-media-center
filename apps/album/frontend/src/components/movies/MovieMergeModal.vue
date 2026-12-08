@@ -112,14 +112,14 @@ function toggle(id: number) {
   gap: 10px;
   padding: 8px 10px;
   border-radius: 9px;
-  border: 1px solid rgba(148, 163, 184, 0.16);
-  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-sunken);
   cursor: pointer;
 }
 
 .mm-item.checked {
-  border-color: rgba(59, 130, 246, 0.6);
-  background: rgba(37, 99, 235, 0.16);
+  border-color: var(--brand);
+  background: var(--brand-surface);
 }
 
 .mm-info {

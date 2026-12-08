@@ -63,6 +63,7 @@ const remuxMode = ref(false);
 const selectedAudioIdx = ref(0);
 const transcodeVideo = ref(false);
 const remuxStartSec = ref(0);
+const autoFallbackTried = ref(false);
 
 const skipIntroSec = ref<number>(props.movie.skip_intro_sec ?? 85);
 const liveCurSec = ref(0);
@@ -129,8 +130,17 @@ function formatTrackLabel(t: MovieMediaInfo['audio_tracks'][number], idx: number
   return parts.filter(Boolean).join(' · ');
 }
 
+function canPlayHevc10Native(): boolean {
+  if (typeof document === 'undefined') return true;
+  const v = document.createElement('video');
+  return Boolean(
+    v.canPlayType('video/mp4; codecs="hev1.2.4.L120.B0"') ||
+    v.canPlayType('video/mp4; codecs="hvc1.2.4.L120.B0"')
+  );
+}
+
 function switchStreamMode(nextRemux: boolean, nextAudio = selectedAudioIdx.value, nextTranscode = transcodeVideo.value) {
-  const cur = playerRef.value?.getCurrentTime?.() || liveCurSec.value || 0;
+  const cur = playerRef.value?.getCurrentTime?.() || liveCurSec.value || (remuxMode.value ? remuxStartSec.value : props.initialSeekTime) || 0;
   remuxStartSec.value = nextRemux || nextAudio > 0 || nextTranscode ? Math.floor(cur) : 0;
   remuxMode.value = nextRemux || nextAudio > 0 || nextTranscode;
   selectedAudioIdx.value = nextAudio;
@@ -143,6 +153,14 @@ function switchStreamMode(nextRemux: boolean, nextAudio = selectedAudioIdx.value
     'info',
     2600
   );
+}
+
+function onPlayerMediaError(code: number) {
+  if (!transcodeVideo.value && !autoFallbackTried.value && (code === 3 || code === 4)) {
+    autoFallbackTried.value = true;
+    switchStreamMode(true, selectedAudioIdx.value, true);
+    showToast('浏览器无法直接解码当前编码，已自动切换全兼容 H.264 转码播放', 'warn', 3200);
+  }
 }
 
 function handleSkipIntro() {
@@ -211,6 +229,20 @@ async function fetchMediaInfo(movieId: number, epIdx: number) {
     const res = await movieApi.getMovieMediaInfo(movieId, epIdx);
     if (props.movie.movie_id === movieId && props.activeEpIdx === epIdx) {
       mediaInfo.value = res.mediainfo || null;
+      const v = mediaInfo.value?.video;
+      const isHevc10 = Boolean(v && /hevc|h265/i.test(v.codec || '') && ((v.bit_depth || 8) >= 10 || /main\s*10/i.test(v.profile || '') || /10/i.test(v.pix_fmt || '')));
+      const a = (mediaInfo.value?.audio_tracks || [])[selectedAudioIdx.value] || mediaInfo.value?.audio;
+      if (!remuxMode.value && !autoFallbackTried.value) {
+        if (isHevc10 && !canPlayHevc10Native()) {
+          autoFallbackTried.value = true;
+          switchStreamMode(true, selectedAudioIdx.value, true);
+          showToast('检测到 10-bit HEVC 视频，已自动切换全兼容 H.264 转码', 'info', 2800);
+        } else if (a?.needs_remux) {
+          autoFallbackTried.value = true;
+          switchStreamMode(true, selectedAudioIdx.value, false);
+          showToast(`检测到 ${a.codec || '多声道'} 音轨，已自动切换 AAC 音频直通转码`, 'info', 2600);
+        }
+      }
     }
   } catch {
     mediaInfo.value = null;
@@ -226,6 +258,7 @@ watch(
     selectedAudioIdx.value = 0;
     transcodeVideo.value = false;
     remuxStartSec.value = 0;
+    autoFallbackTried.value = false;
     outroDismissed.value = false;
     liveCurSec.value = 0;
     liveDurSec.value = 0;
@@ -362,7 +395,7 @@ defineExpose({
     <!-- 右上角半透明「播放信息 / 媒体源信息」悬浮卡片 -->
     <div v-if="showMediaInfo" class="mpp-info-popover">
       <div class="mpp-info-head">
-        <span>播放类型：直接播放</span>
+        <span>播放类型：{{ transcodeVideo ? '全兼容转码 (H.264 + AAC)' : remuxMode ? '音频转码 (视频直通)' : '直接播放' }}</span>
         <button class="mpp-info-close" @click="showMediaInfo = false">✕</button>
       </div>
 
@@ -443,6 +476,7 @@ defineExpose({
           :remux-offset-sec="remuxStartSec"
           :known-duration-sec="mediaInfo?.duration_sec || 0"
           @remux-seek="onRemuxSeek"
+          @media-error="onPlayerMediaError"
           @timeupdate="onPlayerTimeUpdate"
           @pause="(c, d) => emit('pause', c, d)"
           @ended="(d) => emit('ended', d)"
@@ -537,161 +571,44 @@ defineExpose({
 
 <style scoped>
 .mpp-shell {
-  margin: -14px -18px 0;
-  min-height: calc(100vh - 60px);
-  background: #05070c;
-  color: #e2e8f0;
-  position: relative;
-  display: flex;
-  flex-direction: column;
+  margin: -14px -18px 0; min-height: calc(100vh - 60px); background: var(--bg-app); color: var(--fg-default);
+  position: relative; display: flex; flex-direction: column;
 }
-
 .mpp-topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 20px;
-  background: rgba(8, 12, 20, 0.92);
-  border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 20px;
+  background: var(--bg-surface); border-bottom: 1px solid var(--border-subtle);
 }
-
-.mpp-top-left,
-.mpp-top-right {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
+.mpp-top-left, .mpp-top-right { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .mpp-back-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 12px;
-  border-radius: 999px;
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  background: rgba(15, 23, 42, 0.72);
-  color: #fff;
-  font-size: 14px;
-  font-weight: 600;
-  max-width: 55vw;
+  display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px;
+  border: 1px solid var(--border-default); background: var(--bg-sunken); color: var(--fg-default);
+  font-size: 14px; font-weight: 600; max-width: 55vw;
 }
-
-.mpp-back-btn:hover {
-  border-color: var(--accent);
-}
-
-.mpp-top-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.mpp-lib-btn {
-  background: transparent;
-  color: var(--muted);
-}
-
-.mpp-queue-badge {
-  font-size: 12px;
-  color: var(--ui-accent-soft);
-}
-
+.mpp-back-btn:hover { border-color: var(--brand); }
+.mpp-top-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mpp-lib-btn { background: transparent; color: var(--fg-muted); }
+.mpp-queue-badge { font-size: 12px; color: var(--brand); }
 .mpp-info-icon {
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 15px;
-  background: rgba(30, 41, 59, 0.75);
-  border: 1px solid rgba(148, 163, 184, 0.25);
+  width: 32px; height: 32px; padding: 0; border-radius: 999px; display: inline-flex;
+  align-items: center; justify-content: center; font-size: 15px;
+  background: var(--bg-sunken); border: 1px solid var(--border-default); color: var(--fg-default);
 }
-
-.mpp-info-icon.active {
-  background: rgba(56, 189, 248, 0.24);
-  border-color: rgba(56, 189, 248, 0.6);
-  color: #fff;
-}
-
+.mpp-info-icon.active { background: var(--brand-surface); border-color: var(--brand); color: var(--brand); }
 .mpp-info-popover {
-  position: absolute;
-  top: 56px;
-  right: 20px;
-  z-index: 40;
-  width: 340px;
-  max-width: calc(100vw - 32px);
-  padding: 14px 16px;
-  border-radius: 12px;
-  background: rgba(13, 19, 31, 0.88);
-  border: 1px solid rgba(148, 163, 184, 0.24);
-  backdrop-filter: blur(16px);
-  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.7);
-  font-size: 12px;
-  color: #cbd5e1;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  position: absolute; top: 56px; right: 20px; z-index: 40; width: 340px; max-width: calc(100vw - 32px);
+  padding: 14px 16px; border-radius: var(--radius-md); background: var(--bg-raised);
+  border: 1px solid var(--border-default); box-shadow: var(--shadow-2); font-size: 12px;
+  color: var(--fg-default); display: flex; flex-direction: column; gap: 10px;
 }
-
-.mpp-info-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-weight: 600;
-  color: #fff;
-}
-
-.mpp-info-close {
-  border: none;
-  background: transparent;
-  padding: 2px 6px;
-  color: var(--muted);
-}
-
-.mpp-info-loading {
-  color: var(--muted);
-  padding: 8px 0;
-}
-
-.mpp-info-subtitle,
-.mpp-stream-title {
-  font-weight: 600;
-  color: #fff;
-  margin-bottom: 4px;
-}
-
-.mpp-info-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  line-height: 1.6;
-}
-
-.mpp-info-row span {
-  color: #94a3b8;
-}
-
-.mpp-info-row strong {
-  color: #f1f5f9;
-  font-weight: 500;
-}
-
-.mpp-info-divider {
-  height: 1px;
-  background: rgba(148, 163, 184, 0.16);
-}
-
-.mpp-info-streams {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  padding-top: 4px;
-  border-top: 1px solid rgba(148, 163, 184, 0.16);
-}
+.mpp-info-head { display: flex; align-items: center; justify-content: space-between; font-weight: 600; color: var(--fg-default); }
+.mpp-info-close { border: none; background: transparent; padding: 2px 6px; color: var(--fg-muted); }
+.mpp-info-loading { color: var(--fg-muted); padding: 8px 0; }
+.mpp-info-subtitle, .mpp-stream-title { font-weight: 600; color: var(--fg-default); margin-bottom: 4px; }
+.mpp-info-row { display: flex; justify-content: space-between; gap: 8px; line-height: 1.6; }
+.mpp-info-row span { color: var(--fg-muted); }
+.mpp-info-row strong { color: var(--fg-default); font-weight: 500; }
+.mpp-info-divider { height: 1px; background: var(--border-subtle); }
+.mpp-info-streams { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding-top: 4px; border-top: 1px solid var(--border-subtle); }
 
 .mpp-stage {
   display: grid;
@@ -780,64 +697,20 @@ defineExpose({
 }
 
 .mpp-nav-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 8px 12px;
-  border-radius: 10px;
-  background: rgba(15, 23, 42, 0.86);
-  border: 1px solid rgba(148, 163, 184, 0.16);
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px;
+  border-radius: var(--radius-md); background: var(--bg-surface); border: 1px solid var(--border-subtle);
 }
-
 .mpp-summary-card {
-  padding: 12px 14px;
-  border-radius: 10px;
-  background: rgba(15, 23, 42, 0.72);
-  border: 1px solid rgba(148, 163, 184, 0.14);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  padding: 12px 14px; border-radius: var(--radius-md); background: var(--bg-surface);
+  border: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 6px;
 }
-
-.mpp-summary-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.mpp-summary-head h2 {
-  margin: 0;
-  font-size: 16px;
-  color: #fff;
-}
-
-.mpp-summary-tags {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-  font-size: 12px;
-  color: #94a3b8;
-}
-
-.mpp-summary-tags .gold { color: #fbbf24; font-weight: 600; }
-.mpp-summary-tags .sky { color: #38bdf8; font-weight: 600; }
-
-.mpp-summary-plot {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.6;
-  color: rgba(203, 213, 225, 0.82);
-}
-
-.mpp-pl-counter {
-  font-size: 12px;
-  color: var(--ui-accent-soft);
-  padding: 0 4px;
-}
+.mpp-summary-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.mpp-summary-head h2 { margin: 0; font-size: 16px; color: var(--fg-default); }
+.mpp-summary-tags { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--fg-muted); }
+.mpp-summary-tags .gold { color: var(--warning); font-weight: 600; }
+.mpp-summary-tags .sky { color: var(--brand); font-weight: 600; }
+.mpp-summary-plot { margin: 0; font-size: 13px; line-height: 1.6; color: var(--fg-muted); }
+.mpp-pl-counter { font-size: 12px; color: var(--brand); padding: 0 4px; }
 
 /* 原生全屏模式：铺满 100vw × 100vh，隐藏下方栏 */
 .mpp-stage:fullscreen,
@@ -912,84 +785,26 @@ defineExpose({
 }
 
 .mpp-warn-btn {
-  border-color: rgba(251, 191, 36, 0.55) !important;
-  background: rgba(245, 158, 11, 0.18) !important;
-  color: #fde68a !important;
+  border-color: var(--warning) !important; background: var(--warning-surface) !important; color: var(--warning) !important;
 }
-
 .mpp-dropdown {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  min-width: 260px;
-  padding: 8px;
-  border-radius: 12px;
-  background: rgba(15, 23, 42, 0.96);
-  border: 1px solid rgba(148, 163, 184, 0.25);
-  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  z-index: 60;
+  position: absolute; top: calc(100% + 8px); right: 0; min-width: 260px; padding: 8px;
+  border-radius: var(--radius-md); background: var(--bg-raised); border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-2); display: flex; flex-direction: column; gap: 4px; z-index: 60;
 }
-
-.mpp-dd-title {
-  font-size: 11px;
-  color: var(--muted);
-  padding: 4px 8px;
-}
-
-.mpp-dd-divider {
-  height: 1px;
-  background: rgba(148, 163, 184, 0.16);
-  margin: 4px 0;
-}
-
+.mpp-dd-title { font-size: 11px; color: var(--fg-muted); padding: 4px 8px; }
+.mpp-dd-divider { height: 1px; background: var(--border-subtle); margin: 4px 0; }
 .mpp-dd-item {
-  width: 100%;
-  text-align: left;
-  padding: 7px 10px;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: #e2e8f0;
-  font-size: 12.5px;
+  width: 100%; text-align: left; padding: 7px 10px; border-radius: 8px;
+  border: 1px solid transparent; background: transparent; color: var(--fg-default); font-size: 12.5px;
 }
-
-.mpp-dd-item:hover {
-  background: rgba(148, 163, 184, 0.14);
-}
-
-.mpp-dd-item.active {
-  background: rgba(37, 99, 235, 0.28);
-  border-color: rgba(96, 165, 250, 0.5);
-  color: #fff;
-}
-
-.mpp-video-box {
-  position: relative;
-}
-
+.mpp-dd-item:hover { background: var(--bg-hover); }
+.mpp-dd-item.active { background: var(--brand-surface); border-color: var(--brand); color: var(--brand); }
+.mpp-video-box { position: relative; }
 .mpp-outro-overlay {
-  position: absolute;
-  right: 18px;
-  bottom: 72px;
-  z-index: 30;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
-  border-radius: 12px;
-  background: rgba(15, 23, 42, 0.92);
-  border: 1px solid rgba(96, 165, 250, 0.5);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
-  font-size: 13px;
-  color: #f8fafc;
+  position: absolute; right: 18px; bottom: 72px; z-index: 30; display: flex; align-items: center; gap: 8px;
+  padding: 10px 14px; border-radius: var(--radius-md); background: var(--bg-raised);
+  border: 1px solid var(--brand); box-shadow: var(--shadow-2); font-size: 13px; color: var(--fg-default);
 }
-
-.mpp-skip-btn {
-  border-color: rgba(56, 189, 248, 0.5) !important;
-  background: rgba(14, 165, 233, 0.2) !important;
-  color: #bae6fd !important;
-}
+.mpp-skip-btn { border-color: var(--brand) !important; background: var(--brand-surface) !important; color: var(--brand) !important; }
 </style>

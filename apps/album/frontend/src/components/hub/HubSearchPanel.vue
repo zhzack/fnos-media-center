@@ -446,7 +446,7 @@ function copySelectedMagnets() {
         </button>
         <button
           class="btn-sm"
-          style="background: rgba(16, 185, 129, 0.22); border-color: rgba(16, 185, 129, 0.5); color: #6ee7b7;"
+          style="background: var(--success-surface); border-color: var(--success); color: var(--success);"
           :disabled="searching || smartDownloading"
           title="自动全网检索并一键下载最优健康高清片源"
           @click="handleSmartAutoDownload"
@@ -455,7 +455,7 @@ function copySelectedMagnets() {
         </button>
         <button
           class="btn-sm"
-          style="background: rgba(56, 189, 248, 0.2); border-color: rgba(56, 189, 248, 0.5); color: #7dd3fc;"
+          style="background: var(--brand-surface); border-color: var(--brand); color: var(--brand);"
           :disabled="searching || smartDownloading"
           title="同时保留 2 个以上不同片源并发竞速，低速自动切换备用源，首个完成后自动删除其余慢速任务"
           @click="handleStartMultiSourceRace"
@@ -467,23 +467,23 @@ function copySelectedMagnets() {
       <!-- 最近搜索与已查片源记录（点击秒恢复，无需重搜） -->
       <div
         v-if="searchHistory.length"
-        style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-top: 6px; border-top: 1px dashed rgba(148,163,184,0.18);"
+        style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-top: 6px; border-top: 1px dashed var(--border-subtle);"
       >
         <span class="meta" style="font-size: 11px;">🕒 搜索记录:</span>
         <span
           v-for="entry in searchHistory.slice(0, 10)"
           :key="entry.id"
-          style="display: inline-flex; align-items: center; gap: 4px; background: rgba(30,41,59,0.8); border: 1px solid rgba(148,163,184,0.25); border-radius: 999px; padding: 2px 8px; font-size: 11px;"
+          style="display: inline-flex; align-items: center; gap: 4px; background: var(--bg-sunken); border: 1px solid var(--border-default); border-radius: 999px; padding: 2px 8px; font-size: 11px;"
         >
           <button
-            style="background: none; border: none; color: #e2e8f0; cursor: pointer; padding: 0; font-size: 11px;"
+            style="background: none; border: none; color: var(--fg-default); cursor: pointer; padding: 0; font-size: 11px;"
             :title="`点击立即恢复「${entry.query}」已记录的 ${entry.result_count} 条结果`"
             @click="restoreFromHistory(entry)"
           >
             {{ entry.query }} ({{ entry.result_count }})
           </button>
           <button
-            style="background: none; border: none; color: #94a3b8; cursor: pointer; padding: 0 0 0 2px; font-size: 10px;"
+            style="background: none; border: none; color: var(--fg-muted); cursor: pointer; padding: 0 0 0 2px; font-size: 10px;"
             title="删除该条记录"
             @click="deleteHistoryEntry(entry.id)"
           >
@@ -544,8 +544,8 @@ function copySelectedMagnets() {
     </div>
 
     <!-- Cloudflare Warning -->
-    <div v-if="blockedNotice" class="row-card" style="border-color: rgba(245, 158, 11, 0.5); background: rgba(245, 158, 11, 0.1);">
-      <span style="font-size: 13px; color: #fde68a;">⚠️ {{ blockedNotice }}</span>
+    <div v-if="blockedNotice" class="row-card" style="border-color: var(--warning); background: var(--warning-surface);">
+      <span style="font-size: 13px; color: var(--warning);">⚠️ {{ blockedNotice }}</span>
     </div>
 
     <!-- Extracted URL Codes -->
@@ -581,9 +581,9 @@ function copySelectedMagnets() {
     <div
       v-if="resultType === 'movie' && preferChinese && !hasChinese && results.length"
       class="row-card"
-      style="border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.08);"
+      style="border-color: var(--warning); background: var(--warning-surface);"
     >
-      <span style="font-size: 12px; color: #fde68a;">
+      <span style="font-size: 12px; color: var(--warning);">
         💡 当前影片未找到内嵌中文字幕压制版，已自动为您优选最高清晰度、做种最多的高清原盘/原声资源（可在播放器挂载外挂字幕）。
       </span>
     </div>
@@ -606,7 +606,7 @@ function copySelectedMagnets() {
           </button>
           <button
             class="btn-sm"
-            style="border-color: rgba(56, 189, 248, 0.5); color: #7dd3fc;"
+            style="border-color: var(--brand); color: var(--brand);"
             :disabled="smartDownloading || !results.length"
             title="将勾选的多个片源同时并发竞速下载（其余作备用），低速自动切换，首个完成后自动取消其他任务"
             @click="handleStartMultiSourceRace"
@@ -628,7 +628,7 @@ function copySelectedMagnets() {
             <span
               v-if="item.recommended || idx === 0"
               class="tag"
-              style="background: rgba(16, 185, 129, 0.22); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.45); margin-right: 6px;"
+              style="background: var(--success-surface); color: var(--success); border: 1px solid var(--success); margin-right: 6px;"
             >
               ⚡ 智能优选
             </span>
@@ -642,7 +642,7 @@ function copySelectedMagnets() {
             <span
               v-if="item.verified_seeds !== undefined"
               class="tag"
-              style="background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(16,185,129,0.4);"
+              style="background: var(--success-surface); color: var(--success); border: 1px solid var(--success);"
               :title="item.verified_tracker || ''"
             >
               📡 实测在线 {{ item.verified_seeds }}

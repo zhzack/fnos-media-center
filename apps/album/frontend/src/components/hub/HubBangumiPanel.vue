@@ -451,12 +451,12 @@ async function handleDeleteItem(it: BangumiItem) {
 }
 
 function statusBadge(st: string) {
-  if (st === 'archived') return { text: '✅ 已重命名入库', color: '#4ade80' };
-  if (st === 'downloading' || st === 'queued') return { text: '⬇️ 下载中', color: '#38bdf8' };
-  if (st === 'completed') return { text: '📦 待归档', color: '#fbbf24' };
-  if (st === 'replaced') return { text: '🔄 已被 v2 替换', color: '#94a3b8' };
-  if (st === 'error') return { text: '❌ 异常', color: '#f87171' };
-  return { text: st, color: '#cbd5e1' };
+  if (st === 'archived') return { text: '✅ 已重命名入库', color: 'var(--success)' };
+  if (st === 'downloading' || st === 'queued') return { text: '⬇️ 下载中', color: 'var(--brand)' };
+  if (st === 'completed') return { text: '📦 待归档', color: 'var(--warning)' };
+  if (st === 'replaced') return { text: '🔄 已被 v2 替换', color: 'var(--fg-muted)' };
+  if (st === 'error') return { text: '❌ 异常', color: 'var(--danger)' };
+  return { text: st, color: 'var(--fg-default)' };
 }
 
 onMounted(() => {
@@ -473,7 +473,7 @@ onMounted(() => {
           <h2 style="margin: 0; font-size: 18px; color: var(--ui-text-bright);">🌸 AutoBangumi 自动追番中心</h2>
           <span
             class="tag"
-            :style="overview?.config?.enabled ? 'color: #4ade80; border-color: rgba(74,222,128,0.45);' : 'color: #fbbf24;'"
+            :style="overview?.config?.enabled ? 'color: var(--success); border-color: var(--success);' : 'color: var(--warning);'"
           >
             {{ overview?.config?.enabled ? `● 自动巡检中 (每 ${overview.config.poll_interval_min} 分钟)` : '⏸ 自动巡检已暂停' }}
           </span>
@@ -487,9 +487,9 @@ onMounted(() => {
         <div class="ab-stats-row">
           <span>🎬 追番规则 <strong>{{ overview?.active_rule_count ?? 0 }}</strong> / {{ overview?.rule_count ?? 0 }}</span>
           <span>📡 RSS 订阅源 <strong>{{ overview?.enabled_feed_count ?? 0 }}</strong></span>
-          <span>⬇️ 下载中 <strong style="color: #38bdf8;">{{ overview?.downloading_count ?? 0 }}</strong></span>
-          <span>📦 已重命名入库 <strong style="color: #4ade80;">{{ overview?.archived_count ?? 0 }}</strong></span>
-          <span v-if="(overview?.error_count || 0) > 0" style="color: #f87171;">⚠️ 异常 <strong>{{ overview?.error_count }}</strong></span>
+          <span>⬇️ 下载中 <strong style="color: var(--brand);">{{ overview?.downloading_count ?? 0 }}</strong></span>
+          <span>📦 已重命名入库 <strong style="color: var(--success);">{{ overview?.archived_count ?? 0 }}</strong></span>
+          <span v-if="(overview?.error_count || 0) > 0" style="color: var(--danger);">⚠️ 异常 <strong>{{ overview?.error_count }}</strong></span>
         </div>
       </div>
 
@@ -655,11 +655,11 @@ onMounted(() => {
             <strong style="color: var(--ui-text-bright);">{{ f.name }}</strong>
             <span class="tag art">{{ f.feed_type.toUpperCase() }}</span>
             <span class="tag">{{ f.aggregate ? '总订阅 · 自动拆番建规则' : '单番订阅' }}</span>
-            <span class="tag" :style="f.enabled ? 'color:#4ade80;' : 'color:#94a3b8;'">
+            <span class="tag" :style="f.enabled ? 'color: var(--success);' : 'color: var(--fg-muted);'">
               {{ f.enabled ? '已启用' : '已暂停' }}
             </span>
-            <span v-if="f.last_status === 'ok'" class="tag" style="color: #38bdf8;">上次命中 {{ f.item_count }} 条</span>
-            <span v-else-if="f.last_status === 'error'" class="tag" style="color: #f87171;">❌ {{ f.last_error }}</span>
+            <span v-if="f.last_status === 'ok'" class="tag" style="color: var(--brand);">上次命中 {{ f.item_count }} 条</span>
+            <span v-else-if="f.last_status === 'error'" class="tag" style="color: var(--danger);">❌ {{ f.last_error }}</span>
           </div>
           <div style="font-size: 12px; color: var(--muted); word-break: break-all;">{{ f.url }}</div>
           <div v-if="f.last_checked_at" style="font-size: 11px; color: var(--muted);">最近巡检：{{ f.last_checked_at }}</div>
@@ -705,10 +705,10 @@ onMounted(() => {
             <span class="tag">{{ (it.downloader || 'aria2').toUpperCase() }}</span>
           </div>
           <div style="font-size: 12px; color: var(--ui-text-soft); word-break: break-all;">原始标题：{{ it.raw_title }}</div>
-          <div v-if="it.target_path" style="font-size: 11.5px; color: #4ade80; word-break: break-all;">
+          <div v-if="it.target_path" style="font-size: 11.5px; color: var(--success); word-break: break-all;">
             📁 归档路径：{{ it.target_path }}
           </div>
-          <div v-if="it.error_msg" style="font-size: 11.5px; color: #f87171;">⚠️ {{ it.error_msg }}</div>
+          <div v-if="it.error_msg" style="font-size: 11.5px; color: var(--danger);">⚠️ {{ it.error_msg }}</div>
         </div>
         <div style="display: flex; gap: 6px; align-items: center;">
           <button v-if="it.status === 'error'" class="btn-sm primary" @click="handleRetryItem(it)">🔄 重试推送</button>
@@ -937,9 +937,9 @@ onMounted(() => {
 }
 
 .ab-banner {
-  background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(30, 41, 59, 0.85));
-  border: 1px solid rgba(56, 189, 248, 0.3);
-  border-radius: 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
   padding: 14px 16px;
   display: flex;
   align-items: center;
@@ -977,9 +977,9 @@ onMounted(() => {
 .ab-empty-box {
   text-align: center;
   padding: 40px 20px;
-  border: 1px dashed var(--border);
-  border-radius: 14px;
-  background: rgba(15, 23, 42, 0.45);
+  border: 1px dashed var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1002,7 +1002,7 @@ onMounted(() => {
 }
 
 .ab-rule-card:hover {
-  border-color: rgba(56, 189, 248, 0.5);
+  border-color: var(--brand);
   transform: translateY(-2px);
 }
 
@@ -1013,7 +1013,7 @@ onMounted(() => {
 .ab-rule-poster {
   position: relative;
   aspect-ratio: 2 / 3;
-  background: #0f172a;
+  background: var(--bg-sunken);
   overflow: hidden;
 }
 
@@ -1125,7 +1125,7 @@ onMounted(() => {
 .ab-cal-poster {
   position: relative;
   aspect-ratio: 2 / 3;
-  background: #0f172a;
+  background: var(--bg-sunken);
   overflow: hidden;
 }
 

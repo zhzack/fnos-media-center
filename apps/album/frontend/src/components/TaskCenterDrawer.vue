@@ -75,10 +75,10 @@ async function handleClear() {
 }
 
 function statusBadge(st: string): { text: string; color: string } {
-  if (st === 'running') return { text: '⏳ 执行中', color: '#38bdf8' };
-  if (st === 'done') return { text: '✅ 已完成', color: '#34d399' };
-  if (st === 'cancelled') return { text: '⚪ 已取消', color: '#94a3b8' };
-  return { text: '❌ 失败', color: '#f87171' };
+  if (st === 'running') return { text: '⏳ 执行中', color: 'var(--info)' };
+  if (st === 'done') return { text: '✅ 已完成', color: 'var(--success)' };
+  if (st === 'cancelled') return { text: '⚪ 已取消', color: 'var(--fg-muted)' };
+  return { text: '❌ 失败', color: 'var(--danger)' };
 }
 
 defineExpose({ refreshTasks });
@@ -129,7 +129,7 @@ onBeforeUnmount(() => {
           </div>
 
           <!-- Progress Bar -->
-          <div style="height: 6px; border-radius: 99px; background: rgba(255,255,255,0.08); overflow: hidden;">
+          <div style="height: 6px; border-radius: 99px; background: var(--bg-sunken); overflow: hidden;">
             <div
               style="height: 100%; transition: width 0.25s ease;"
               :style="{
