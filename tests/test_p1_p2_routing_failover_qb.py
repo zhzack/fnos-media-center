@@ -19,7 +19,7 @@ for _p in (str(ALBUM_SERVER_DIR), str(REPO_ROOT / "packages")):
 from spatial_album.acquire import qb_client, routing  # noqa: E402
 from spatial_album.app import create_album_app  # noqa: E402
 from spatial_album.autobangumi import AutoBangumiManager, parse_rss_xml  # noqa: E402
-from spatial_album.bangumi import catalog_search  # noqa: E402
+from spatial_album.bangumi import catalog_search, failover  # noqa: E402
 from spatial_album.store import AlbumStore  # noqa: E402
 
 
@@ -255,3 +255,129 @@ def test_p1_p2_http_routes_with_testclient(tmp_path: Path, monkeypatch):
         monkeypatch.setattr(app.state.bangumi_mgr, "search_anime_catalog", lambda q, limit=20: [{"title": q, "year": "2011"}])
         r_bgm = client.get("/api/v1/bangumi/search?q=Steins")
         assert r_bgm.status_code == 200 and r_bgm.json()["items"][0]["year"] == "2011"
+
+
+def test_find_stalled_items_orphan_respects_healthy_clients():
+    stale_ts = "2025-01-01T00:00:00+00:00"
+    rows = [
+        {
+            "item_id": "it_aria",
+            "status": "downloading",
+            "episode": 3,
+            "downloader": "aria2",
+            "gid": "gid_aria_gone",
+            "info_hash": "A" * 40,
+            "staging_dir": "/tmp/s1",
+            "updated_at": stale_ts,
+        },
+        {
+            "item_id": "it_qb",
+            "status": "downloading",
+            "episode": 5,
+            "downloader": "qb",
+            "gid": "B" * 40,
+            "info_hash": "B" * 40,
+            "staging_dir": "/tmp/s2",
+            "updated_at": stale_ts,
+        },
+    ]
+    res_qb_only = failover.find_stalled_items(rows, {}, {}, healthy_clients={"qb"})  # type: ignore[arg-type]
+    assert [r["item_id"] for r in res_qb_only] == ["it_qb"]
+    assert res_qb_only[0].get("_orphan") is True
+
+    res_both = failover.find_stalled_items(rows, {}, {}, healthy_clients={"aria2", "qb"})  # type: ignore[arg-type]
+    assert {r["item_id"] for r in res_both} == {"it_aria", "it_qb"}
+
+    res_playable = failover.find_stalled_items(
+        rows, {}, {}, healthy_clients={"qb"}, has_playable_staging_fn=lambda _sd: True  # type: ignore[arg-type]
+    )
+    assert res_playable == []
+
+
+def test_backfill_missing_episodes_cleans_orphans_and_recovers_gaps(tmp_path: Path):
+    anime_root = tmp_path / "anime"
+    anime_root.mkdir(parents=True)
+    app = create_album_app(AlbumStore(tmp_path / "data"), auto_scan_on_startup=False)
+    mgr: AutoBangumiManager = app.state.bangumi_mgr
+    mgr.update_config({"default_save_root": str(anime_root), "default_downloader": "qb"})
+
+    rule = mgr.create_rule(
+        {"official_title": "葬送的芙莉莲", "raw_title": "葬送的芙莉莲", "season": 1, "resolution": "1080p", "downloader": "qb"},
+        auto_enrich=False,
+    )
+    rid = rule["rule_id"]
+    now = "2026-12-08T10:00:00+00:00"
+    with mgr._lock, mgr._connect() as conn:
+        for iid, ep, st, dl, gid in (
+            ("it_e02_arch", 2, "archived", "aria2", "g2"),
+            ("it_e03_orphan", 3, "downloading", "aria2", "g3_missing"),
+            ("it_e04_arch", 4, "archived", "aria2", "g4"),
+            ("it_e04_dup_orphan", 4, "downloading", "aria2", "g4_dup"),
+        ):
+            conn.execute(
+                """
+                INSERT INTO bangumi_items (
+                    item_id, rule_id, feed_id, raw_title, torrent_url, magnet, info_hash,
+                    season, episode, version, downloader, gid, staging_dir, target_path,
+                    status, error_msg, created_at, updated_at
+                ) VALUES (?, ?, '', ?, '', '', ?, 1, ?, 1, ?, ?, ?, '', ?, '', ?, ?)
+                """,
+                (iid, rid, f"Frieren E{ep:02d}", iid[-4:].upper() * 10, ep, dl, gid, str(tmp_path / iid), st, now, now),
+            )
+
+    dry = mgr.backfill_missing(dry_run=True, live_snapshot_override=([], {"aria2", "qb"}))
+    assert dry["ok"] is True and dry["dry_run"] is True
+    assert dry["orphans_cleaned"] == 2
+    assert dry["missing_found"] == 2 and dry["pushed_count"] == 0
+    assert dry["details"][0]["missing_episodes"] == [1, 3]
+    assert {x["item_id"]: x["status"] for x in mgr.list_items(rule_id=rid)}["it_e04_dup_orphan"] == "downloading"
+
+    pushed_reqs: list[dict[str, Any]] = []
+
+    def _fake_rss(url: str) -> str:
+        # Simulate E01 only surfacing on targeted `<title> 01` search, E03 on base title search
+        if "01" in url:
+            return ACGNX_XML
+        return MIKAN_SEARCH_XML.replace("- 02 ", "- 03 ").replace("2" * 40, "5" * 40)
+
+    def _fake_push(p: dict[str, Any]):
+        pushed_reqs.append(p)
+        return True, f"qb_{p['hash'][:8]}", ""
+
+    res = mgr.backfill_missing(
+        dry_run=False,
+        live_snapshot_override=([], {"aria2", "qb"}),
+        fetch_rss_fn=_fake_rss,
+        push_fn=_fake_push,
+    )
+    assert res["pushed_count"] == 2 and res["unresolved"] == []
+    assert len(pushed_reqs) == 2 and all(p["downloader"] == "qb" for p in pushed_reqs)
+
+    items_by_ep_status = [(x["episode"], x["status"], x["downloader"], x["item_id"]) for x in mgr.list_items(rule_id=rid)]
+    assert (4, "replaced", "aria2", "it_e04_dup_orphan") in items_by_ep_status
+    assert (4, "archived", "aria2", "it_e04_arch") in items_by_ep_status
+    assert (3, "replaced", "aria2", "it_e03_orphan") in items_by_ep_status
+    assert any(ep == 1 and st == "downloading" and dl == "qb" for ep, st, dl, _ in items_by_ep_status)
+    assert any(ep == 3 and st == "downloading" and dl == "qb" for ep, st, dl, _ in items_by_ep_status)
+
+
+def test_bangumi_backfill_and_switch_downloader_routes(tmp_path: Path):
+    app = create_album_app(AlbumStore(tmp_path / "data"), auto_scan_on_startup=False)
+    mgr: AutoBangumiManager = app.state.bangumi_mgr
+    mgr.create_rule({"official_title": "A番", "raw_title": "A番", "downloader": "aria2"}, auto_enrich=False)
+    mgr.create_rule({"official_title": "B番", "raw_title": "B番", "downloader": "aria2"}, auto_enrich=False)
+
+    with TestClient(app) as client:
+        sw = client.post("/api/v1/bangumi/rules/switch-downloader", json={"downloader": "qb"})
+        assert sw.status_code == 200 and sw.json()["updated_rules"] == 2
+        assert all(r["downloader"] == "qb" for r in mgr.list_rules())
+
+        cfg_res = client.put(
+            "/api/v1/bangumi/config",
+            json={"default_downloader": "aria2", "apply_downloader_to_rules": True},
+        )
+        assert cfg_res.status_code == 200 and cfg_res.json()["config"]["default_downloader"] == "aria2"
+        assert all(r["downloader"] == "aria2" for r in mgr.list_rules())
+
+        bf = client.post("/api/v1/bangumi/backfill", json={"dry_run": True})
+        assert bf.status_code == 200 and bf.json()["ok"] is True and bf.json()["dry_run"] is True

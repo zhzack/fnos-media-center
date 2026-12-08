@@ -12,7 +12,7 @@ import { apiRequest, postJson } from './http';
 export const bangumiApi = {
   getOverview: () => apiRequest<BangumiOverview>('/api/v1/bangumi/overview'),
 
-  updateConfig: (patch: Partial<BangumiConfig>) =>
+  updateConfig: (patch: Partial<BangumiConfig> & { apply_downloader_to_rules?: boolean }) =>
     apiRequest<{ ok: boolean; config: BangumiConfig }>('/api/v1/bangumi/config', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -99,6 +99,23 @@ export const bangumiApi = {
 
   syncDownloads: () =>
     postJson<{ ok: boolean; result: { checked: number; archived: number; errors: string[] } }>('/api/v1/bangumi/sync', {}),
+
+  backfillMissing: (payload?: { rule_id?: string; dry_run?: boolean }) =>
+    postJson<{
+      ok: boolean;
+      dry_run: boolean;
+      rules_checked: number;
+      orphans_cleaned: number;
+      missing_found: number;
+      pushed_count: number;
+      unresolved: Array<{ rule_id: string; title: string; episode: number; reason: string }>;
+      details: any[];
+    }>('/api/v1/bangumi/backfill', payload || {}),
+
+  switchRulesDownloader: (downloader: 'aria2' | 'qb') =>
+    postJson<{ ok: boolean; downloader: string; updated_rules: number }>('/api/v1/bangumi/rules/switch-downloader', {
+      downloader,
+    }),
 
   getItems: (params?: { rule_id?: string; status?: string; limit?: number }) => {
     const qs = new URLSearchParams();

@@ -133,7 +133,40 @@ class AutoBangumiManager:
             mapped["bangumi_auto_scrape"] = bool(patch["auto_scrape"])
         if mapped:
             self.store.update_settings(mapped)
+        if patch.get("apply_downloader_to_rules") and "bangumi_default_downloader" in mapped:
+            self.switch_all_rules_downloader(mapped["bangumi_default_downloader"])
         return self.get_config()
+
+    def switch_all_rules_downloader(self, downloader: str) -> dict[str, Any]:
+        dl = str(downloader or "").strip().lower()
+        if dl not in ("aria2", "qb"):
+            raise ValueError("不支持的下载器类型，仅支持 aria2 / qb")
+        self.store.update_settings({"bangumi_default_downloader": dl})
+        now = _utc_now()
+        with self._lock, self._connect() as conn:
+            cur = conn.execute("UPDATE bangumi_rules SET downloader = ?, updated_at = ?", (dl, now))
+        return {"ok": True, "downloader": dl, "updated_rules": int(cur.rowcount or 0)}
+
+    def backfill_missing(
+        self,
+        *,
+        rule_id: str = "",
+        dry_run: bool = False,
+        fetch_rss_fn: Any = None,
+        push_fn: Any = None,
+        live_snapshot_override: Any = None,
+    ) -> dict[str, Any]:
+        return failover.backfill_missing_episodes(
+            self,
+            rule_id=rule_id,
+            dry_run=dry_run,
+            parse_rss_fn=parse_rss_xml,
+            utc_now_fn=_utc_now,
+            fetch_rss_fn=fetch_rss_fn,
+            push_fn=push_fn,
+            live_snapshot_override=live_snapshot_override,
+            hide_jav=bool(self.store.get_settings().get("hide_jav", False)),
+        )
 
     def _hub_base_url(self) -> str:
         cfg = self.store.get_settings()
@@ -1258,13 +1291,31 @@ class AutoBangumiManager:
     ) -> dict[str, Any]:
         """Check downloader status for active bangumi items and auto-rename/archive completed episodes."""
         with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE bangumi_items SET status = 'replaced', error_msg = '同集已归档，自动清理旧孤儿任务', updated_at = ?
+                WHERE status IN ('queued', 'downloading') AND episode IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM bangumi_items a
+                    WHERE a.rule_id = bangumi_items.rule_id AND a.season = bangumi_items.season
+                      AND a.episode = bangumi_items.episode AND a.status = 'archived'
+                      AND COALESCE(a.version, 1) >= COALESCE(bangumi_items.version, 1)
+                )
+                """,
+                (_utc_now(),),
+            )
             pending = conn.execute(
                 "SELECT * FROM bangumi_items WHERE status IN ('queued', 'downloading', 'completed') ORDER BY created_at ASC"
             ).fetchall()
         if not pending:
             return {"checked": 0, "archived": 0, "errors": []}
 
-        live_tasks = live_tasks_override if live_tasks_override is not None else self._fetch_live_downloader_tasks()
+        healthy_clients: set[str] | None = None
+        if live_tasks_override is not None:
+            live_tasks = live_tasks_override
+        else:
+            live_tasks, healthy_clients = downloader_bridge.fetch_live_downloader_snapshot(
+                getattr(self, "acquire_port", None), self._hub_base_url()
+            )
         by_gid = {str(t.get("gid") or ""): t for t in live_tasks if t.get("gid")}
         by_hash = {str(t.get("hash") or "").upper(): t for t in live_tasks if t.get("hash")}
 
@@ -1324,7 +1375,15 @@ class AutoBangumiManager:
                     )
         if not os.environ.get("PYTEST_CURRENT_TEST"):
             failover_cnt = 0
-            for st_item in failover.find_stalled_items(pending, by_gid, by_hash, stall_minutes=30)[:2]:
+            stalled_list = failover.find_stalled_items(
+                pending,
+                by_gid,
+                by_hash,
+                stall_minutes=30,
+                healthy_clients=healthy_clients,
+                has_playable_staging_fn=lambda sd: failover._has_playable_staging(self, sd),
+            )
+            for st_item in stalled_list[:2]:
                 try:
                     failover.failover_episode_item(
                         self,
@@ -1335,6 +1394,12 @@ class AutoBangumiManager:
                     )
                     failover_cnt += 1
                 except Exception as exc:
+                    if st_item.get("_orphan"):
+                        with self._lock, self._connect() as conn:
+                            conn.execute(
+                                "UPDATE bangumi_items SET status = 'error', error_msg = ?, updated_at = ? WHERE item_id = ?",
+                                ("下载器中任务已消失（孤儿任务）", _utc_now(), st_item["item_id"]),
+                            )
                     logger.debug("Auto failover skipped for %s: %s", st_item.get("item_id"), exc)
             if failover_cnt:
                 logger.info("AutoBangumi stalled failover switched %d episode(s)", failover_cnt)

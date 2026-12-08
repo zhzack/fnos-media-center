@@ -26,6 +26,8 @@ const activeTab = ref<BgTab>('rules');
 const loading = ref(false);
 const polling = ref(false);
 const syncing = ref(false);
+const backfilling = ref(false);
+const applyDlToAllRules = ref(false);
 const overview = ref<BangumiOverview | null>(null);
 const feeds = ref<BangumiFeed[]>([]);
 const rules = ref<BangumiRule[]>([]);
@@ -409,13 +411,35 @@ async function handleQuickSubscribe(show: BangumiCalendarShow) {
   }
 }
 
+async function handleBackfill(ruleId = '') {
+  backfilling.value = true;
+  try {
+    const r = await bangumiApi.backfillMissing({ rule_id: ruleId, dry_run: false });
+    const unresNote = r.unresolved?.length ? `（${r.unresolved.length} 集暂未匹配到源）` : '';
+    showToast(
+      `🩹 补缺完成：检出缺失 ${r.missing_found} 集、清理孤儿 ${r.orphans_cleaned} 条、已推下载 ${r.pushed_count} 集${unresNote}`,
+      r.pushed_count > 0 ? 'ok' : 'info',
+      4800
+    );
+    await loadAll();
+    if (r.pushed_count > 0) emit('refresh-tasks');
+  } catch (err: any) {
+    showToast('补齐缺失集失败: ' + err.message, 'error');
+  } finally {
+    backfilling.value = false;
+  }
+}
+
 async function handleSaveConfig() {
   savingConfig.value = true;
   try {
-    const res = await bangumiApi.updateConfig(configForm.value);
+    const applyAll = applyDlToAllRules.value;
+    const res = await bangumiApi.updateConfig({ ...configForm.value, apply_downloader_to_rules: applyAll });
     if (overview.value) overview.value.config = res.config;
     showConfigModal.value = false;
+    applyDlToAllRules.value = false;
     showToast('✅ 已保存 AutoBangumi 全局追番配置', 'ok');
+    if (applyAll) await loadAll();
   } catch (err: any) {
     showToast('保存配置失败: ' + err.message, 'error');
   } finally {
@@ -507,6 +531,9 @@ onMounted(() => {
         <button class="btn-sm" :disabled="syncing" @click="handleSyncArchive">
           {{ syncing ? '⏳ 归档中...' : '📦 整理已完成入库' }}
         </button>
+        <button class="btn-sm" :disabled="backfilling" @click="handleBackfill()">
+          {{ backfilling ? '⏳ 补缺中...' : '🩹 一键补缺' }}
+        </button>
         <button class="btn-sm" @click="showAllEraModal = true">🔎 搜全年代番剧</button>
         <button class="btn-sm" @click="openAddFeed">+ 添加 RSS 订阅</button>
         <button class="btn-sm" @click="openCreateRule">+ 手动建规则</button>
@@ -568,8 +595,8 @@ onMounted(() => {
               <template v-if="rule.latest_episode > 0"> · 最新 E{{ String(rule.latest_episode).padStart(2, '0') }}</template>
             </div>
             <div class="ab-rule-actions">
-              <button class="btn-sm primary" :disabled="polling" title="立即巡检此番新集" @click="handlePollAll('', rule.rule_id)">
-                ▶ 补漏
+              <button class="btn-sm primary" :disabled="backfilling || polling" title="扫描并多源补齐本番缺失/孤儿集数" @click="handleBackfill(rule.rule_id)">
+                🩹 补缺
               </button>
               <button class="btn-sm" title="编辑过滤/重命名规则" @click="openEditRule(rule)">✏️</button>
               <button class="btn-sm" :title="rule.enabled ? '暂停自动追番' : '恢复自动追番'" @click="toggleRuleEnabled(rule)">
@@ -934,6 +961,7 @@ onMounted(() => {
         <div style="display: flex; gap: 16px; flex-wrap: wrap;">
           <label class="chk-lbl"><input v-model="configForm.enabled" type="checkbox" /> 开启后台定时自动巡检</label>
           <label class="chk-lbl"><input v-model="configForm.auto_scrape" type="checkbox" /> 归档后自动刮削 Bangumi / TMDB</label>
+          <label class="chk-lbl"><input v-model="applyDlToAllRules" type="checkbox" /> 同步切换全部已有规则的下载器</label>
         </div>
         <div style="display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--border); padding-top: 10px;">
           <button class="btn-sm" @click="showConfigModal = false">取消</button>
@@ -1055,115 +1083,19 @@ onMounted(() => {
   color: #fbbf24;
 }
 
-.ab-rule-body {
-  padding: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  flex: 1;
-}
-
-.ab-rule-title {
-  font-size: 13.5px;
-  font-weight: 700;
-  color: var(--ui-text-bright);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ab-rule-meta {
-  display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-
-.ab-rule-progress {
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.ab-rule-actions {
-  display: flex;
-  gap: 5px;
-  margin-top: auto;
-  padding-top: 4px;
-}
-
-.ab-rule-actions > .primary {
-  flex: 1;
-}
-
-.ab-cal-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(165px, 1fr));
-  gap: 12px;
-}
-
-.ab-cal-card {
-  background: var(--surface2);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-.ab-cal-poster {
-  position: relative;
-  aspect-ratio: 2 / 3;
-  background: var(--bg-sunken);
-  overflow: hidden;
-}
-
-.ab-cal-rating {
-  position: absolute;
-  bottom: 6px;
-  right: 6px;
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: rgba(15, 23, 42, 0.85);
-  color: #fbbf24;
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.ab-cal-lib {
-  position: absolute;
-  top: 6px;
-  left: 6px;
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: rgba(34, 197, 94, 0.88);
-  color: #052e16;
-  font-size: 10.5px;
-  font-weight: 700;
-}
-
-.ab-cal-info {
-  padding: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.ab-form-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.ab-form-grid > label {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--ui-text-soft);
-}
-
-@media (max-width: 640px) {
-  .ab-form-grid {
-    grid-template-columns: 1fr;
-  }
-}
+.ab-rule-body { padding: 10px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+.ab-rule-title { font-size: 13.5px; font-weight: 700; color: var(--ui-text-bright); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ab-rule-meta { display: flex; gap: 4px; flex-wrap: wrap; }
+.ab-rule-progress { font-size: 12px; color: var(--muted); }
+.ab-rule-actions { display: flex; gap: 5px; margin-top: auto; padding-top: 4px; }
+.ab-rule-actions > .primary { flex: 1; }
+.ab-cal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 12px; }
+.ab-cal-card { background: var(--surface2); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
+.ab-cal-poster { position: relative; aspect-ratio: 2 / 3; background: var(--bg-sunken); overflow: hidden; }
+.ab-cal-rating { position: absolute; bottom: 6px; right: 6px; padding: 1px 6px; border-radius: 5px; background: rgba(15, 23, 42, 0.85); color: #fbbf24; font-size: 11px; font-weight: 700; }
+.ab-cal-lib { position: absolute; top: 6px; left: 6px; padding: 1px 6px; border-radius: 5px; background: rgba(34, 197, 94, 0.88); color: #052e16; font-size: 10.5px; font-weight: 700; }
+.ab-cal-info { padding: 8px; display: flex; flex-direction: column; gap: 3px; }
+.ab-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.ab-form-grid > label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ui-text-soft); }
+@media (max-width: 640px) { .ab-form-grid { grid-template-columns: 1fr; } }
 </style>

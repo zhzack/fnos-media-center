@@ -22,6 +22,7 @@ class BangumiConfigUpdateReq(BaseModel):
     default_rename_mode: str | None = None
     default_exclude: str | None = None
     auto_scrape: bool | None = None
+    apply_downloader_to_rules: bool = False
 
 
 class BangumiFeedCreateReq(BaseModel):
@@ -112,6 +113,15 @@ class BangumiPollReq(BaseModel):
     feed_id: str = ""
     rule_id: str = ""
     dry_run: bool = False
+
+
+class BangumiBackfillReq(BaseModel):
+    rule_id: str = ""
+    dry_run: bool = False
+
+
+class BangumiSwitchDownloaderReq(BaseModel):
+    downloader: str
 
 
 def register_bangumi_routes(app: FastAPI, *, bangumi_mgr: Any) -> None:
@@ -217,6 +227,21 @@ def register_bangumi_routes(app: FastAPI, *, bangumi_mgr: Any) -> None:
     @app.post("/api/v1/bangumi/sync")
     def sync_bangumi_downloads() -> dict[str, Any]:
         return {"ok": True, "result": bangumi_mgr.sync_and_archive()}
+
+    @app.post("/api/v1/bangumi/backfill")
+    def backfill_bangumi_missing(req: BangumiBackfillReq | None = None) -> dict[str, Any]:
+        r = req or BangumiBackfillReq()
+        try:
+            return bangumi_mgr.backfill_missing(rule_id=r.rule_id, dry_run=r.dry_run)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/v1/bangumi/rules/switch-downloader")
+    def switch_bangumi_rules_downloader(req: BangumiSwitchDownloaderReq) -> dict[str, Any]:
+        try:
+            return bangumi_mgr.switch_all_rules_downloader(req.downloader)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/v1/bangumi/items")
     def list_bangumi_items(
