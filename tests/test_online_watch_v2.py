@@ -163,3 +163,39 @@ def test_bangumi_subject_route(tmp_path: Path, monkeypatch):
         assert body["title"] == "命运石之门" and body["total_episodes"] == 24 and body["in_library"] is False
         assert client.get("/api/v1/bangumi/subject/2").status_code == 502
         assert client.get("/api/v1/bangumi/subject/xyz").status_code == 400
+
+
+def test_remote_movie_detail_caches_and_validates(tmp_path: Path, monkeypatch):
+    from spatial_album.cinema import actors_and_discover
+
+    app = create_album_app(AlbumStore(tmp_path / "data"), auto_scan_on_startup=False)
+    calls: list[dict[str, Any]] = []
+
+    class _FakeTmdb:
+        def enrich_candidate(self, cand: dict[str, Any]):
+            calls.append(cand)
+            return {
+                "title": "盗梦空间",
+                "original_title": "Inception",
+                "year": "2010",
+                "rating": 8.4,
+                "runtime_min": 148,
+                "plot": "造梦师团队潜入梦境植入想法。",
+                "genres": ["科幻", "动作"],
+                "country": "美国",
+                "director": "克里斯托弗·诺兰",
+                "actors": ["莱昂纳多·迪卡普里奥", "约瑟夫·高登-莱维特"],
+                "poster_url": "https://image.tmdb.org/t/p/w500/p.jpg",
+                "fanart_url": "https://image.tmdb.org/t/p/w1280/b.jpg",
+            }
+
+    d1 = actors_and_discover.get_remote_detail(app.state.movie_store, 27205, media_type="movie", tmdb_client=_FakeTmdb())
+    assert d1["title"] == "盗梦空间" and d1["director"] == "克里斯托弗·诺兰" and len(d1["actors"]) == 2
+    assert d1["in_library"] is False
+    d2 = actors_and_discover.get_remote_detail(app.state.movie_store, 27205, media_type="movie", tmdb_client=_FakeTmdb())
+    assert d2["title"] == "盗梦空间" and len(calls) == 1, "第二次应命中 SQLite 缓存"
+
+    with TestClient(app) as client:
+        ok = client.get("/api/v1/movies/remote-detail?tmdb_id=27205&media_type=movie")
+        assert ok.status_code == 200 and ok.json()["detail"]["title"] == "盗梦空间"
+        assert client.get("/api/v1/movies/remote-detail?tmdb_id=0").status_code == 422

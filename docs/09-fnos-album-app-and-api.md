@@ -104,6 +104,7 @@ M4 的做法是**保留 URL、替换实现**（Adapter），新旧结果逐字�
 | `GET /api/v1/artifacts` / `GET /api/v1/artifacts/{id}/files/{filename}` | 检索已归档的 3D 与视频产物并下载文件 |
 | `GET /api/v1/tasks` / `GET /api/v1/tasks/{task_id}` | 列出后台任务或按 ID 查询单个任务详情（含 `stage`、`error_code`、`attempts`、`max_attempts`、`idempotency_key`） |
 | `POST /api/v1/tasks/{task_id}/cancel` / `DELETE /api/v1/tasks` | 请求取消运行中任务 / 清理已结束任务 |
+| `GET /api/v1/movies/remote-detail?tmdb_id=&media_type=movie\|tv` | 拉取并缓存（24h）未入库 TMDB 影片/剧集完整详情（横版背景、简介、类型、国家、时长、导演、演职员列表及本地入库关联），供统一影院详情页直接渲染在线片源 |
 | `GET/POST /api/v1/acquire/*` | M3b+P1–P3 内置搜片、下载、边下边播与在线播放域（`/paths`、`/routing`、`/tasks`、`/qb_tasks`、`/qb_action`、`/torrserver/*`、`/online/rules*`、`/online/search|chapters|resolve|proxy`（搜索结果按「API 直链规则优先 → 标题精确匹配」排序；`chapterApiConfig.format` 支持 `delimited` 与 `nested`）、`/search`、`/verify_trackers`、`/download`、`/qb_push`、`/task_action`、`/history*`、`/config*`、`/clean_junk`、`/compare_videos/*`、`/parse_codes`、`/refresh_feiniu`、`/organize_and_scrape`、`/cron_organize`）；由 `AcquirePort` 供影视与追番域进程内调用 |
 | `GET/POST/PUT /api/v1/bangumi/*` | AutoBangumi 自动追番域（`/overview`、`PUT /config` 支持 `apply_downloader_to_rules`、`/feeds*`、`/calendar`、`/search` 全年代检索、`/subject/{bangumi_id}` 番剧详情（Bangumi.tv v0 简介/标签/制作信息，24h 缓存，附带 `subscribed`/`rule_id`/`in_library`/`local_movie_id`；非数字 ID 返回 400、上游失败返回 502）、`/rules*` 自动附带 `local_movie_id`/`in_library`、`/rules/switch-downloader` 批量切换下载器、`/quick-subscribe` 支持 `mikan/acgnx/nyaa/sukebei/dmhy`、`/poll`、`/sync`、`/backfill` 缺失集与孤儿任务一键补齐、`/items/{id}/retry?switch_source=true` 自动换源） |
 

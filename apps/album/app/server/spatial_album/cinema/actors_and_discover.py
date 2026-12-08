@@ -487,3 +487,51 @@ def get_collection_missing(store: Any,
         "missing": missing,
         "from_cache": from_cache,
     }
+
+
+def get_remote_detail(
+    store: Any,
+    tmdb_id: int,
+    *,
+    media_type: str = "movie",
+    exclude_jav: bool = False,
+    tmdb_client: Any = None,
+) -> dict[str, Any]:
+    """Fetch and cache full TMDB movie/TV metadata (backdrop, plot, cast, director, runtime) with local library link."""
+    mtype = "tv" if str(media_type or "").lower() in ("tv", "series", "anime") else "movie"
+    tid = int(tmdb_id or 0)
+    if tid <= 0:
+        raise ValueError("无效的 TMDB ID")
+
+    cache_key = f"{mtype}:{tid}"
+    cached = store.get_scrape_cache("remote_detail", cache_key, max_age_sec=24 * 3600)
+    detail: dict[str, Any] = dict(cached) if isinstance(cached, dict) and cached.get("title") else {}
+
+    if not detail and tmdb_client is not None:
+        enriched = tmdb_client.enrich_candidate({"source_id": str(tid), "media_type": mtype, "title": "", "original_title": ""})
+        if isinstance(enriched, dict) and (enriched.get("title") or enriched.get("original_title")):
+            detail = {
+                "tmdb_id": tid,
+                "media_type": mtype,
+                "title": str(enriched.get("title") or enriched.get("original_title") or ""),
+                "original_title": str(enriched.get("original_title") or ""),
+                "year": str(enriched.get("year") or ""),
+                "rating": round(float(enriched.get("rating") or 0.0), 1),
+                "runtime_min": int(enriched.get("runtime_min") or 0),
+                "plot": str(enriched.get("plot") or ""),
+                "genres": list(enriched.get("genres") or []),
+                "country": str(enriched.get("country") or ""),
+                "collection_name": str(enriched.get("collection_name") or ""),
+                "director": str(enriched.get("director") or ""),
+                "actors": list(enriched.get("actors") or [])[:16],
+                "poster_url": str(enriched.get("poster_url") or ""),
+                "fanart_url": str(enriched.get("fanart_url") or ""),
+            }
+            store.set_scrape_cache("remote_detail", cache_key, detail, query_norm=detail["title"].lower(), source="tmdb")
+
+    if not detail:
+        raise RuntimeError(f"未能从 TMDB 获取 {mtype}/{tid} 详情（请确认已配置 TMDB API Key）")
+
+    local_idx = store._local_title_index(exclude_jav=exclude_jav)
+    local_mid = store._match_in_local(detail.get("title", ""), detail.get("original_title", ""), local_idx)
+    return {**detail, "in_library": local_mid is not None, "local_movie_id": local_mid}

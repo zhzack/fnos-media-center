@@ -232,6 +232,23 @@ def register_cinema_catalog_routes(
         tmdb_cli = TmdbClient(scraper_cfg.tmdb_api_key, proxy=scraper_cfg.http_proxy or None) if scraper_cfg.tmdb_api_key else None
         return movie_store.get_discover_feed(kind=kind, page=page, exclude_jav=hide_jav(), tmdb_client=tmdb_cli, refresh=refresh)
 
+    @app.get("/api/v1/movies/remote-detail")
+    def get_remote_movie_detail(
+        tmdb_id: int = Query(ge=1),
+        media_type: str = Query(default="movie"),
+    ) -> dict[str, Any]:
+        from spatial_album.cinema.actors_and_discover import get_remote_detail
+
+        scraper_cfg = scraper_config()
+        tmdb_cli = TmdbClient(scraper_cfg.tmdb_api_key, proxy=scraper_cfg.http_proxy or None) if scraper_cfg.tmdb_api_key else None
+        try:
+            detail = get_remote_detail(movie_store, tmdb_id, media_type=media_type, exclude_jav=hide_jav(), tmdb_client=tmdb_cli)
+            return {"ok": True, "detail": detail}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
     @app.get("/api/v1/movies/watchlist")
     def get_movie_watchlist() -> dict[str, Any]:
         return {"items": movie_store.list_watchlist(exclude_jav=hide_jav())}
