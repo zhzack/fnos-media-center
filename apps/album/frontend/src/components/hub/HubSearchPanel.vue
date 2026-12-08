@@ -4,6 +4,7 @@ import { api, movieApi } from '../../api/client';
 import { useToast } from '../../composables/useToast';
 import type { SearchHistoryEntry } from '../../types';
 import { pickBestTorrent } from '../movies/torrentSmartPick';
+import HubSourceMatrixBar from './HubSourceMatrixBar.vue';
 
 const props = defineProps<{
   paths: any[];
@@ -23,6 +24,7 @@ const { showToast } = useToast();
 
 const query = ref('');
 const searchType = ref('auto');
+const selectedSources = ref<string[]>(['solidtorrents', 'apibay', 'nyaa', 'acgnx', 'torznab']);
 const preferChinese = ref(true);
 const preferUncensored = ref(false);
 const resFilter = ref<string>('');
@@ -137,7 +139,8 @@ async function handleSearch() {
   try {
     const res = await api.hubSearch({
       query: q,
-      type: props.hideJav && searchType.value === 'jav' ? 'movie' : searchType.value,
+      type: props.hideJav && (searchType.value === 'jav' || searchType.value === 'anime_adult') ? 'movie' : searchType.value,
+      sources: selectedSources.value,
       chinese: preferChinese.value,
       uncensored: props.hideJav ? false : preferUncensored.value,
       res: resFilter.value || null,
@@ -432,15 +435,10 @@ function copySelectedMagnets() {
         <input
           v-model="query"
           type="text"
-          :placeholder="hideJav ? '输入电影片名、剧集或导演名 (如 奥本海默、Dune)...' : '输入电影名、番号(多个空格分隔)或网址 (如 奥本海默 / CAWD-980 / https://...)...'"
+          :placeholder="hideJav ? '输入电影片名、剧集或番剧名 (如 奥本海默、葬送的芙莉莲)...' : '输入电影/番剧名、番号或网址...'"
           style="min-width: 280px; flex: 1;"
           @keyup.enter="handleSearch"
         />
-        <select v-model="searchType">
-          <option value="auto">🤖 智能识别</option>
-          <option value="movie">🎬 电影 / 剧集</option>
-          <option v-if="!hideJav" value="jav">🔞 番号磁力</option>
-        </select>
         <button class="primary" :disabled="searching" @click="handleSearch">
           {{ searching ? '⏳ 检索中...' : '🔍 全网搜片' }}
         </button>
@@ -463,6 +461,7 @@ function copySelectedMagnets() {
           🏁 多源竞速下
         </button>
       </div>
+      <HubSourceMatrixBar v-model="searchType" v-model:selected-sources="selectedSources" :hide-jav="hideJav" />
 
       <!-- 最近搜索与已查片源记录（点击秒恢复，无需重搜） -->
       <div

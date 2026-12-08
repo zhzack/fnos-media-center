@@ -3,10 +3,15 @@ import { apiRequest, postJson, resolveMediaHubUrl } from './http';
 /** Direct client for Media Hub (8090) via Portal `/p/media/api/*` or CORS direct URL. */
 export const hubApi = {
   hubPaths: () => apiRequest<any>(resolveMediaHubUrl('paths')),
+  hubRouting: () => apiRequest<any>(resolveMediaHubUrl('routing')),
   hubTasks: () => apiRequest<any>(resolveMediaHubUrl('tasks')),
+  hubQbTasks: () => apiRequest<any>(resolveMediaHubUrl('qb_tasks')),
+  hubQbAction: (action: string, hash: string, deleteFiles: boolean = false) =>
+    postJson<any>(resolveMediaHubUrl('qb_action'), { action, hash, delete_files: deleteFiles }),
   hubSearch: (payload: {
     query: string;
     type?: string;
+    sources?: string[];
     chinese?: boolean;
     uncensored?: boolean;
     res?: string | null;
@@ -30,6 +35,7 @@ export const hubApi = {
     hash?: string;
     tags?: string[];
     record_history?: boolean;
+    client?: 'aria2' | 'qb';
   }) => postJson<any>(resolveMediaHubUrl('download'), payload),
   hubQbPush: (payload: {
     magnets?: string[];
@@ -63,8 +69,14 @@ export const hubApi = {
   hubConfigGet: () => apiRequest<any>(resolveMediaHubUrl('config')),
   hubConfigSave: (payload: { config?: any; patch?: any }) =>
     postJson<any>(resolveMediaHubUrl('config'), payload),
-  hubConfigTest: (payload: { indexer: string; url: string; proxy?: string; api_key?: string }) =>
-    postJson<any>(resolveMediaHubUrl('config/test'), payload),
+  hubConfigTest: (payload: {
+    indexer: string;
+    url: string;
+    proxy?: string;
+    api_key?: string;
+    username?: string;
+    password?: string;
+  }) => postJson<any>(resolveMediaHubUrl('config/test'), payload),
   hubParseCodes: (payload: { text?: string; url?: string }) =>
     postJson<any>(resolveMediaHubUrl('parse_codes'), payload),
 };

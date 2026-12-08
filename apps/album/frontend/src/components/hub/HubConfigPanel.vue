@@ -25,6 +25,7 @@ async function loadConfig() {
   try {
     const res = await api.hubConfigGet();
     if (res.success && res.config) {
+      if (!res.config.downloader) res.config.downloader = { default: 'aria2' };
       cfg.value = res.config;
     }
   } catch (err: any) {
@@ -50,6 +51,28 @@ async function testIndexer(key: string, item: any) {
     showToast(`${key}: ${res.msg} (${res.latency || 0}ms)`, res.reachable ? 'ok' : 'warn');
   } catch (err: any) {
     showToast('连通测试失败: ' + err.message, 'error');
+  } finally {
+    probingKey.value = null;
+  }
+}
+
+async function testQb() {
+  if (!cfg.value?.qbittorrent) return;
+  probingKey.value = 'qbittorrent';
+  try {
+    const res = await api.hubConfigTest({
+      indexer: 'qbittorrent',
+      url: cfg.value.qbittorrent.host || '',
+      username: cfg.value.qbittorrent.username || '',
+      password: cfg.value.qbittorrent.password || '',
+    });
+    probeResults.value = {
+      ...probeResults.value,
+      qbittorrent: { ok: Boolean(res.reachable), latency: res.latency || 0, msg: res.msg || '' },
+    };
+    showToast(`qBittorrent: ${res.msg} (${res.latency || 0}ms)`, res.reachable ? 'ok' : 'warn');
+  } catch (err: any) {
+    showToast('qBittorrent 测试失败: ' + err.message, 'error');
   } finally {
     probingKey.value = null;
   }
@@ -153,8 +176,33 @@ onMounted(loadConfig);
         </div>
       </div>
 
+      <div v-if="cfg.downloader" class="row-card" style="flex-direction: column; align-items: stretch; gap: 10px;">
+        <strong style="font-size: 13px; color: var(--fg-default);">⚡ 默认 BT 下载引擎</strong>
+        <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
+          <select v-model="cfg.downloader.default" style="min-width: 260px;">
+            <option value="qb">🌀 qBittorrent Docker（推荐：支持顺序下载与高并发做种）</option>
+            <option value="aria2">⚡ 内置 Aria2 RPC（轻量兼容兜底）</option>
+          </select>
+          <span class="meta">搜片一键下载与多源竞速将默认优先走此引擎；若 qBittorrent 离线将自动回退 Aria2。</span>
+        </div>
+      </div>
+
       <div v-if="cfg.qbittorrent" class="row-card" style="flex-direction: column; align-items: stretch; gap: 10px;">
-        <strong style="font-size: 13px; color: var(--ui-text-strong);">📤 qBittorrent WebUI 推送参数</strong>
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <strong style="font-size: 13px; color: var(--fg-default);">📤 qBittorrent WebUI 推送与监控参数</strong>
+            <span
+              v-if="probeResults.qbittorrent"
+              class="tag"
+              :style="probeResults.qbittorrent.ok ? 'color: var(--success); border-color: var(--success);' : 'color: var(--danger); border-color: var(--danger);'"
+            >
+              {{ probeResults.qbittorrent.ok ? `🟢 ${probeResults.qbittorrent.msg} (${probeResults.qbittorrent.latency}ms)` : `🔴 ${probeResults.qbittorrent.msg}` }}
+            </span>
+          </div>
+          <button class="btn-sm" :disabled="probingKey === 'qbittorrent'" @click="testQb">
+            {{ probingKey === 'qbittorrent' ? '测试中...' : '⚡ 测试 qB 连通' }}
+          </button>
+        </div>
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px;">
           <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted);">
             <span>WebUI 地址</span>

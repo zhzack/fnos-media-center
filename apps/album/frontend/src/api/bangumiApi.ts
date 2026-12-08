@@ -56,6 +56,9 @@ export const bangumiApi = {
       `/api/v1/bangumi/calendar?refresh=${refresh}`
     ),
 
+  searchCatalog: (q: string, limit: number = 20) =>
+    apiRequest<{ items: any[] }>(`/api/v1/bangumi/search?q=${encodeURIComponent(q)}&limit=${limit}`),
+
   getRules: (enabledOnly: boolean = false) =>
     apiRequest<{ items: BangumiRule[] }>(`/api/v1/bangumi/rules?enabled_only=${enabledOnly}`),
 
@@ -78,7 +81,7 @@ export const bangumiApi = {
   quickSubscribe: (payload: {
     title: string;
     official_title?: string;
-    source?: 'mikan' | 'nyaa' | 'dmhy';
+    source?: 'mikan' | 'acgnx' | 'nyaa' | 'sukebei' | 'dmhy';
     season?: number;
     group_name?: string;
     resolution?: string;
@@ -105,9 +108,9 @@ export const bangumiApi = {
     return apiRequest<{ items: BangumiItem[] }>(`/api/v1/bangumi/items${qs.toString() ? `?${qs}` : ''}`);
   },
 
-  retryItem: (itemId: string) =>
-    postJson<{ ok: boolean; item_id: string; gid: string }>(
-      `/api/v1/bangumi/items/${encodeURIComponent(itemId)}/retry`,
+  retryItem: (itemId: string, switchSource: boolean = false) =>
+    postJson<{ ok: boolean; item_id: string; gid: string; source?: string; raw_title?: string }>(
+      `/api/v1/bangumi/items/${encodeURIComponent(itemId)}/retry${switchSource ? '?switch_source=true' : ''}`,
       {}
     ),
 

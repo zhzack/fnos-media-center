@@ -68,6 +68,9 @@ watch(subTab, syncHubHash);
 const paths = ref<any[]>([]);
 const selectedDir = ref(localStorage.getItem('media_hub_selected_dir') || '');
 const globalSpeed = ref('0 B/s');
+const qbConnected = ref(false);
+const qbSpeed = ref('0 B/s');
+const qbTasks = ref<any[]>([]);
 const activeTasks = ref<any[]>([]);
 const waitingTasks = ref<any[]>([]);
 const stoppedTasks = ref<any[]>([]);
@@ -98,9 +101,10 @@ watch(
 
 async function loadInit() {
   try {
-    const [pRes, tRes, oRes] = await Promise.all([
+    const [pRes, tRes, qbRes, oRes] = await Promise.all([
       api.hubPaths(),
       api.hubTasks(),
+      api.hubQbTasks().catch(() => null),
       api.hubOrganizeTasks(),
     ]);
     paths.value = pRes.paths || [];
@@ -109,6 +113,7 @@ async function loadInit() {
       selectedDir.value = list[0].path || '';
     }
     applyAria2State(tRes);
+    applyQbState(qbRes);
     applyOrganizeState(oRes);
   } catch {}
 }
@@ -121,6 +126,13 @@ function applyAria2State(tRes: any) {
   stoppedTasks.value = tRes.stopped || [];
 }
 
+function applyQbState(qbRes: any) {
+  if (!qbRes) return;
+  qbConnected.value = Boolean(qbRes.connected);
+  qbSpeed.value = qbRes.global_speed || '0 B/s';
+  qbTasks.value = qbRes.tasks || [];
+}
+
 function applyOrganizeState(oRes: any) {
   if (!oRes) return;
   orgActiveTask.value = oRes.active_task || null;
@@ -129,8 +141,13 @@ function applyOrganizeState(oRes: any) {
 
 async function refreshTasks() {
   try {
-    const [tRes, oRes] = await Promise.all([api.hubTasks(), api.hubOrganizeTasks()]);
+    const [tRes, qbRes, oRes] = await Promise.all([
+      api.hubTasks(),
+      api.hubQbTasks().catch(() => null),
+      api.hubOrganizeTasks(),
+    ]);
     applyAria2State(tRes);
+    applyQbState(qbRes);
     applyOrganizeState(oRes);
   } catch {}
 }
@@ -174,6 +191,7 @@ onUnmounted(() => {
       domain="acquire"
     >
       <template #actions>
+        <span v-if="qbConnected" class="tag" style="color: var(--success);" title="qBittorrent 实时下行">🌀 {{ qbSpeed }}</span>
         <span class="tag art" title="Aria2 实时下行速度">⚡ {{ globalSpeed }}</span>
       </template>
     </PageHeader>
@@ -189,7 +207,9 @@ onUnmounted(() => {
         </button>
         <button class="btn-sm" :class="{ active: subTab === 'tasks' }" @click="subTab = 'tasks'">
           ⬇️ 下载任务
-          <span v-if="activeTasks.length" class="nav-badge">{{ activeTasks.length }}</span>
+          <span v-if="activeTasks.length + qbTasks.filter((t) => t.status === 'active').length > 0" class="nav-badge">
+            {{ activeTasks.length + qbTasks.filter((t) => t.status === 'active').length }}
+          </span>
         </button>
         <button v-if="!appSettings.hide_jav" class="btn-sm" :class="{ active: subTab === 'sniffer' }" @click="subTab = 'sniffer'">
           ✂️ 番号嗅探
@@ -233,6 +253,9 @@ onUnmounted(() => {
       :active="activeTasks"
       :waiting="waitingTasks"
       :stopped="stoppedTasks"
+      :qb-connected="qbConnected"
+      :qb-speed="qbSpeed"
+      :qb-tasks="qbTasks"
       @refresh="refreshTasks"
     />
 

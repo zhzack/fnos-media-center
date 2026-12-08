@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { bangumiApi } from '../../api/bangumiApi';
 import { useToast } from '../../composables/useToast';
+import BangumiAllEraSearchModal from './BangumiAllEraSearchModal.vue';
 import type {
   BangumiCalendarDay,
   BangumiCalendarShow,
@@ -86,9 +87,10 @@ const configForm = ref<BangumiConfig>({
 });
 const savingConfig = ref(false);
 
-// 快速订阅状态
+// 快速订阅与全年代搜番
+const showAllEraModal = ref(false);
 const quickSubBusy = ref('');
-const quickSubSource = ref<'mikan' | 'nyaa' | 'dmhy'>('mikan');
+const quickSubSource = ref<'mikan' | 'acgnx' | 'nyaa' | 'dmhy'>('acgnx');
 
 const WEEKDAY_LABELS: Record<number, string> = {
   0: '未定',
@@ -421,14 +423,19 @@ async function handleSaveConfig() {
   }
 }
 
-async function handleRetryItem(it: BangumiItem) {
+async function handleRetryItem(it: BangumiItem, switchSource = false) {
   try {
-    await bangumiApi.retryItem(it.item_id);
-    showToast(`已重新推送下载：${it.raw_title}`, 'ok');
+    const res = await bangumiApi.retryItem(it.item_id, switchSource);
+    showToast(
+      switchSource
+        ? `🔀 已切换备选源 (${(res.source || '').toUpperCase()}) 推送：${res.raw_title || it.raw_title}`
+        : `已重新推送下载：${it.raw_title}`,
+      'ok'
+    );
     await loadAll();
     emit('refresh-tasks');
   } catch (err: any) {
-    showToast('重试失败: ' + err.message, 'error');
+    showToast((switchSource ? '换源重试失败: ' : '重试失败: ') + err.message, 'error');
   }
 }
 
@@ -500,6 +507,7 @@ onMounted(() => {
         <button class="btn-sm" :disabled="syncing" @click="handleSyncArchive">
           {{ syncing ? '⏳ 归档中...' : '📦 整理已完成入库' }}
         </button>
+        <button class="btn-sm" @click="showAllEraModal = true">🔎 搜全年代番剧</button>
         <button class="btn-sm" @click="openAddFeed">+ 添加 RSS 订阅</button>
         <button class="btn-sm" @click="openCreateRule">+ 手动建规则</button>
         <button class="btn-sm" @click="showConfigModal = true">⚙️ 追番设置</button>
@@ -595,7 +603,8 @@ onMounted(() => {
           <label style="font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 4px;">
             一键追番源:
             <select v-model="quickSubSource" style="padding: 3px 6px;">
-              <option value="mikan">🍊 Mikan 蜜柑计划 (推荐)</option>
+              <option value="acgnx">🐉 末日动漫 ACGNX (全年代优选)</option>
+              <option value="mikan">🍊 Mikan 蜜柑计划</option>
               <option value="nyaa">🐱 Nyaa Anime</option>
               <option value="dmhy">🍥 动漫花园 DMHY</option>
             </select>
@@ -711,7 +720,15 @@ onMounted(() => {
           <div v-if="it.error_msg" style="font-size: 11.5px; color: var(--danger);">⚠️ {{ it.error_msg }}</div>
         </div>
         <div style="display: flex; gap: 6px; align-items: center;">
-          <button v-if="it.status === 'error'" class="btn-sm primary" @click="handleRetryItem(it)">🔄 重试推送</button>
+          <button v-if="it.status === 'error'" class="btn-sm primary" @click="handleRetryItem(it, false)">🔄 重试推送</button>
+          <button
+            v-if="(it.status === 'error' || it.status === 'downloading') && it.episode !== null"
+            class="btn-sm"
+            title="从 ACGNX / Nyaa / Mikan / DMHY 自动切换其他字幕组重下本集"
+            @click="handleRetryItem(it, true)"
+          >
+            🔀 换源重试
+          </button>
           <button v-if="it.status === 'downloading' || it.status === 'completed' || it.status === 'error'" class="btn-sm" @click="handleArchiveItem(it)">
             📦 手动归档
           </button>
@@ -926,53 +943,23 @@ onMounted(() => {
         </div>
       </div>
     </div>
+    <BangumiAllEraSearchModal
+      :visible="showAllEraModal"
+      @close="showAllEraModal = false"
+      @subscribed="loadAll(); emit('refresh-tasks')"
+    />
   </div>
 </template>
 
 <style scoped>
-.ab-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
+.ab-wrap { display: flex; flex-direction: column; gap: 14px; }
 .ab-banner {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
-  padding: 14px 16px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  flex-wrap: wrap;
+  background: var(--bg-surface); border: 1px solid var(--border-default); border-radius: var(--radius-lg);
+  padding: 14px 16px; display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
 }
-
-.ab-banner-left {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.ab-stats-row {
-  display: flex;
-  gap: 14px;
-  flex-wrap: wrap;
-  font-size: 12.5px;
-  color: var(--ui-text-soft);
-}
-
-.ab-banner-actions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.ab-subtabs {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
+.ab-banner-left { display: flex; flex-direction: column; gap: 8px; }
+.ab-stats-row { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--ui-text-soft); }
+.ab-banner-actions, .ab-subtabs { display: flex; gap: 8px; flex-wrap: wrap; }
 
 .ab-empty-box {
   text-align: center;
