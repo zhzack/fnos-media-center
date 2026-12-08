@@ -18,8 +18,15 @@
 from __future__ import annotations
 
 import ast
+import posixpath
+import re
 import sys
 from pathlib import Path
+
+_FE_IMPORT_RE = re.compile(
+    r"""(?:^\s*import\b[^;\n]*?\bfrom\s*|^\s*export\b[^;\n]*?\bfrom\s*|^\s*import\s*|\bimport\(\s*)['"]([^'"]+)['"]""",
+    re.MULTILINE,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DOMAIN_PACKAGES = ("photo", "cinema", "bangumi", "acquire", "recon")
@@ -134,6 +141,49 @@ def check(root: Path = REPO_ROOT) -> list[str]:
                             f"{rel}:{node.lineno} 子包内禁止裸 except Exception: pass，请记录日志并处理或抛出"
                         )
 
+    problems.extend(_check_frontend_boundaries(root))
+    return problems
+
+
+def _resolve_fe_spec(spec: str, rel_dir: str) -> str | None:
+    if spec.startswith("@/"):
+        return posixpath.normpath(spec[2:])
+    if spec.startswith(("./", "../")):
+        joined = f"{rel_dir}/{spec}" if rel_dir else spec
+        return posixpath.normpath(joined)
+    return None
+
+
+def _check_frontend_boundaries(root: Path) -> list[str]:
+    problems: list[str] = []
+    fe_src = root / "apps" / "album" / "frontend" / "src"
+    if not fe_src.is_dir():
+        return problems
+    for folder in ("domains", "design"):
+        base = fe_src / folder
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*")):
+            if not path.is_file() or path.suffix not in {".ts", ".tsx", ".vue"}:
+                continue
+            rel = path.relative_to(root).as_posix()
+            rel_src = path.relative_to(fe_src).as_posix()
+            rel_dir = posixpath.dirname(rel_src)
+            src_parts = rel_src.split("/")
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            for m in _FE_IMPORT_RE.finditer(text):
+                resolved = _resolve_fe_spec(m.group(1), rel_dir)
+                if not resolved:
+                    continue
+                lineno = text.count("\n", 0, m.start()) + 1
+                t_parts = resolved.split("/")
+                if t_parts[0] != "domains" or len(t_parts) < 2:
+                    continue
+                target_domain = t_parts[1]
+                if folder == "design":
+                    problems.append(f"{rel}:{lineno} design 层禁止导入业务域 {resolved!r}")
+                elif folder == "domains" and len(src_parts) >= 2 and target_domain != src_parts[1]:
+                    problems.append(f"{rel}:{lineno} 前端域 {src_parts[1]} 禁止跨界导入域 {target_domain} ({resolved!r})")
     return problems
 
 

@@ -95,3 +95,34 @@ def test_module_boundary_gate_blocks_illegal_imports_and_bare_except(tmp_path: P
     assert any("photo/bad.py:2" in p for p in problems)
     assert any("photo/bad.py:6" in p for p in problems)
     assert not any("photo/good.py" in p for p in problems)
+
+
+def test_frontend_boundary_gate_blocks_cross_domain_and_design_to_domain_imports(tmp_path: Path) -> None:
+    boundary_gate = _load("check_module_boundaries_fe_tmp", "scripts/check_module_boundaries.py")
+    fe_src = tmp_path / "apps" / "album" / "frontend" / "src"
+    (fe_src / "domains" / "cinema" / "composables").mkdir(parents=True)
+    (fe_src / "domains" / "photo").mkdir(parents=True)
+    (fe_src / "design" / "patterns").mkdir(parents=True)
+
+    (fe_src / "domains" / "cinema" / "composables" / "good.ts").write_text(
+        "import PageHeader from '@/design/patterns/PageHeader.vue';\n"
+        "import { foo } from './other';\n",
+        encoding="utf-8",
+    )
+    (fe_src / "domains" / "cinema" / "composables" / "bad.ts").write_text(
+        "import { p } from '@/domains/photo/store';\n"
+        "import { q } from '../../photo/api';\n",
+        encoding="utf-8",
+    )
+    (fe_src / "design" / "patterns" / "BadCard.vue").write_text(
+        "<script setup lang=\"ts\">\n"
+        "import { x } from '../../domains/cinema/composables/good';\n"
+        "</script>\n",
+        encoding="utf-8",
+    )
+
+    problems = boundary_gate.check(tmp_path)
+    assert any("domains/cinema/composables/bad.ts:1" in p for p in problems)
+    assert any("domains/cinema/composables/bad.ts:2" in p for p in problems)
+    assert any("design/patterns/BadCard.vue:2" in p for p in problems)
+    assert not any("domains/cinema/composables/good.ts" in p for p in problems)
