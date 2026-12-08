@@ -343,12 +343,12 @@ def build_payload_archive(
     buf = io.BytesIO()
     members: list[str] = []
     pkg_root = packages_root()
+    now = int(time.time())
 
     def add_entry(arcname: str, data: bytes) -> None:
         assert "\\" not in arcname, f"归档路径含反斜杠：{arcname}"
         info = tarfile.TarInfo(name=arcname)
-        info.size = len(data)
-        info.mode = 0o664
+        info.size, info.mode, info.mtime = len(data), 0o664, now
         tf.addfile(info, io.BytesIO(data))
         members.append(arcname)
 
@@ -392,8 +392,7 @@ def upload(keep: list[Path], mods: list[Path]) -> None:
         f"set -e; umask 0022; "
         f"mkdir -p {REMOTE_APP}/server {REMOTE_STATIC}/assets; "
         f"tar -xzf /tmp/_spatial_album_payload.tar.gz -C {REMOTE_APP}/server; "
-        f"rm -f /tmp/_spatial_album_payload.tar.gz; "
-        f"echo uploaded"
+        f"rm -f /tmp/_spatial_album_payload.tar.gz; find {REMOTE_APP}/server -type d -name __pycache__ -exec rm -rf {{}} +; echo uploaded"
     )
 
 
@@ -465,7 +464,7 @@ def verify_remote_import() -> None:
         f"cd {REMOTE_APP}/server && "
         f"PYTHONPATH=. SPATIAL_ALBUM_DATA_DIR=$(mktemp -d) timeout 60 {py} "
         f"-c 'import compileall, sys; "
-        f"sys.exit(0 if compileall.compile_dir(\"spatial_album\", quiet=1) else 1)' && "
+        f"sys.exit(0 if compileall.compile_dir(\"spatial_album\", quiet=1, force=True) else 1)' && "
         f"PYTHONPATH=. SPATIAL_ALBUM_DATA_DIR=$(mktemp -d) timeout 60 {py} "
         f"-c 'import spatial_album.app'"
     )

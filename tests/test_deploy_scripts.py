@@ -161,6 +161,7 @@ def test_build_payload_archive_preserves_nested_paths_and_lf(deploy, tmp_path, m
         assert b"\r\n" not in c_data and b"cinema" in c_data
         assert b"\r\n" not in p_data and b"photo" in p_data
         assert b"\r\n" not in m_data
+        assert all(member.mtime > 0 for member in tf.getmembers())
 
 
 def test_local_shared_packages_discovers_packages_recursively(deploy, tmp_path, monkeypatch):
