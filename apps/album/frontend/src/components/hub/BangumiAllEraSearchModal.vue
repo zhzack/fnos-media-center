@@ -11,6 +11,9 @@ defineProps<{
 const emit = defineEmits<{
   (e: 'close'): void;
   (e: 'subscribed'): void;
+  (e: 'watch-online', payload: { title: string; originalTitle: string; poster: string }): void;
+  (e: 'watch-local', movieId: number): void;
+  (e: 'open-detail', show: any): void;
 }>();
 
 const { showToast } = useToast();
@@ -114,9 +117,9 @@ async function handleSubscribe(show: any) {
           输入任意老番、完结番或剧场版名称并点击搜索，即可绑定 ACGNX / Nyaa / Mikan 自动追番与补齐缺失集。
         </div>
         <div v-for="show in items" :key="show.bangumi_id || show.title" class="bae-row">
-          <img v-if="show.poster_url" :src="show.poster_url" class="bae-poster" loading="lazy" />
-          <div v-else class="bae-poster bae-ph">🌸</div>
-          <div class="bae-info">
+          <img v-if="show.poster_url" :src="show.poster_url" class="bae-poster" style="cursor: pointer;" loading="lazy" @click="emit('open-detail', show)" />
+          <div v-else class="bae-poster bae-ph" style="cursor: pointer;" @click="emit('open-detail', show)">🌸</div>
+          <div class="bae-info" style="cursor: pointer;" @click="emit('open-detail', show)">
             <div class="bae-title">{{ show.title }}</div>
             <div class="bae-meta">
               <span v-if="show.year" class="tag">📅 {{ show.year }}</span>
@@ -126,20 +129,36 @@ async function handleSubscribe(show: any) {
             </div>
             <p v-if="show.summary" class="bae-sum">{{ show.summary }}</p>
           </div>
-          <button
-            class="btn-sm"
-            :class="show.subscribed ? '' : 'primary'"
-            :disabled="show.subscribed || busyId === (show.bangumi_id || show.title)"
-            @click="handleSubscribe(show)"
-          >
-            {{
-              show.subscribed
-                ? '✅ 已在追番'
-                : busyId === (show.bangumi_id || show.title)
-                  ? '⏳ 订阅中...'
-                  : '+ 立即订阅'
-            }}
-          </button>
+          <div style="display: flex; flex-direction: column; gap: 5px; flex-shrink: 0;">
+            <button
+              v-if="show.in_library && show.local_movie_id"
+              class="btn-sm primary"
+              @click="emit('watch-local', show.local_movie_id)"
+            >
+              ▶ 本地看
+            </button>
+            <button
+              class="btn-sm"
+              title="在线直链或磁力秒播观看"
+              @click="emit('watch-online', { title: show.title, originalTitle: show.original_title || '', poster: show.poster_url || '' })"
+            >
+              📺 在线看
+            </button>
+            <button
+              class="btn-sm"
+              :class="show.subscribed ? '' : 'primary'"
+              :disabled="show.subscribed || busyId === (show.bangumi_id || show.title)"
+              @click="handleSubscribe(show)"
+            >
+              {{
+                show.subscribed
+                  ? '✅ 已在追番'
+                  : busyId === (show.bangumi_id || show.title)
+                    ? '⏳ 订阅中...'
+                    : '+ 订阅下载'
+              }}
+            </button>
+          </div>
         </div>
       </div>
     </div>

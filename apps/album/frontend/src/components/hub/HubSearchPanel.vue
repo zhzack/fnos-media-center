@@ -647,6 +647,6 @@ function copySelectedMagnets() {
       @close="streamTarget = null"
       @saved-to-qb="emit('refresh-tasks')"
     />
-    <OnlineWatchModal :visible="showOnlineModal" :initial-query="query" @close="showOnlineModal = false" />
+    <OnlineWatchModal :visible="showOnlineModal" :initial-query="query" :save-dir="selectedDir" @close="showOnlineModal = false" @saved-to-qb="emit('refresh-tasks')" />
   </div>
 </template>

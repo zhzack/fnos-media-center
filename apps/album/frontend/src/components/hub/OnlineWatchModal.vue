@@ -1,312 +1,198 @@
 <script setup lang="ts">
-import Hls from 'hls.js';
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
-import { hubApi } from '../../api/hubApi';
-import { useToast } from '../../composables/useToast';
+import { computed, onUnmounted, watch } from 'vue';
+import { fmtWatchBytes, useOnlineWatch, type WatchMediaType } from './useOnlineWatch';
 
 const props = defineProps<{
   visible: boolean;
   initialQuery?: string;
+  originalTitle?: string;
+  year?: string;
+  mediaType?: WatchMediaType;
+  poster?: string;
+  saveDir?: string;
 }>();
 
 const emit = defineEmits<{
   (e: 'close'): void;
+  (e: 'saved-to-qb'): void;
 }>();
 
-const { showToast } = useToast();
+const mediaTypeRef = computed<WatchMediaType>(() => props.mediaType || 'anime');
+const origTitleRef = computed(() => props.originalTitle || '');
+const yearRef = computed(() => props.year || '');
+const posterRef = computed(() => props.poster || '');
+const saveDirRef = computed(() => props.saveDir || '');
 
-interface EpItem { index: number; title: string; url: string }
-interface RoadItem { name: string; episodes: EpItem[] }
+const ow = useOnlineWatch({
+  mediaType: mediaTypeRef,
+  originalTitle: origTitleRef,
+  year: yearRef,
+  poster: posterRef,
+  saveDir: saveDirRef,
+  onSavedToQb: () => emit('saved-to-qb'),
+});
 
-const query = ref('');
-const rules = ref<any[]>([]);
-const showRuleMgr = ref(false);
-const syncIndexUrl = ref('');
-const syncNamesText = ref('');
-const jsonImportText = ref('');
-const ruleBusy = ref(false);
+const {
+  engine, query, rules, showRuleMgr, syncIndexUrl, syncNamesText, jsonImportText, ruleBusy, enabledRuleCount,
+  kazumiSearching, kazumiResults, selectedShow, chaptersLoading, roads, activeRoadIdx, activeEp, currentEpisodes,
+  resolving, kazumiError, resolvedStream, fallbackPageUrl, useRemux, kazumiVideoRef,
+  torrSearching, torrResults, selectedTorrent, torrPreparing, torrError, torrHash, torrStat,
+  torrActivePeers, torrTotalPeers, torrSpeed, torrLoaded, torrTotal, torrVideoFiles, torrFileIdx,
+  torrMode, torrAutoDrop, pushingQb, torrStreamSrc,
+} = ow;
 
-const searching = ref(false);
-const searchResults = ref<any[]>([]);
-const ruleStats = ref<any[]>([]);
-const selectedSource = ref<any | null>(null);
-const chaptersLoading = ref(false);
-const roads = ref<RoadItem[]>([]);
-const activeRoadIdx = ref(0);
-const activeEp = ref<EpItem | null>(null);
-
-const resolving = ref(false);
-const streamError = ref('');
-const resolvedStream = ref<{ stream_url: string; stream_type: string; referer: string; user_agent: string; page_url: string } | null>(null);
-const fallbackPageUrl = ref('');
-const useRemux = ref(false);
-const videoRef = ref<HTMLVideoElement | null>(null);
-let hlsInstance: Hls | null = null;
-
-const enabledRuleCount = computed(() => rules.value.filter((r) => r.enabled).length);
-const currentEpisodes = computed(() => roads.value[activeRoadIdx.value]?.episodes || []);
-
-function destroyHls() {
-  if (hlsInstance) {
-    hlsInstance.destroy();
-    hlsInstance = null;
-  }
-}
-
-async function loadRules() {
-  try {
-    const res = await hubApi.hubOnlineRules();
-    rules.value = res.rules || [];
-  } catch (err: any) {
-    showToast('读取 Kazumi 规则失败: ' + err.message, 'error');
-  }
-}
-
-async function handleImportJson() {
-  const txt = jsonImportText.value.trim();
-  if (!txt) return showToast('请先粘贴 Kazumi 规则 JSON 内容', 'warn');
-  ruleBusy.value = true;
-  try {
-    const res = await hubApi.hubOnlineImportRules(txt);
-    showToast(`✅ 已导入在线规则：新增 ${res.added} 条，更新 ${res.updated} 条`, 'ok');
-    jsonImportText.value = '';
-    await loadRules();
-  } catch (err: any) {
-    showToast('导入失败: ' + err.message, 'error');
-  } finally {
-    ruleBusy.value = false;
-  }
-}
-
-async function handleSyncIndex() {
-  const u = syncIndexUrl.value.trim();
-  if (!u) return showToast('请先填入规则仓库 index.json 链接', 'warn');
-  const names = syncNamesText.value
-    .split(/[,，\s]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  ruleBusy.value = true;
-  try {
-    const res = await hubApi.hubOnlineSyncRules({
-      index_url: u,
-      names: names.length ? names : undefined,
-      limit: 8,
-    });
-    showToast(`✅ 已同步 ${res.synced_names?.length || 0} 条规则: ${(res.synced_names || []).join(', ')}`, 'ok', 4200);
-    await loadRules();
-    showRuleMgr.value = false;
-    if (query.value.trim()) void handleSearch();
-  } catch (err: any) {
-    showToast('同步规则失败: ' + err.message, 'error');
-  } finally {
-    ruleBusy.value = false;
-  }
-}
-
-async function handleToggleRule(r: any) {
-  try {
-    await hubApi.hubOnlineToggleRule(r.name, !r.enabled);
-    await loadRules();
-  } catch {}
-}
-
-async function handleDeleteRule(r: any) {
-  try {
-    await hubApi.hubOnlineDeleteRule(r.name);
-    await loadRules();
-  } catch {}
-}
-
-async function handleSearch() {
-  const q = query.value.trim();
-  if (!q) return showToast('请输入番剧名称', 'warn');
-  if (!enabledRuleCount.value) {
-    showRuleMgr.value = true;
-    return showToast('暂无已启用的 Kazumi 在线规则，请先导入或同步规则', 'warn');
-  }
-  searching.value = true;
-  searchResults.value = [];
-  selectedSource.value = null;
-  roads.value = [];
-  activeEp.value = null;
-  resolvedStream.value = null;
-  destroyHls();
-  try {
-    const res = await hubApi.hubOnlineSearch(q);
-    searchResults.value = res.items || [];
-    ruleStats.value = res.rule_stats || [];
-    if (!searchResults.value.length) showToast('未在当前在线规则站找到相关番剧', 'info');
-  } catch (err: any) {
-    showToast('在线检索失败: ' + err.message, 'error');
-  } finally {
-    searching.value = false;
-  }
-}
-
-async function selectShow(item: any) {
-  selectedSource.value = item;
-  chaptersLoading.value = true;
-  roads.value = [];
-  activeRoadIdx.value = 0;
-  activeEp.value = null;
-  resolvedStream.value = null;
-  streamError.value = '';
-  destroyHls();
-  try {
-    const res = await hubApi.hubOnlineChapters(item.rule_name, item.source_url);
-    roads.value = res.roads || [];
-    if (roads.value.length && roads.value[0].episodes?.length) {
-      await playEpisode(roads.value[0].episodes[0]);
-    } else {
-      streamError.value = '该条目未解析出分集列表，可尝试切换其他规则源';
-    }
-  } catch (err: any) {
-    streamError.value = '获取分集目录失败: ' + err.message;
-  } finally {
-    chaptersLoading.value = false;
-  }
-}
-
-async function attachMediaToVideo() {
-  destroyHls();
-  await nextTick();
-  const video = videoRef.value;
-  const info = resolvedStream.value;
-  if (!video || !info) return;
-
-  const proxiedUrl = hubApi.resolveOnlineProxyUrl({
-    url: info.stream_url,
-    referer: info.referer,
-    ua: info.user_agent,
-    remux: useRemux.value,
-  });
-
-  if (!useRemux.value && info.stream_type === 'hls' && Hls.isSupported()) {
-    hlsInstance = new Hls({ enableWorker: true, lowLatencyMode: false });
-    hlsInstance.loadSource(proxiedUrl);
-    hlsInstance.attachMedia(video);
-    hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {
-      void video.play().catch(() => {});
-    });
-    hlsInstance.on(Hls.Events.ERROR, (_evt, data) => {
-      if (data.fatal) {
-        if (!useRemux.value) {
-          useRemux.value = true;
-          showToast('HLS 分片直连异常，已尝试切换 FFmpeg 兼容流', 'info', 3500);
-          void attachMediaToVideo();
-        } else {
-          streamError.value = `流播放失败 (${data.details})`;
-        }
-      }
-    });
-  } else {
-    video.src = proxiedUrl;
-    void video.play().catch(() => {});
-  }
-}
-
-async function playEpisode(ep: EpItem) {
-  if (!selectedSource.value) return;
-  activeEp.value = ep;
-  resolving.value = true;
-  streamError.value = '';
-  resolvedStream.value = null;
-  fallbackPageUrl.value = ep.url.startsWith('http') ? ep.url : '';
-  useRemux.value = false;
-  destroyHls();
-  try {
-    const res = await hubApi.hubOnlineResolve(selectedSource.value.rule_name, ep.url);
-    if (res.page_url) fallbackPageUrl.value = res.page_url;
-    if (!res.success || !res.stream_url) {
-      streamError.value = res.error || '未能解析出可播放流地址';
-      return;
-    }
-    resolvedStream.value = {
-      stream_url: res.stream_url,
-      stream_type: res.stream_type || 'hls',
-      referer: res.referer || '',
-      user_agent: res.user_agent || '',
-      page_url: res.page_url || '',
-    };
-    await attachMediaToVideo();
-  } catch (err: any) {
-    streamError.value = '解析播放流失败: ' + err.message;
-  } finally {
-    resolving.value = false;
-  }
-}
-
-function toggleRemux() {
-  useRemux.value = !useRemux.value;
-  if (resolvedStream.value) void attachMediaToVideo();
-}
+const isSearching = computed(() => kazumiSearching.value || torrSearching.value);
+const modalTitle = computed(() =>
+  mediaTypeRef.value === 'anime' ? '📺 在线追番观看（直链 + 磁力秒播双引擎）' : '🎬 在线影院秒播（TorrServer 边下边播）'
+);
 
 function closeModal() {
-  destroyHls();
+  ow.cleanup();
   emit('close');
 }
 
 watch(
-  () => [props.visible, props.initialQuery] as const,
-  async ([vis, initQ]) => {
+  () => [props.visible, props.initialQuery, props.mediaType] as const,
+  async ([vis, initQ, mType]) => {
     if (!vis) {
-      destroyHls();
+      ow.cleanup();
       return;
     }
     query.value = (initQ || '').trim();
-    await loadRules();
-    if (!rules.value.length) {
-      showRuleMgr.value = true;
-    } else if (query.value) {
-      showRuleMgr.value = false;
-      void handleSearch();
-    }
+    engine.value = mType === 'movie' || mType === 'tv' ? 'torrent' : 'kazumi';
+    if (mType !== 'movie' && mType !== 'tv') await ow.loadRules();
+    showRuleMgr.value = false;
+    if (query.value) void ow.handleUnifiedSearch(true);
   },
   { immediate: true }
 );
 
-onUnmounted(destroyHls);
+onUnmounted(ow.cleanup);
 </script>
 
 <template>
   <div v-if="visible" class="modal-backdrop" @click.self="closeModal">
     <div class="modal-box ow-modal">
       <div class="modal-header">
-        <span>📺 在线规则追番直看 (Kazumi M3U8)</span>
+        <span>{{ modalTitle }}</span>
         <button class="modal-close" @click="closeModal">✕</button>
       </div>
 
       <div class="ow-searchbar">
-        <input v-model="query" type="text" placeholder="输入番剧名搜索在线播放线路..." style="flex: 1; min-width: 200px;" @keyup.enter="handleSearch" />
-        <button class="primary btn-sm" :disabled="searching" @click="handleSearch">{{ searching ? '⏳ 检索中...' : '🔍 在线搜番' }}</button>
-        <button class="btn-sm" @click="showRuleMgr = !showRuleMgr">⚙️ 规则管理 ({{ enabledRuleCount }}/{{ rules.length }})</button>
+        <input v-model="query" type="text" placeholder="输入片名或番剧名搜索在线源..." style="flex: 1; min-width: 180px;" @keyup.enter="ow.handleUnifiedSearch(true)" />
+        <button v-if="origTitleRef && origTitleRef !== query" class="btn-sm" title="使用原名重新搜索" @click="query = origTitleRef; ow.handleUnifiedSearch(true)">🔤 原名搜</button>
+        <button class="primary btn-sm" :disabled="isSearching" @click="ow.handleUnifiedSearch(true)">{{ isSearching ? '⏳ 检索中...' : '🔍 搜在线源' }}</button>
+        <button v-if="mediaTypeRef === 'anime'" class="btn-sm" @click="showRuleMgr = !showRuleMgr">⚙️ 直链规则 ({{ enabledRuleCount }})</button>
       </div>
 
-      <div v-if="showRuleMgr" class="ow-rule-box">
-        <div class="meta">粘贴 Kazumi 规则仓库 <code>index.json</code> URL 同步多站规则，或直接粘贴单条/批量 Kazumi JSON：</div>
+      <!-- 双引擎切换栏 -->
+      <div class="ow-tabs">
+        <button class="btn-sm" :class="{ primary: engine === 'torrent' }" @click="ow.switchEngine('torrent')">
+          ⚡ 磁力秒播 · TorrServer ({{ torrResults.length }})
+        </button>
+        <button v-if="mediaTypeRef === 'anime'" class="btn-sm" :class="{ primary: engine === 'kazumi' }" @click="ow.switchEngine('kazumi')">
+          📺 番剧直链 · Kazumi ({{ kazumiResults.length }})
+        </button>
+        <span class="meta" style="font-size: 11.5px; margin-left: auto;">
+          {{ engine === 'torrent' ? '全片库高清原画 · 边看边支持转存 qB 永久下载' : '免等待极速 MP4/M3U8 直链 · 失败可秒切磁力' }}
+        </span>
+      </div>
+
+      <div v-if="showRuleMgr && mediaTypeRef === 'anime'" class="ow-rule-box">
+        <div class="meta">同步 Kazumi 规则仓库 <code>index.json</code> 或粘贴规则 JSON（建议仅启用 API 直链规则）：</div>
         <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-          <input v-model="syncIndexUrl" type="text" placeholder="规则仓库 index.json 地址 (https://.../index.json)" style="flex: 2; min-width: 240px;" />
-          <input v-model="syncNamesText" type="text" placeholder="可选：仅同步指定规则名，逗号分隔" style="flex: 1; min-width: 160px;" />
-          <button class="btn-sm primary" :disabled="ruleBusy" @click="handleSyncIndex">{{ ruleBusy ? '同步中...' : '🔄 从仓库同步' }}</button>
+          <input v-model="syncIndexUrl" type="text" placeholder="https://.../index.json" style="flex: 2; min-width: 220px;" />
+          <input v-model="syncNamesText" type="text" placeholder="可选：规则名，逗号分隔" style="flex: 1; min-width: 140px;" />
+          <button class="btn-sm primary" :disabled="ruleBusy" @click="ow.handleSyncIndex">{{ ruleBusy ? '同步中...' : '🔄 同步' }}</button>
         </div>
         <div style="display: flex; gap: 6px; align-items: flex-start;">
-          <textarea v-model="jsonImportText" rows="2" placeholder='粘贴 Kazumi 规则 JSON（支持单个 {...} 或列表 [{...}]）' style="flex: 1;" />
-          <button class="btn-sm" :disabled="ruleBusy" @click="handleImportJson">📥 导入 JSON</button>
+          <textarea v-model="jsonImportText" rows="2" placeholder='粘贴 Kazumi 规则 JSON' style="flex: 1;" />
+          <button class="btn-sm" :disabled="ruleBusy" @click="ow.handleImportJson">📥 导入</button>
         </div>
         <div v-if="rules.length" style="display: flex; gap: 6px; flex-wrap: wrap;">
           <span v-for="r in rules" :key="r.name" class="tag" :style="r.enabled ? 'border-color: var(--brand); color: var(--brand);' : 'opacity: 0.55;'">
-            <span style="cursor: pointer;" @click="handleToggleRule(r)">{{ r.enabled ? '✓' : '○' }} {{ r.name }}</span>
-            <button style="background: none; border: none; color: inherit; cursor: pointer; padding: 0 0 0 4px;" @click="handleDeleteRule(r)">✕</button>
+            <span style="cursor: pointer;" @click="ow.handleToggleRule(r)">{{ r.enabled ? '✓' : '○' }} {{ r.name }}</span>
+            <button style="background: none; border: none; color: inherit; cursor: pointer; padding: 0 0 0 4px;" @click="ow.handleDeleteRule(r)">✕</button>
           </span>
         </div>
       </div>
 
-      <div class="ow-body">
+      <!-- 引擎 A：TorrServer 磁力秒播 -->
+      <div v-if="engine === 'torrent'" class="ow-body">
         <div class="ow-list-col">
-          <div class="meta" style="font-size: 11.5px;">检索结果 ({{ searchResults.length }})</div>
-          <div v-if="!searchResults.length" class="meta" style="padding: 12px 0;">{{ searching ? '⏳ 并发请求规则源...' : '输入番名检索或点规则源切换' }}</div>
-          <div v-for="(it, idx) in searchResults" :key="`${it.rule_name}_${idx}`" class="ow-res-item" :class="{ active: selectedSource === it }" @click="selectShow(it)">
-            <div style="font-size: 12.5px; font-weight: 600; color: var(--ui-text-bright);">{{ it.title }}</div>
+          <div class="meta" style="font-size: 11.5px;">可用高清磁力源 ({{ torrResults.length }})</div>
+          <div v-if="!torrResults.length" class="meta" style="padding: 12px 0;">
+            {{ torrSearching ? '⏳ 正在跨站检索健康种源...' : '暂无匹配磁力源，可尝试去掉年份或用原名搜索' }}
+          </div>
+          <div
+            v-for="(it, idx) in torrResults"
+            :key="`${it.hash || it.title}-${idx}`"
+            class="ow-res-item"
+            :class="{ active: selectedTorrent === it }"
+            @click="ow.selectTorrent(it)"
+          >
+            <div class="ow-item-title">
+              <span v-if="idx === 0" class="tag" style="background: rgba(16,185,129,0.22); color: #34d399; font-size: 10px; margin-right: 4px;">推荐</span>
+              {{ it.title }}
+            </div>
+            <div style="display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px;">
+              <span v-if="it.resolution && it.resolution !== 'Unknown'" class="tag art" style="font-size: 10px;">{{ it.resolution }}</span>
+              <span v-if="it.size" class="tag" style="font-size: 10px;">{{ it.size }}</span>
+              <span class="tag" style="font-size: 10px; color: #34d399;">🌱 {{ it.seeders || 0 }}</span>
+              <span v-if="it.source" class="tag" style="font-size: 10px;">{{ it.source }}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="ow-player-col">
+          <div class="ow-stage">
+            <div v-if="torrPreparing" class="meta">⏳ {{ torrStat || '正在连接 TorrServer 预缓冲片头...' }}</div>
+            <div v-else-if="torrError" class="ow-err">
+              <div style="color: var(--danger); font-weight: 600;">⚠️ {{ torrError }}</div>
+              <button v-if="selectedTorrent" class="btn-sm primary" @click="ow.selectTorrent(selectedTorrent)">🔄 重试连接</button>
+            </div>
+            <video v-else-if="torrStreamSrc" :key="torrStreamSrc" class="ow-video" :src="torrStreamSrc" controls autoplay playsinline @error="ow.handleTorrVideoError" />
+            <div v-else class="meta">👈 点击左侧任意磁力片源即可直接免下载在线观看</div>
+          </div>
+
+          <div v-if="torrHash" class="ow-torr-bar">
+            <div class="ow-torr-stats">
+              <span class="tag art">{{ torrStat || '流媒体就绪' }}</span>
+              <span class="tag">Peers: {{ torrActivePeers }}/{{ torrTotalPeers }}</span>
+              <span class="tag" style="color: #34d399;">⬇️ {{ fmtWatchBytes(torrSpeed) }}/s</span>
+              <span v-if="torrTotal > 0" class="tag">缓存 {{ fmtWatchBytes(torrLoaded) }} / {{ fmtWatchBytes(torrTotal) }}</span>
+            </div>
+            <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+              <button class="btn-sm" :class="{ primary: torrMode === 'direct' }" @click="torrMode = 'direct'">直连原画</button>
+              <button class="btn-sm" :class="{ primary: torrMode === 'remux' }" @click="torrMode = 'remux'">转封装</button>
+              <button class="btn-sm" :class="{ primary: torrMode === 'transcode' }" @click="torrMode = 'transcode'">兼容转码</button>
+              <button class="btn-sm primary" :disabled="pushingQb" @click="ow.saveTorrentToQb">
+                {{ pushingQb ? '⏳ 转存中...' : '📥 转存 qB 永久下载' }}
+              </button>
+              <label class="chk-lbl" style="font-size: 11px;"><input v-model="torrAutoDrop" type="checkbox" /> 关窗清缓存</label>
+            </div>
+          </div>
+
+          <div v-if="torrVideoFiles.length > 1" style="display: flex; flex-direction: column; gap: 5px;">
+            <div class="meta" style="font-size: 11.5px;">📂 种子内剧集/视频文件（点击切换播放，共 {{ torrVideoFiles.length }} 个）：</div>
+            <div class="ow-ep-grid">
+              <button v-for="f in torrVideoFiles" :key="f.id" class="btn-sm" :class="{ primary: torrFileIdx === f.id }" @click="ow.handleSelectTorrFile(f.id)">
+                {{ f.name }} ({{ fmtWatchBytes(f.length) }})
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 引擎 B：Kazumi 番剧直链 -->
+      <div v-else class="ow-body">
+        <div class="ow-list-col">
+          <div class="meta" style="font-size: 11.5px;">直链规则结果 ({{ kazumiResults.length }})</div>
+          <div v-if="!kazumiResults.length" class="meta" style="padding: 12px 0;">
+            {{ kazumiSearching ? '⏳ 检索直链规则中...' : '直链站暂未收录，请点击上方「⚡ 磁力秒播」观看' }}
+          </div>
+          <div v-for="(it, idx) in kazumiResults" :key="`${it.rule_name}_${idx}`" class="ow-res-item" :class="{ active: selectedShow === it }" @click="ow.selectShow(it)">
+            <div class="ow-item-title">{{ it.title }}</div>
             <div style="display: flex; gap: 4px; margin-top: 3px;">
               <span class="tag art" style="font-size: 10px;">{{ it.rule_name }}</span>
               <span class="tag" style="font-size: 10px;">{{ it.mode }}</span>
@@ -317,18 +203,21 @@ onUnmounted(destroyHls);
         <div class="ow-player-col">
           <div class="ow-stage">
             <div v-if="resolving || chaptersLoading" class="meta">⏳ {{ chaptersLoading ? '正在提取在线线路与分集...' : '正在解析视频流地址...' }}</div>
-            <div v-else-if="streamError" class="ow-err">
-              <div style="color: var(--danger); font-weight: 600;">⚠️ {{ streamError }}</div>
-              <a v-if="fallbackPageUrl" :href="fallbackPageUrl" target="_blank" rel="noopener" class="btn-sm primary" style="text-decoration: none;">🔗 打开原站播放页</a>
+            <div v-else-if="kazumiError" class="ow-err">
+              <div style="color: var(--danger); font-weight: 600;">⚠️ {{ kazumiError }}</div>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;">
+                <button v-if="torrResults.length" class="btn-sm primary" @click="ow.switchEngine('torrent')">⚡ 切换磁力秒播 ({{ torrResults.length }})</button>
+                <a v-if="fallbackPageUrl" :href="fallbackPageUrl" target="_blank" rel="noopener" class="btn-sm" style="text-decoration: none;">🔗 打开原站</a>
+              </div>
             </div>
-            <video v-else-if="resolvedStream" ref="videoRef" class="ow-video" controls autoplay playsinline />
-            <div v-else class="meta">👈 从左侧选择番剧条目即可直接在线选集播放</div>
+            <video v-else-if="resolvedStream" ref="kazumiVideoRef" class="ow-video" controls autoplay playsinline />
+            <div v-else class="meta">👈 从左侧选择番剧条目即可直链播放</div>
           </div>
 
           <div v-if="resolvedStream" style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
             <span class="meta" style="font-size: 11.5px;">当前：{{ activeEp?.title }} · {{ resolvedStream.stream_type.toUpperCase() }}</span>
             <div style="display: flex; gap: 6px;">
-              <button class="btn-sm" :class="{ primary: useRemux }" @click="toggleRemux">🛡️ FFmpeg 兼容流</button>
+              <button class="btn-sm" :class="{ primary: useRemux }" @click="ow.toggleRemux">🛡️ FFmpeg 兼容流</button>
               <a v-if="fallbackPageUrl" :href="fallbackPageUrl" target="_blank" rel="noopener" class="btn-sm" style="text-decoration: none;">🔗 原站</a>
             </div>
           </div>
@@ -340,7 +229,7 @@ onUnmounted(destroyHls);
               </button>
             </div>
             <div class="ow-ep-grid">
-              <button v-for="ep in currentEpisodes" :key="ep.index" class="btn-sm" :class="{ primary: activeEp?.url === ep.url }" @click="playEpisode(ep)">
+              <button v-for="ep in currentEpisodes" :key="ep.index" class="btn-sm" :class="{ primary: activeEp?.url === ep.url }" @click="ow.playEpisode(ep)">
                 {{ ep.title }}
               </button>
             </div>
@@ -352,17 +241,20 @@ onUnmounted(destroyHls);
 </template>
 
 <style scoped>
-.ow-modal { max-width: 1060px; width: 96vw; max-height: 90vh; display: flex; flex-direction: column; gap: 10px; }
-.ow-searchbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.ow-modal { max-width: 1100px; width: 96vw; max-height: 92vh; display: flex; flex-direction: column; gap: 10px; }
+.ow-searchbar, .ow-tabs { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .ow-rule-box { background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
-.ow-body { display: grid; grid-template-columns: 260px 1fr; gap: 12px; min-height: 360px; overflow: hidden; }
-.ow-list-col { border-right: 1px solid var(--border); padding-right: 8px; overflow-y: auto; max-height: 62vh; display: flex; flex-direction: column; gap: 6px; }
+.ow-body { display: grid; grid-template-columns: 280px 1fr; gap: 12px; min-height: 380px; overflow: hidden; }
+.ow-list-col { border-right: 1px solid var(--border); padding-right: 8px; overflow-y: auto; max-height: 64vh; display: flex; flex-direction: column; gap: 6px; }
 .ow-res-item { padding: 7px 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface2); cursor: pointer; }
 .ow-res-item.active, .ow-res-item:hover { border-color: var(--brand); }
-.ow-player-col { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 62vh; }
+.ow-item-title { font-size: 12px; font-weight: 600; color: var(--ui-text-bright); line-height: 1.35; word-break: break-word; }
+.ow-player-col { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 64vh; }
 .ow-stage { width: 100%; aspect-ratio: 16 / 9; min-height: 220px; background: #000; border-radius: 8px; display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 10px; }
 .ow-video { width: 100%; height: 100%; outline: none; background: #000; }
-.ow-err { display: flex; flex-direction: column; gap: 8px; align-items: center; text-align: center; }
-.ow-ep-grid { display: flex; flex-wrap: wrap; gap: 6px; max-height: 150px; overflow-y: auto; }
+.ow-err { display: flex; flex-direction: column; gap: 10px; align-items: center; text-align: center; }
+.ow-torr-bar { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 8px; background: var(--surface2); border: 1px solid var(--border); }
+.ow-torr-stats { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 11.5px; }
+.ow-ep-grid { display: flex; flex-wrap: wrap; gap: 6px; max-height: 140px; overflow-y: auto; }
 @media (max-width: 760px) { .ow-body { grid-template-columns: 1fr; } .ow-list-col { border-right: none; border-bottom: 1px solid var(--border); padding-bottom: 8px; max-height: 180px; } }
 </style>

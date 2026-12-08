@@ -59,6 +59,9 @@ export const bangumiApi = {
   searchCatalog: (q: string, limit: number = 20) =>
     apiRequest<{ items: any[] }>(`/api/v1/bangumi/search?q=${encodeURIComponent(q)}&limit=${limit}`),
 
+  getSubjectDetail: (bangumiId: string) =>
+    apiRequest<{ ok: boolean; subject: any }>(`/api/v1/bangumi/subject/${encodeURIComponent(bangumiId)}`),
+
   getRules: (enabledOnly: boolean = false) =>
     apiRequest<{ items: BangumiRule[] }>(`/api/v1/bangumi/rules?enabled_only=${enabledOnly}`),
 

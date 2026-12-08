@@ -4,6 +4,8 @@ import { api, movieApi } from '../../api/client';
 import { useToast } from '../../composables/useToast';
 import type { DiscoverItem, WatchlistItem } from '../../types';
 import { pickBestTorrent, rankTorrentResults } from './torrentSmartPick';
+import OnlineWatchModal from '../hub/OnlineWatchModal.vue';
+import TorrentStreamModal from '../hub/TorrentStreamModal.vue';
 
 const props = defineProps<{
   mode: 'discover' | 'watchlist';
@@ -33,6 +35,16 @@ const sourceLoading = ref(false);
 const sourceResults = ref<any[]>([]);
 const sourceDownloadDir = ref('');
 const hubPaths = ref<any[]>([]);
+const onlineWork = ref<{ title: string; original_title?: string; year?: string; poster_url?: string; media_type?: string } | null>(null);
+const streamTarget = ref<{ magnet: string; torrentUrl: string; title: string; poster: string } | null>(null);
+function openOnlineWork(w: { title: string; original_title?: string; year?: string; poster_url?: string; media_type?: string }) {
+  void loadHubPaths();
+  onlineWork.value = w;
+}
+function openStreamSource(item: any) {
+  if (!item?.magnet && !item?.torrent_url) return;
+  streamTarget.value = { magnet: item.magnet || '', torrentUrl: item.torrent_url || '', title: sourceTarget.value?.title || item.title || '', poster: sourceTarget.value?.poster_url || '' };
+}
 
 const kindTabs: Array<{ key: typeof discoverKind.value; label: string }> = [
   { key: 'trending', label: '🔥 本周热门' },
@@ -314,14 +326,8 @@ async function downloadChosenSource(item: any, client: 'aria2' | 'qb') {
                 ▶ 播放
               </button>
               <template v-else>
-                <button
-                  class="btn-sm primary"
-                  :disabled="autoPickingKey === `${item.title}:${item.year || ''}`"
-                  title="自动筛选高分中字健康片源并立即开始下载"
-                  @click="smartAutoDownload(item)"
-                >
-                  {{ autoPickingKey === `${item.title}:${item.year || ''}` ? '⏳ 寻源中' : '🎯 优下' }}
-                </button>
+                <button class="btn-sm primary" title="免下载在线秒播观看" @click="openOnlineWork(item)">▶ 在线</button>
+                <button class="btn-sm" :disabled="autoPickingKey === `${item.title}:${item.year || ''}`" title="自动筛选高分中字健康片源并立即开始下载" @click="smartAutoDownload(item)">{{ autoPickingKey === `${item.title}:${item.year || ''}` ? '...' : '⬇️' }}</button>
                 <button class="btn-sm" title="手动挑选磁力源" @click="openSourcePicker(item)">🔍</button>
               </template>
               <button
@@ -361,13 +367,8 @@ async function downloadChosenSource(item: any, client: 'aria2' | 'qb') {
             <div class="mdv-title" :title="w.title">{{ w.title }}</div>
             <div class="mdv-sub">{{ w.year || '未知年份' }}</div>
             <div class="mdv-actions">
-              <button
-                class="btn-sm primary"
-                :disabled="autoPickingKey === `${w.title}:${w.year || ''}`"
-                @click="smartAutoDownload(w)"
-              >
-                {{ autoPickingKey === `${w.title}:${w.year || ''}` ? '⏳ 寻源' : '🎯 一键下载' }}
-              </button>
+              <button class="btn-sm primary" title="免下载在线秒播观看" @click="openOnlineWork(w)">▶ 在线</button>
+              <button class="btn-sm" :disabled="autoPickingKey === `${w.title}:${w.year || ''}`" title="自动筛选健康片源下载" @click="smartAutoDownload(w)">{{ autoPickingKey === `${w.title}:${w.year || ''}` ? '...' : '⬇️' }}</button>
               <button class="btn-sm" title="手动挑源" @click="openSourcePicker(w)">🔍</button>
               <button class="btn-sm danger" title="移出想看清单" @click="toggleWatchlist(w)">✕</button>
             </div>
@@ -408,60 +409,49 @@ async function downloadChosenSource(item: any, client: 'aria2' | 'qb') {
               </div>
             </div>
             <div class="mdv-src-btns">
-              <button class="btn-sm primary" @click="downloadChosenSource(item, 'aria2')">Aria2</button>
+              <button v-if="item.magnet || item.torrent_url" class="btn-sm primary" @click="openStreamSource(item)">⚡ 在线播</button>
+              <button class="btn-sm" @click="downloadChosenSource(item, 'aria2')">Aria2</button>
               <button class="btn-sm" @click="downloadChosenSource(item, 'qb')">qB</button>
             </div>
           </div>
         </div>
       </div>
     </div>
+
+    <OnlineWatchModal
+      :visible="!!onlineWork"
+      :initial-query="onlineWork?.title || ''"
+      :original-title="onlineWork?.original_title || ''"
+      :year="onlineWork?.year || ''"
+      :poster="onlineWork?.poster_url || ''"
+      :media-type="discoverKind === 'anime' ? 'anime' : (onlineWork?.media_type === 'tv' ? 'tv' : 'movie')"
+      :save-dir="sourceDownloadDir"
+      @close="onlineWork = null"
+      @saved-to-qb="emit('download-started')"
+    />
+    <TorrentStreamModal
+      :visible="!!streamTarget"
+      :magnet="streamTarget?.magnet || ''"
+      :torrent-url="streamTarget?.torrentUrl || ''"
+      :title="streamTarget?.title || ''"
+      :poster="streamTarget?.poster || ''"
+      :save-dir="sourceDownloadDir"
+      :qb-category="sourceTarget?.media_type === 'tv' ? 'TV' : 'Movie'"
+      @close="streamTarget = null"
+      @saved-to-qb="emit('download-started')"
+    />
   </div>
 </template>
 
 <style scoped>
-.mdv-shell {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.mdv-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 12px 16px;
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-}
-
+.mdv-shell { display: flex; flex-direction: column; gap: 14px; }
+.mdv-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 16px; border-radius: var(--radius-md); background: var(--bg-surface); border: 1px solid var(--border-subtle); }
 .mdv-head-left { display: flex; align-items: center; gap: 12px; }
 .mdv-head-left h2 { margin: 0; font-size: 16px; }
 .mdv-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
-
-.mdv-tab {
-  padding: 6px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--border-default);
-  background: var(--bg-sunken);
-  color: var(--fg-default);
-  font-size: 12.5px;
-}
-
-.mdv-tab.active {
-  background: var(--brand-surface);
-  border-color: var(--brand);
-  color: var(--brand);
-  font-weight: 600;
-}
-
-.mdv-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
-  gap: 14px;
-}
+.mdv-tab { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border-default); background: var(--bg-sunken); color: var(--fg-default); font-size: 12.5px; }
+.mdv-tab.active { background: var(--brand-surface); border-color: var(--brand); color: var(--brand); font-weight: 600; }
+.mdv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 14px; }
 
 .mdv-card {
   display: flex;

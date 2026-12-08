@@ -5,6 +5,8 @@ import { useToast } from '../../composables/useToast';
 import type { ActorProfile, ActorRemoteWork, MovieItem } from '../../types';
 import { categoryLabel, withPosterBust } from './movieUtils';
 import { pickBestTorrent, rankTorrentResults } from './torrentSmartPick';
+import OnlineWatchModal from '../hub/OnlineWatchModal.vue';
+import TorrentStreamModal from '../hub/TorrentStreamModal.vue';
 
 const props = defineProps<{
   actorName: string;
@@ -55,6 +57,17 @@ const pushingIdx = ref<number | null>(null);
 const smartBusyId = ref<number | null>(null);
 const searchHistory = ref<any[]>([]);
 const watchlistIdSet = ref<Set<number>>(new Set());
+const onlineWork = ref<ActorRemoteWork | null>(null);
+const streamTarget = ref<{ magnet: string; torrentUrl: string; title: string; poster: string } | null>(null);
+
+function openOnlineWatch(work: ActorRemoteWork) {
+  void ensureHubPaths();
+  onlineWork.value = work;
+}
+function openTorrentStream(item: any) {
+  if (!item?.magnet && !item?.torrent_url) return;
+  streamTarget.value = { magnet: item.magnet || '', torrentUrl: item.torrent_url || '', title: dlWork.value?.title || item.title || '', poster: dlWork.value?.poster_url || '' };
+}
 
 async function refreshWatchlistIds() {
   try {
@@ -674,7 +687,7 @@ watch(
         <div class="map-sec-head" style="justify-content: space-between; flex-wrap: wrap;">
           <div style="display: flex; align-items: baseline; gap: 10px;">
             <h2>更多参演 / 执导作品</h2>
-            <span class="map-sec-count">共 {{ profile.remote_works.length }} 部（可直接搜资源下载）</span>
+            <span class="map-sec-count">共 {{ profile.remote_works.length }} 部（可直接在线观看或找源下载）</span>
           </div>
           <div class="map-remote-filters">
             <button
@@ -738,29 +751,11 @@ watch(
                 >
                   ▶ 观看
                 </button>
-                <div v-else style="display: flex; gap: 4px;">
-                  <button
-                    class="primary btn-sm map-rw-btn"
-                    :disabled="smartBusyId === rw.tmdb_id"
-                    title="自动找最佳高清片源并推入下载"
-                    @click.stop="smartAutoDownload(rw)"
-                  >
-                    {{ smartBusyId === rw.tmdb_id ? '...' : '⚡ 智下' }}
-                  </button>
-                  <button
-                    class="btn-sm map-rw-btn"
-                    title="展开完整磁力列表自行挑选"
-                    @click.stop="openWorkSearch(rw)"
-                  >
-                    🔍
-                  </button>
-                  <button
-                    class="btn-sm map-rw-btn"
-                    :title="watchlistIdSet.has(rw.tmdb_id) ? '移出想看清单' : '加入想看清单'"
-                    @click.stop="toggleRemoteWatchlist(rw)"
-                  >
-                    {{ watchlistIdSet.has(rw.tmdb_id) ? '📌' : '☆' }}
-                  </button>
+                <div v-else style="display: flex; gap: 3px;">
+                  <button class="primary btn-sm map-rw-btn" title="通过 TorrServer 免下载在线观看" @click.stop="openOnlineWatch(rw)">▶ 在线</button>
+                  <button class="btn-sm map-rw-btn" :disabled="smartBusyId === rw.tmdb_id" title="自动找最佳高清片源并推入下载" @click.stop="smartAutoDownload(rw)">{{ smartBusyId === rw.tmdb_id ? '...' : '⬇️' }}</button>
+                  <button class="btn-sm map-rw-btn" title="展开完整磁力列表自行挑选下载或播放" @click.stop="openWorkSearch(rw)">🔍</button>
+                  <button class="btn-sm map-rw-btn" :title="watchlistIdSet.has(rw.tmdb_id) ? '移出想看清单' : '加入想看清单'" @click.stop="toggleRemoteWatchlist(rw)">{{ watchlistIdSet.has(rw.tmdb_id) ? '📌' : '☆' }}</button>
                 </div>
               </div>
             </div>
@@ -860,34 +855,38 @@ watch(
               </div>
             </div>
             <div class="map-dl-btns">
-              <button
-                class="primary btn-sm"
-                :disabled="pushingIdx === idx"
-                @click="pushToAria2(item, idx)"
-              >
-                ⬇️ Aria2
-              </button>
-              <button
-                class="btn-sm"
-                :disabled="pushingIdx === idx"
-                title="推送到 qBittorrent"
-                @click="pushToQb(item, idx)"
-              >
-                🟢 qB
-              </button>
-              <button
-                v-if="item.magnet"
-                class="btn-sm"
-                title="复制磁力链接"
-                @click="copyMagnet(item.magnet)"
-              >
-                📋
-              </button>
+              <button v-if="item.magnet || item.torrent_url" class="primary btn-sm" title="免下载直接通过 TorrServer 在线观看" @click="openTorrentStream(item)">⚡ 在线播</button>
+              <button class="btn-sm" :disabled="pushingIdx === idx" @click="pushToAria2(item, idx)">⬇️ Aria2</button>
+              <button class="btn-sm" :disabled="pushingIdx === idx" title="推送到 qBittorrent" @click="pushToQb(item, idx)">🟢 qB</button>
+              <button v-if="item.magnet" class="btn-sm" title="复制磁力链接" @click="copyMagnet(item.magnet)">📋</button>
             </div>
           </div>
         </div>
       </div>
     </div>
+
+    <OnlineWatchModal
+      :visible="!!onlineWork"
+      :initial-query="onlineWork?.title || ''"
+      :original-title="onlineWork?.original_title || ''"
+      :year="onlineWork?.year || ''"
+      :poster="onlineWork?.poster_url || ''"
+      :media-type="onlineWork?.media_type === 'tv' ? 'tv' : 'movie'"
+      :save-dir="dlDir"
+      @close="onlineWork = null"
+      @saved-to-qb="emit('download-started')"
+    />
+    <TorrentStreamModal
+      :visible="!!streamTarget"
+      :magnet="streamTarget?.magnet || ''"
+      :torrent-url="streamTarget?.torrentUrl || ''"
+      :title="streamTarget?.title || ''"
+      :poster="streamTarget?.poster || ''"
+      :save-dir="dlDir"
+      :qb-category="dlWork?.media_type === 'tv' ? 'TV' : 'Movie'"
+      @close="streamTarget = null"
+      @saved-to-qb="emit('download-started')"
+    />
   </div>
 </template>
 
@@ -1033,119 +1032,22 @@ watch(
   font-size: 12px;
 }
 
-.map-actions {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  flex-wrap: wrap;
-  padding-top: 4px;
-}
-
-.map-view-switch {
-  display: inline-flex;
-  gap: 4px;
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-}
-
-.map-section {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.map-sec-head {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-
-.map-sec-head h2 {
-  margin: 0;
-  font-size: 16px;
-  color: var(--fg-default);
-}
-
-.map-sec-count {
-  font-size: 12px;
-  color: var(--muted);
-}
-
-/* 海报网格样式（独立作用域确保水平网格排列与固定比例封面） */
-.map-poster-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
-  gap: 14px;
-}
-
-.map-poster-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  overflow: hidden;
-  cursor: pointer;
-  transition: border-color 0.15s ease, transform 0.15s ease;
-}
-
-.map-poster-card:hover {
-  border-color: var(--accent);
-  transform: translateY(-2px);
-}
-
-.map-poster-wrap {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 2 / 3;
-  background: #0d131f;
-  overflow: hidden;
-}
-
-.map-poster-wrap img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.map-poster-meta {
-  padding: 8px 10px 9px;
-}
-
-.map-poster-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ui-text-strong);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.map-poster-sub {
-  margin-top: 2px;
-  font-size: 11px;
-  color: var(--muted);
-}
-
-/* 列表模式样式 */
-.map-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.map-list-row {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 10px 14px;
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
-}
+.map-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding-top: 4px; }
+.map-view-switch { display: inline-flex; gap: 4px; padding: 2px; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border-subtle); }
+.map-section { display: flex; flex-direction: column; gap: 12px; }
+.map-sec-head { display: flex; align-items: baseline; gap: 10px; }
+.map-sec-head h2 { margin: 0; font-size: 16px; color: var(--fg-default); }
+.map-sec-count { font-size: 12px; color: var(--muted); }
+.map-poster-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 14px; }
+.map-poster-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; cursor: pointer; transition: border-color 0.15s ease, transform 0.15s ease; }
+.map-poster-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+.map-poster-wrap { position: relative; width: 100%; aspect-ratio: 2 / 3; background: #0d131f; overflow: hidden; }
+.map-poster-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.map-poster-meta { padding: 8px 10px 9px; }
+.map-poster-title { font-size: 13px; font-weight: 600; color: var(--ui-text-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.map-poster-sub { margin-top: 2px; font-size: 11px; color: var(--muted); }
+.map-list { display: flex; flex-direction: column; gap: 10px; }
+.map-list-row { display: flex; align-items: center; gap: 14px; padding: 10px 14px; border-radius: var(--radius-md); background: var(--bg-surface); border: 1px solid var(--border-subtle); cursor: pointer; transition: border-color 0.15s ease, background 0.15s ease; }
 
 .map-list-row:hover {
   border-color: var(--brand);

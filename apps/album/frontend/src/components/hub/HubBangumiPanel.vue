@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router';
 import { bangumiApi } from '../../api/bangumiApi';
 import { useToast } from '../../composables/useToast';
 import BangumiAllEraSearchModal from './BangumiAllEraSearchModal.vue';
+import BangumiDetailModal, { type BangumiPreviewShow } from './BangumiDetailModal.vue';
 import OnlineWatchModal from './OnlineWatchModal.vue';
 import TorrentStreamModal from './TorrentStreamModal.vue';
 import type {
@@ -27,7 +28,16 @@ const { showToast } = useToast();
 const streamTarget = ref<{ magnet: string; torrentUrl: string; title: string; poster: string; saveDir: string } | null>(null);
 const showOnlineModal = ref(false);
 const onlineQuery = ref('');
-function openOnlineWatch(q = '') { onlineQuery.value = q; showOnlineModal.value = true; }
+const onlineOrigTitle = ref('');
+const onlinePoster = ref('');
+const detailShow = ref<BangumiPreviewShow | null>(null);
+function openOnlineWatch(q = '', orig = '', poster = '') {
+  onlineQuery.value = q;
+  onlineOrigTitle.value = orig;
+  onlinePoster.value = poster;
+  showOnlineModal.value = true;
+}
+function openBangumiDetail(show: BangumiPreviewShow) { detailShow.value = show; }
 function openWatchMovie(movieId?: number | null, playNow = true) {
   if (!movieId) return;
   void router.push({ name: 'movies', query: playNow ? { movieId: String(movieId), play: '1' } : { movieId: String(movieId) } });
@@ -399,13 +409,14 @@ async function removeRule(rule: BangumiRule) {
   }
 }
 
-async function handleQuickSubscribe(show: BangumiCalendarShow) {
+async function handleQuickSubscribe(show: BangumiCalendarShow | BangumiPreviewShow, sourceOverride?: 'mikan' | 'acgnx' | 'nyaa' | 'dmhy') {
+  const src = sourceOverride || quickSubSource.value;
   quickSubBusy.value = show.bangumi_id || show.title;
   try {
     const res = await bangumiApi.quickSubscribe({
       title: show.title,
       official_title: show.title,
-      source: quickSubSource.value,
+      source: src,
       bangumi_id: show.bangumi_id,
       poster_url: show.poster_url,
       air_weekday: show.air_weekday,
@@ -413,9 +424,12 @@ async function handleQuickSubscribe(show: BangumiCalendarShow) {
     });
     show.subscribed = true;
     show.rule_id = res.rule?.rule_id || '';
+    if (detailShow.value && (detailShow.value.bangumi_id === show.bangumi_id || detailShow.value.title === show.title)) {
+      detailShow.value = { ...detailShow.value, subscribed: true, rule_id: show.rule_id };
+    }
     const pushed = res.poll?.pushed_count || 0;
     showToast(
-      `🌸 已一键订阅「${show.title}」（${quickSubSource.value.toUpperCase()}）${pushed > 0 ? `并推送 ${pushed} 集下载` : ''}`,
+      `🌸 已一键订阅「${show.title}」（${src.toUpperCase()}）${pushed > 0 ? `并推送 ${pushed} 集下载` : ''}`,
       'ok',
       4000
     );
@@ -618,13 +632,15 @@ onMounted(() => {
             <div class="ab-rule-actions">
               <div class="ab-rule-actions-main">
                 <button v-if="rule.local_movie_id" class="btn-sm primary" title="直接播放本地已入库剧集" @click="openWatchMovie(rule.local_movie_id, true)">▶ 观看</button>
-                <button class="btn-sm" :class="{ primary: !rule.local_movie_id }" :disabled="backfilling || polling" title="扫描并多源补齐本番缺失/孤儿集数" @click="handleBackfill(rule.rule_id)">🩹 补缺</button>
+                <button class="btn-sm" :class="{ primary: !rule.local_movie_id }" title="免下载在线观看（直链 + 磁力秒播）" @click="openOnlineWatch(rule.official_title, rule.raw_title, rule.poster_url)">📺 在线</button>
+                <button class="btn-sm" :disabled="backfilling || polling" title="扫描并多源补齐本番缺失/孤儿集数" @click="handleBackfill(rule.rule_id)">🩹 补缺</button>
               </div>
               <div class="ab-rule-actions-sub">
                 <button class="btn-sm" title="编辑过滤/重命名规则" @click="openEditRule(rule)">✏️</button>
                 <button class="btn-sm" :title="rule.enabled ? '暂停自动追番' : '恢复自动追番'" @click="toggleRuleEnabled(rule)">{{ rule.enabled ? '⏸' : '▶️' }}</button>
                 <button class="btn-sm" title="查看该番下载归档记录" @click="itemRuleFilter = rule.rule_id; activeTab = 'logs'; loadItemsOnly()">📋</button>
-                <button class="btn-sm" title="使用 Kazumi 在线规则免下载直接看" @click="openOnlineWatch(rule.official_title)">📺</button>
+                <button v-if="rule.bangumi_id" class="btn-sm" title="查看 Bangumi 番剧详情" @click="openBangumiDetail({ bangumi_id: rule.bangumi_id, title: rule.official_title, original_title: rule.raw_title, poster_url: rule.poster_url, air_weekday: rule.air_weekday, subscribed: true, rule_id: rule.rule_id, in_library: rule.in_library, local_movie_id: rule.local_movie_id })">ℹ️</button>
+                <button v-else class="btn-sm" title="在影视墙查看" :disabled="!rule.local_movie_id" @click="openWatchMovie(rule.local_movie_id, false)">ℹ️</button>
                 <button class="btn-sm danger" title="移除追番规则" @click="removeRule(rule)">🗑</button>
               </div>
             </div>
@@ -667,32 +683,37 @@ onMounted(() => {
       <div v-else-if="!currentDayShows.length" class="sentinel">当日暂无新番放送数据，可点击「刷新日历」重试。</div>
       <div v-else class="ab-cal-grid">
         <div v-for="show in currentDayShows" :key="show.bangumi_id || show.title" class="ab-cal-card">
-          <div class="ab-cal-poster" :class="{ playable: !!(show.in_library && show.local_movie_id) }" :title="show.in_library && show.local_movie_id ? '点击直接观看' : ''" @click="show.in_library && show.local_movie_id && openWatchMovie(show.local_movie_id, true)">
+          <div class="ab-cal-poster playable" title="点击查看番剧详情" @click="openBangumiDetail(show)">
             <img v-if="show.poster_url" :src="show.poster_url" loading="lazy" :alt="show.title" />
             <div v-else class="ab-rule-poster-ph">🌸</div>
             <span v-if="show.rating > 0" class="ab-cal-rating">★ {{ show.rating }}</span>
-            <span v-if="show.in_library" class="ab-cal-lib">{{ show.local_movie_id ? '▶ 观看' : '已在库' }}</span>
+            <span v-if="show.in_library" class="ab-cal-lib">{{ show.local_movie_id ? '✓ 已入库' : '已在库' }}</span>
           </div>
           <div class="ab-cal-info">
-            <div class="ab-rule-title" :title="show.title">{{ show.title }}</div>
+            <div class="ab-rule-title clickable" :title="`点击查看详情：${show.title}`" @click="openBangumiDetail(show)">{{ show.title }}</div>
             <div style="font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
               {{ show.original_title || show.air_date }}
             </div>
-            <button
-              class="btn-sm"
-              :class="show.subscribed ? '' : 'primary'"
-              style="width: 100%; margin-top: 6px;"
-              :disabled="show.subscribed || quickSubBusy === (show.bangumi_id || show.title)"
-              @click="handleQuickSubscribe(show)"
-            >
-              {{
-                show.subscribed
-                  ? '✅ 已在追番'
-                  : quickSubBusy === (show.bangumi_id || show.title)
-                    ? '⏳ 订阅中...'
-                    : '+ 一键追番'
-              }}
-            </button>
+            <div class="ab-cal-btns">
+              <button
+                v-if="show.in_library && show.local_movie_id"
+                class="btn-sm primary"
+                title="播放本地已入库剧集"
+                @click="openWatchMovie(show.local_movie_id, true)"
+              >▶ 本地</button>
+              <button
+                v-else
+                class="btn-sm"
+                title="在线直链或磁力秒播观看"
+                @click="openOnlineWatch(show.title, show.original_title, show.poster_url)"
+              >📺 在线</button>
+              <button
+                class="btn-sm"
+                :class="show.subscribed ? '' : 'primary'"
+                :disabled="show.subscribed || quickSubBusy === (show.bangumi_id || show.title)"
+                @click="handleQuickSubscribe(show)"
+              >{{ show.subscribed ? '✅ 已追' : quickSubBusy === (show.bangumi_id || show.title) ? '...' : '+ 订阅' }}</button>
+            </div>
           </div>
         </div>
       </div>
@@ -997,6 +1018,19 @@ onMounted(() => {
       :visible="showAllEraModal"
       @close="showAllEraModal = false"
       @subscribed="loadAll(); emit('refresh-tasks')"
+      @watch-online="(p) => openOnlineWatch(p.title, p.originalTitle, p.poster)"
+      @watch-local="(mid) => openWatchMovie(mid, true)"
+      @open-detail="(sh) => openBangumiDetail(sh)"
+    />
+    <BangumiDetailModal
+      :visible="!!detailShow"
+      :show="detailShow"
+      :default-source="quickSubSource"
+      :sub-busy="!!(detailShow && quickSubBusy === (detailShow.bangumi_id || detailShow.title))"
+      @close="detailShow = null"
+      @watch-local="(mid) => openWatchMovie(mid, true)"
+      @watch-online="(p) => openOnlineWatch(p.title, p.originalTitle, p.poster)"
+      @subscribe="(p) => handleQuickSubscribe(p.show, p.source)"
     />
     <TorrentStreamModal
       :visible="!!streamTarget"
@@ -1008,7 +1042,16 @@ onMounted(() => {
       @close="streamTarget = null"
       @saved-to-qb="emit('refresh-tasks')"
     />
-    <OnlineWatchModal :visible="showOnlineModal" :initial-query="onlineQuery" @close="showOnlineModal = false" />
+    <OnlineWatchModal
+      :visible="showOnlineModal"
+      :initial-query="onlineQuery"
+      :original-title="onlineOrigTitle"
+      :poster="onlinePoster"
+      :save-dir="overview?.config?.default_save_root || ''"
+      media-type="anime"
+      @close="showOnlineModal = false"
+      @saved-to-qb="emit('refresh-tasks')"
+    />
   </div>
 </template>
 
@@ -1039,82 +1082,15 @@ onMounted(() => {
   gap: 14px;
 }
 
-.ab-rule-card {
-  background: var(--surface2);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  transition: transform 0.16s ease, border-color 0.16s ease;
-}
-
-.ab-rule-card:hover {
-  border-color: var(--brand);
-  transform: translateY(-2px);
-}
-
-.ab-rule-card.paused {
-  opacity: 0.72;
-}
-
-.ab-rule-poster {
-  position: relative;
-  aspect-ratio: 2 / 3;
-  background: var(--bg-sunken);
-  overflow: hidden;
-}
-
-.ab-rule-poster img,
-.ab-cal-poster img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.ab-rule-poster-ph {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 38px;
-}
-
-.ab-season-badge {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  padding: 2px 7px;
-  border-radius: 6px;
-  background: rgba(14, 165, 233, 0.9);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.ab-day-badge {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  padding: 2px 7px;
-  border-radius: 6px;
-  background: rgba(15, 23, 42, 0.84);
-  color: #e2e8f0;
-  font-size: 11px;
-}
-
-.ab-paused-mask {
-  position: absolute;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.55);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 14px;
-  font-weight: 700;
-  color: #fbbf24;
-}
+.ab-rule-card { background: var(--surface2); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; transition: transform 0.16s ease, border-color 0.16s ease; }
+.ab-rule-card:hover { border-color: var(--brand); transform: translateY(-2px); }
+.ab-rule-card.paused { opacity: 0.72; }
+.ab-rule-poster { position: relative; aspect-ratio: 2 / 3; background: var(--bg-sunken); overflow: hidden; }
+.ab-rule-poster img, .ab-cal-poster img { width: 100%; height: 100%; object-fit: cover; }
+.ab-rule-poster-ph { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 38px; }
+.ab-season-badge { position: absolute; top: 8px; left: 8px; padding: 2px 7px; border-radius: 6px; background: rgba(14, 165, 233, 0.9); color: #fff; font-size: 11px; font-weight: 700; }
+.ab-day-badge { position: absolute; top: 8px; right: 8px; padding: 2px 7px; border-radius: 6px; background: rgba(15, 23, 42, 0.84); color: #e2e8f0; font-size: 11px; }
+.ab-paused-mask { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.55); display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 700; color: #fbbf24; }
 
 .ab-rule-poster.playable, .ab-cal-poster.playable, .ab-rule-title.clickable { cursor: pointer; }
 .ab-play-overlay {
@@ -1137,7 +1113,9 @@ onMounted(() => {
 .ab-cal-poster { position: relative; aspect-ratio: 2 / 3; background: var(--bg-sunken); overflow: hidden; }
 .ab-cal-rating { position: absolute; bottom: 6px; right: 6px; padding: 1px 6px; border-radius: 5px; background: rgba(15, 23, 42, 0.85); color: #fbbf24; font-size: 11px; font-weight: 700; }
 .ab-cal-lib { position: absolute; top: 6px; left: 6px; padding: 1px 6px; border-radius: 5px; background: rgba(34, 197, 94, 0.88); color: #052e16; font-size: 10.5px; font-weight: 700; }
-.ab-cal-info { padding: 8px; display: flex; flex-direction: column; gap: 3px; }
+.ab-cal-info { padding: 8px; display: flex; flex-direction: column; gap: 4px; flex: 1; }
+.ab-cal-btns { display: flex; gap: 5px; margin-top: auto; padding-top: 4px; }
+.ab-cal-btns > button { flex: 1; justify-content: center; padding: 4px 6px; font-size: 11.5px; white-space: nowrap; }
 .ab-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .ab-form-grid > label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ui-text-soft); }
 @media (max-width: 640px) { .ab-form-grid { grid-template-columns: 1fr; } }
