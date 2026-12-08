@@ -104,7 +104,8 @@ M4 的做法是**保留 URL、替换实现**（Adapter），新旧结果逐字�
 | `GET /api/v1/artifacts` / `GET /api/v1/artifacts/{id}/files/{filename}` | 检索已归档的 3D 与视频产物并下载文件 |
 | `GET /api/v1/tasks` / `GET /api/v1/tasks/{task_id}` | 列出后台任务或按 ID 查询单个任务详情（含 `stage`、`error_code`、`attempts`、`max_attempts`、`idempotency_key`） |
 | `POST /api/v1/tasks/{task_id}/cancel` / `DELETE /api/v1/tasks` | 请求取消运行中任务 / 清理已结束任务 |
-| `GET/POST /api/v1/acquire/*` | M3b 内置搜片与下载域（`/paths`、`/tasks`、`/qb_tasks`、`/search`、`/verify_trackers`、`/download`、`/qb_push`、`/task_action`、`/history*`、`/config*`、`/clean_junk`、`/compare_videos/*`、`/parse_codes`、`/refresh_feiniu`、`/organize_and_scrape`、`/cron_organize`）；由 `AcquirePort` 供影视与追番域进程内调用 |
+| `GET/POST /api/v1/acquire/*` | M3b+P1/P2 内置搜片与下载域（`/paths`、`/routing`、`/tasks`、`/qb_tasks`、`/qb_action`、`/search`、`/verify_trackers`、`/download`、`/qb_push`、`/task_action`、`/history*`、`/config*`、`/clean_junk`、`/compare_videos/*`、`/parse_codes`、`/refresh_feiniu`、`/organize_and_scrape`、`/cron_organize`）；由 `AcquirePort` 供影视与追番域进程内调用 |
+| `GET/POST /api/v1/bangumi/*` | AutoBangumi 自动追番域（`/overview`、`/config`、`/feeds*`、`/calendar`、`/search` 全年代检索、`/rules*`、`/quick-subscribe` 支持 `mikan/acgnx/nyaa/sukebei/dmhy`、`/poll`、`/sync`、`/items/{id}/retry?switch_source=true` 自动换源） |
 
 > **请求追踪与统一错误体（M1）**：所有响应头均返回 `X-Request-Id`（支持调用方透传）；4xx/5xx 错误响应在保留旧 `detail` 字段的同时统一附带 `error: {code, message, request_id}`。
 

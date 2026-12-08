@@ -278,3 +278,19 @@ ExecStart=/vol1/@appdata/spatial-3d-lab/scripts/run_studio3d.sh                 
 ```
 
 旧单元已备份为 `/etc/systemd/system/spatial-3d-lab.service.bak.<时间戳>`。
+
+## 8. NAS Docker qBittorrent 主力下载引擎（P2）
+
+- **容器名**：`qbittorrent`（镜像 `linuxserver/qbittorrent:latest`，`--network host`，WebUI 端口 `8080`）。
+- **同路径卷映射（确保 8810 与 qB 对暂存/BT 路径完全一致）**：
+  - `/vol2/docker/qbittorrent/config:/config`
+  - `/vol1/@appdata/spatial_album:/vol1/@appdata/spatial_album`
+  - `/vol1/1000:/vol1/1000`
+  - `/vol00:/vol00`
+- **关键参数**：开启 `.!qB` 未完成后缀（配合 `archive_guard` 拦截半成品入库）、DHT / PEX / LSD，由 `8810` 推种时默认下发 `sequentialDownload=true` 与 `firstLastPiecePrio=true`。
+- **凭据存储**：WebUI 地址与账号密码保存在 NAS 运行时 `/vol1/@appdata/spatial_album/acquire_config.json`（不入 Git 仓库）。
+- **常用运维**：
+  ```bash
+  docker ps --filter name=qbittorrent
+  docker logs --tail 30 qbittorrent
+  ```
