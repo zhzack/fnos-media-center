@@ -119,6 +119,7 @@ function restoreAutoHideFs(): boolean {
 
 const isPlaying = ref(false);
 const isBuffering = ref(false);
+const mediaErrorText = ref('');
 const currentTime = ref(0);
 const duration = ref(0);
 const bufferedEnd = ref(0);
@@ -307,10 +308,7 @@ watch(activeSubUrl, (nextUrl, prevUrl) => {
 
 function readActiveCues() {
   const v = videoRef.value;
-  if (!v || !selectedSubPath.value) {
-    activeCues.value = [];
-    return;
-  }
+  if (!v || !selectedSubPath.value) { activeCues.value = []; return; }
   const texts: string[] = [];
   for (let i = 0; i < v.textTracks.length; i++) {
     const track = v.textTracks[i];
@@ -319,9 +317,7 @@ function readActiveCues() {
     if (!cues) continue;
     for (let j = 0; j < cues.length; j++) {
       const cue = cues[j] as VTTCue;
-      if (cue?.text) {
-        texts.push(cue.text.replace(/<[^>]+>/g, '').trim());
-      }
+      if (cue?.text) texts.push(cue.text.replace(/<[^>]+>/g, '').trim());
     }
   }
   activeCues.value = texts.filter(Boolean);
@@ -453,6 +449,7 @@ function updateBuffered() {
 }
 
 function onLoadedMetadata() {
+  mediaErrorText.value = '';
   const v = videoRef.value;
   if (!v) return;
   duration.value = Number.isFinite(v.duration) ? v.duration : 0;
@@ -522,6 +519,16 @@ function onVolumeChangeEvent() {
   if (!v) return;
   volume.value = v.volume;
   muted.value = v.muted;
+}
+
+function onMediaError() {
+  isPlaying.value = false;
+  isBuffering.value = false;
+  const code = videoRef.value?.error?.code;
+  const detail = code === 3 || code === 4
+    ? '文件可能未下载完整/已损坏，或当前编码不受浏览器直接支持，可尝试右上角「音轨/解码」切换转码或更换片源'
+    : '媒体加载失败，请检查文件是否完整或切换其他集数';
+  mediaErrorText.value = `无法播放${code ? `（代码 ${code}）` : ''}：${detail}`;
 }
 
 function togglePlay() {
@@ -929,6 +936,7 @@ watch(
     didInitialSeek = false;
     isPlaying.value = false;
     isBuffering.value = false;
+    mediaErrorText.value = '';
     currentTime.value = 0;
     duration.value = 0;
     bufferedEnd.value = 0;
@@ -937,39 +945,17 @@ watch(
   { immediate: true }
 );
 
-watch(volume, (val) => {
-  try {
-    localStorage.setItem(VOLUME_STORAGE_KEY, String(val));
-  } catch {}
-});
-watch(muted, (val) => {
-  try {
-    localStorage.setItem(MUTED_STORAGE_KEY, val ? '1' : '0');
-  } catch {}
-});
-watch(playbackRate, (rate) => {
-  if (videoRef.value) videoRef.value.playbackRate = rate;
-});
-watch(subSize, (val) => {
-  try {
-    localStorage.setItem(SUB_SIZE_STORAGE_KEY, val);
-  } catch {}
-});
-watch(subtitleOffset, (val) => {
-  try {
-    localStorage.setItem(SUB_OFFSET_STORAGE_KEY, String(val));
-  } catch {}
-});
+watch(volume, (val) => { try { localStorage.setItem(VOLUME_STORAGE_KEY, String(val)); } catch {} });
+watch(muted, (val) => { try { localStorage.setItem(MUTED_STORAGE_KEY, val ? '1' : '0'); } catch {} });
+watch(playbackRate, (rate) => { if (videoRef.value) videoRef.value.playbackRate = rate; });
+watch(subSize, (val) => { try { localStorage.setItem(SUB_SIZE_STORAGE_KEY, val); } catch {} });
+watch(subtitleOffset, (val) => { try { localStorage.setItem(SUB_OFFSET_STORAGE_KEY, String(val)); } catch {} });
 watch(selectedSubPath, (path) => {
   if (path) lastSubPath.value = path;
   void nextTick().then(() => syncTextTrack());
 });
-watch([settingsOpen, () => contextMenu.value.visible], ([open, menuOpen]) => {
-  if (!open && !menuOpen) holdControls();
-});
-watch(controlsVisible, (vis) => {
-  if (!vis) controlsHovered.value = false;
-});
+watch([settingsOpen, () => contextMenu.value.visible], ([open, menuOpen]) => { if (!open && !menuOpen) holdControls(); });
+watch(controlsVisible, (vis) => { if (!vis) controlsHovered.value = false; });
 
 onMounted(async () => {
   await nextTick();
@@ -1065,7 +1051,8 @@ defineExpose({
         @pause="onPause"
         @ended="onEnded"
         @waiting="isBuffering = true"
-        @canplay="isBuffering = false"
+        @canplay="isBuffering = false; mediaErrorText = ''"
+        @error="onMediaError"
         @volumechange="onVolumeChangeEvent"
       >
         <track
@@ -1091,8 +1078,9 @@ defineExpose({
         <div v-for="(line, idx) in activeCues" :key="idx" class="pvp-sub-line">{{ line }}</div>
       </div>
 
-      <!-- 缓冲 / 暂停中央提示 -->
-      <div v-if="isBuffering" class="pvp-center-badge">⏳ 缓冲中...</div>
+      <!-- 缓冲 / 错误 / 暂停中央提示 -->
+      <div v-if="mediaErrorText" class="pvp-center-badge pvp-center-error">{{ mediaErrorText }}</div>
+      <div v-else-if="isBuffering" class="pvp-center-badge">⏳ 缓冲中...</div>
       <div v-else-if="!isPlaying && duration > 0" class="pvp-center-play" title="点击播放">▶</div>
 
       <!-- 隐藏文件选择器 -->
@@ -1335,6 +1323,14 @@ defineExpose({
   color: #fff;
   font-size: 13px;
   pointer-events: none;
+}
+.pvp-center-error {
+  border-radius: 10px;
+  max-width: min(520px, 90%);
+  line-height: 1.5;
+  text-align: center;
+  border: 1px solid var(--danger, #e07068);
+  background: rgba(20, 12, 14, 0.9);
 }
 
 .pvp-notice {

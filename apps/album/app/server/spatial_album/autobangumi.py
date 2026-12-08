@@ -27,7 +27,7 @@ from media_core.bangumi_parser import (
 )
 from spatial_album import migrations
 from spatial_album.acquire.contract import is_inproc_hub_url
-from spatial_album.bangumi import downloader_bridge
+from spatial_album.bangumi import archive_guard, downloader_bridge
 from spatial_album.scraper_and_subs import (
     ScraperConfig,
     apply_candidate_to_folder,
@@ -1253,22 +1253,17 @@ class AutoBangumiManager:
             raise FileNotFoundError(f"暂存目录中未找到已完成的视频文件: {staging_dir}")
 
         src_video = vfiles[0]
-        dst_video = build_standard_anime_path(
-            save_root,
-            rule["official_title"],
-            int(item["season"] or 1),
-            item["episode"],
-            src_video.suffix.lower() or ".mkv",
-            ep_offset=0,  # `item['episode']` already has rule ep_offset applied when recorded
-        )
-        dst_video.parent.mkdir(parents=True, exist_ok=True)
+        if staging_dir and archive_guard.has_incomplete_download_marker(staging_dir):
+            raise RuntimeError(f"暂存目录仍存在未完成下载控制文件: {staging_dir}")
+        ok_play, bad_reason = archive_guard.verify_video_playable(src_video)
+        if not ok_play:
+            raise RuntimeError(f"拒绝归档不完整或损坏视频 ({src_video.name}): {bad_reason}")
 
-        # If target already exists (e.g., v2/v3 fix replacing v1), move old file safely into replaced_backup/
-        if dst_video.is_file() and dst_video.resolve() != src_video.resolve():
-            ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-            bak_dir = self.movie_store.replaced_backup_dir / f"bangumi_{rule['rule_id']}_{ts}"
-            bak_dir.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(dst_video), str(bak_dir / dst_video.name))
+        dst_video = build_standard_anime_path(save_root, rule["official_title"], int(item["season"] or 1), item["episode"], src_video.suffix.lower() or ".mkv", ep_offset=0)
+        dst_video.parent.mkdir(parents=True, exist_ok=True)
+        ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        bak_dir = self.movie_store.replaced_backup_dir / f"bangumi_{rule['rule_id']}_{ts}"
+        archive_guard.backup_same_stem_videos(dst_video, src_video, bak_dir, VIDEO_EXTS)
 
         rename_mode = str(rule.get("rename_mode") or "move").lower()
         self._place_file(src_video, dst_video, rename_mode)
@@ -1390,10 +1385,12 @@ class AutoBangumiManager:
 
             st_raw = str((live or {}).get("status") or "").lower()
             is_done = item["status"] == "completed" or st_raw in ("complete", "completed", "seeding", "stalledup", "uploading")
-            # Also detect completion if staging_dir already holds a non-empty video file and task disappeared from active
+            # Also detect completion only when staging_dir has no .aria2/.!qb markers and holds a playable video
             if not is_done and not live and item.get("staging_dir"):
-                if self.movie_store._discover_video_files([], str(item["staging_dir"])):
-                    is_done = True
+                if not archive_guard.has_incomplete_download_marker(str(item["staging_dir"])):
+                    cand = self.movie_store._discover_video_files([], str(item["staging_dir"]))
+                    if cand and archive_guard.verify_video_playable(cand[0])[0]:
+                        is_done = True
 
             if is_done:
                 try:
