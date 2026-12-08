@@ -3,6 +3,8 @@ import type MoviePlayerPage from '@/components/movies/MoviePlayerPage.vue';
 import type { MovieItem, PlaylistItem } from '@/types';
 
 const CONTROLS_ZONE_PX = 150;
+const STAGE_IDLE_MS = 1500;
+const RIGHT_EDGE_OPEN_PX = 56;
 
 export interface StageOptions {
   stageFullscreen: Ref<boolean>;
@@ -27,8 +29,9 @@ export interface StageOptions {
 export function usePlayerFullscreenStage(opts: StageOptions) {
   let stageIdleTimer: number | null = null;
   let stageResizeObserver: ResizeObserver | null = null;
-  let pointerX = 0;
-  let pointerY = 0;
+  let pointerX = -1;
+  let pointerY = -1;
+  let pointerInside = false;
   let pointerDown = false;
   let lastFsProbe = 0;
 
@@ -68,6 +71,7 @@ export function usePlayerFullscreenStage(opts: StageOptions) {
   }
 
   function pointerInRect(rect: DOMRect, padX = 0, padY = 0): boolean {
+    if (!pointerInside) return false;
     return (
       pointerX >= rect.left - padX &&
       pointerX <= rect.right + padX &&
@@ -108,7 +112,26 @@ export function usePlayerFullscreenStage(opts: StageOptions) {
       if (!(opts.stageFullscreen.value || isImmersiveFullscreen()) || isInteracting()) return;
       const video = stage.querySelector('video');
       if (video && !video.paused) stage.classList.add('stage-idle');
-    }, 4000);
+    }, STAGE_IDLE_MS);
+  }
+
+  function onViewportLeave() {
+    pointerInside = false;
+    pointerDown = false;
+    pointerX = -1;
+    pointerY = -1;
+    const stage = getStageEl();
+    if (!stage || !(opts.stageFullscreen.value || isImmersiveFullscreen())) return;
+    if (!opts.playlistPinned.value) opts.showPlayerPlaylist.value = false;
+    opts.playerPageRef.value?.hideControlsNow?.();
+    if (!stage.querySelector('.pvp-settings-panel, .pvp-context-menu')) {
+      const video = stage.querySelector('video');
+      if (video && !video.paused) stage.classList.add('stage-idle');
+    }
+  }
+
+  function onWindowMouseOut(ev: MouseEvent) {
+    if (!ev.relatedTarget) onViewportLeave();
   }
 
   function onStagePointerDown(ev: PointerEvent) {
@@ -121,6 +144,7 @@ export function usePlayerFullscreenStage(opts: StageOptions) {
     if (ev.clientX < rect.left || ev.clientX > rect.right || ev.clientY < rect.top || ev.clientY > rect.bottom) return;
     pointerX = ev.clientX;
     pointerY = ev.clientY;
+    pointerInside = true;
     pointerDown = true;
     clearStageIdle();
     opts.playerPageRef.value?.pokeControls(true);
@@ -136,6 +160,7 @@ export function usePlayerFullscreenStage(opts: StageOptions) {
   function onPlayerStageMouseMove(ev: MouseEvent) {
     pointerX = ev.clientX;
     pointerY = ev.clientY;
+    pointerInside = true;
     const stage = getStageEl();
     if (!stage) return;
     const now = Date.now();
@@ -163,7 +188,7 @@ export function usePlayerFullscreenStage(opts: StageOptions) {
       return;
     }
     const distance = rect.right - ev.clientX;
-    if (distance <= 120) opts.showPlayerPlaylist.value = true;
+    if (distance <= RIGHT_EDGE_OPEN_PX) opts.showPlayerPlaylist.value = true;
     else if (distance >= 210) opts.showPlayerPlaylist.value = false;
   }
 
@@ -256,6 +281,9 @@ export function usePlayerFullscreenStage(opts: StageOptions) {
     window.addEventListener('pointerdown', onStagePointerDown, { capture: true, passive: true });
     window.addEventListener('pointerup', onStagePointerUp, { capture: true, passive: true });
     window.addEventListener('pointercancel', onStagePointerUp, { capture: true, passive: true });
+    document.documentElement.addEventListener('mouseleave', onViewportLeave);
+    window.addEventListener('mouseout', onWindowMouseOut, { passive: true });
+    window.addEventListener('blur', onViewportLeave);
   }
 
   function unmountStageListeners() {
@@ -266,6 +294,10 @@ export function usePlayerFullscreenStage(opts: StageOptions) {
     window.removeEventListener('pointerdown', onStagePointerDown, { capture: true } as any);
     window.removeEventListener('pointerup', onStagePointerUp, { capture: true } as any);
     window.removeEventListener('pointercancel', onStagePointerUp, { capture: true } as any);
+    document.documentElement.removeEventListener('mouseleave', onViewportLeave);
+    window.removeEventListener('mouseout', onWindowMouseOut);
+    window.removeEventListener('blur', onViewportLeave);
+    pointerInside = false;
     pointerDown = false;
     stageResizeObserver?.disconnect();
     stageResizeObserver = null;

@@ -272,6 +272,7 @@ defineExpose({
   seekTo: (sec: number) => playerRef.value?.seekTo(sec),
   play: () => playerRef.value?.play(),
   pokeControls: (hold?: boolean) => (playerRef.value as any)?.pokeControls?.(hold),
+  hideControlsNow: () => (playerRef.value as any)?.hideControlsNow?.(),
   toggleTheater: () => {
     theaterMode.value = !theaterMode.value;
   },
@@ -742,6 +743,11 @@ defineExpose({
 .mpp-stage:fullscreen :deep(.pvp-stage),
 .mpp-stage:-webkit-full-screen :deep(.pvp-stage) {
   height: 100% !important;
+}
+.mpp-stage.stage-idle,
+.mpp-stage.stage-idle :deep(.pvp-stage),
+.mpp-stage.stage-idle :deep(.pvp-video) {
+  cursor: none !important;
 }
 
 .mpp-stage:fullscreen .mpp-side-col,

@@ -163,7 +163,7 @@ let controlsTimer: number | null = null;
 let clickTimer: number | null = null;
 let didInitialSeek = false;
 
-const CONTROLS_HOLD_MS = 3000;
+const CONTROLS_HOLD_MS = 1500;
 
 const subSizeLabel = computed(() => {
   if (subSize.value === 'sm') return '小';
@@ -994,6 +994,13 @@ defineExpose({
   pokeControls(sticky = false) {
     holdControls(sticky ? 10 * 60 * 1000 : CONTROLS_HOLD_MS);
   },
+  hideControlsNow() {
+    controlsHovered.value = false;
+    clearControlsTimer();
+    if (isAnyFullscreen.value && autoHideFullscreenControls.value && isPlaying.value && !isSeeking.value && !settingsOpen.value && !contextMenu.value.visible) {
+      controlsAwake.value = false;
+    }
+  },
   seekTo(sec: number) {
     if (props.remuxMode) {
       emit('remux-seek', Math.max(0, Math.floor(sec)));
@@ -1029,6 +1036,7 @@ defineExpose({
       'pvp-fullscreen': isAnyFullscreen,
       'pvp-web-fullscreen': isWebFullscreen && !fullscreenTargetId,
       'pvp-floating-fs': useFloatingControlsInFullscreen,
+      'pvp-cursor-hidden': useFloatingControlsInFullscreen && !controlsVisible,
     }"
     tabindex="0"
     @pointermove.passive="onPointerActivity"
@@ -1212,19 +1220,9 @@ defineExpose({
   user-select: none;
 }
 
-.pvp-root.pvp-fullscreen {
-  height: 100%;
-  border: none;
-  border-radius: 0;
-}
-
-.pvp-root.pvp-web-fullscreen {
-  position: fixed;
-  inset: 0;
-  z-index: 9999;
-  width: 100vw;
-  height: 100vh;
-}
+.pvp-root.pvp-fullscreen { height: 100%; border: none; border-radius: 0; }
+.pvp-root.pvp-cursor-hidden, .pvp-root.pvp-cursor-hidden .pvp-stage, .pvp-root.pvp-cursor-hidden .pvp-video { cursor: none !important; }
+.pvp-root.pvp-web-fullscreen { position: fixed; inset: 0; z-index: 9999; width: 100vw; height: 100vh; }
 
 .pvp-stage {
   position: relative;
