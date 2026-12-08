@@ -26,6 +26,8 @@ def _qb_session(
         return None, "", "未配置 qBittorrent WebUI 地址"
     sess = requests.Session()
     sess.trust_env = False
+    if hasattr(sess, "headers"):
+        sess.headers.update({"Referer": base_url, "Origin": base_url})
     try:
         resp = sess.post(
             f"{base_url}/api/v2/auth/login",
