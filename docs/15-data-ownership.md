@@ -12,17 +12,17 @@
 
 ## 1. 一张表一个所有者
 
-15 张业务表分 4 个域，加 1 张基础设施表。所有者 = **唯一有权建表、改表、直接读写的模块**。
+24 张业务表分 4 个域，加 1 张基础设施表（共 5 个域 / 25 张表）。所有者 = **唯一有权建表、改表、直接读写的模块**。
 
 | 域 | 表 | 所有者模块 | 建表位置 |
 |---|---|---|---|
-| `album` | `meta` `libraries` `albums` `photos` `album_photos` `artifacts` `ro_pending_deletes` `mounts` | `store.py`（`AlbumStore`） | `migrations.ALBUM_DDL` |
-| `movies` | `movie_libraries` `movies` `watch_history` `playlist_items` | `movies.py`（`MovieStore`） | `migrations.MOVIES_DDL` |
-| `nodes` | `compute_nodes` `node_tokens` | `nodes.py`（`NodeManager`） | `migrations.NODES_DDL` |
-| `tasks` | `app_tasks`（含 v4 新增阶段归因/重试/幂等列：`stage` `error_code` `attempts` `max_attempts` `idempotency_key`） | `tasks_mgr.py`（`TaskManager`） | `migrations.TASKS_DDL`（当前 `SCHEMA_VERSION = 4`） |
-| `core` | `schema_version` | `migrations.py` | `migrations.CORE_DDL` |
+| `album` | `meta` `libraries` `albums` `photos` `album_photos` `artifacts` `ro_pending_deletes` `mounts` | `store.py`（`AlbumStore`） | `migrations_ddl.ALBUM_DDL` |
+| `movies` | `movie_libraries` `movies` `watch_history` `playlist_items` `scrape_cache` `scrape_history` `download_races` `bangumi_feeds` `bangumi_rules` `bangumi_items` `cinema_search_history` `cinema_watchlist` `cinema_actor_cache` | `movies.py`（`MovieStore`）及 `cinema/` | `migrations_ddl.MOVIES_DDL` |
+| `nodes` | `compute_nodes` `node_tokens` | `nodes.py`（`NodeManager`） | `migrations_ddl.NODES_DDL` |
+| `tasks` | `app_tasks`（含 v4 新增阶段归因/重试/幂等列：`stage` `error_code` `attempts` `max_attempts` `idempotency_key`） | `tasks_mgr.py`（`TaskManager`） | `migrations_ddl.TASKS_DDL`（当前 `SCHEMA_VERSION = 5`） |
+| `core` | `schema_version` | `migrations.py` | `migrations_ddl.CORE_DDL` |
 
-登记表是唯一真相：`spatial_album/migrations.py:32` 的 `DOMAIN_TABLES`。
+登记表是唯一真相：`spatial_album/migrations.py` 的 `DOMAIN_TABLES`（DDL 常量拆分在 `spatial_album/migrations_ddl.py`）。
 文档与代码冲突时以它为准，并且**先改代码再改这张表**。
 
 第一阶段仍是同一个数据库文件——物理隔离留到拆库时做。所有权先解决"谁能动"，
@@ -46,7 +46,7 @@ with self._lock, self._connect() as conn:
 3. 跑本域的存量补齐钩子 `POST[domain]`（`ALTER TABLE` 加列等），再记录本域版本。
 
 **只建本域的表**。`migrations.apply(conn, "movies")` 在空库上只会得到
-`movie_libraries` / `movies` / `watch_history` / `playlist_items` + `schema_version`，
+`movies` 域登记的 13 张表 + `schema_version`，
 这条有测试钉住（`tests/test_schema_registry.py::test_domain_only_creates_its_own_tables`）。
 
 ### 为什么 `ALTER TABLE` 不写在 DDL 里

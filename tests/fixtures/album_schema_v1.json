@@ -902,6 +902,216 @@
     ],
     "foreign_keys": []
   },
+  "cinema_actor_cache": {
+    "columns": [
+      {
+        "name": "actor_name",
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      {
+        "name": "payload_json",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'{}'",
+        "pk": 0
+      },
+      {
+        "name": "updated_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      }
+    ],
+    "indexes": [
+      {
+        "name": "sqlite_autoindex_cinema_actor_cache_1",
+        "unique": 1,
+        "columns": [
+          "actor_name"
+        ]
+      }
+    ],
+    "foreign_keys": []
+  },
+  "cinema_search_history": {
+    "columns": [
+      {
+        "name": "entry_id",
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      {
+        "name": "search_type",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'movie'",
+        "pk": 0
+      },
+      {
+        "name": "query",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "query_key",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "result_count",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      {
+        "name": "meta_json",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'{}'",
+        "pk": 0
+      },
+      {
+        "name": "results_json",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'[]'",
+        "pk": 0
+      },
+      {
+        "name": "searched_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      }
+    ],
+    "indexes": [
+      {
+        "name": "idx_cinema_search_recent",
+        "unique": 0,
+        "columns": [
+          "searched_at"
+        ]
+      },
+      {
+        "name": "sqlite_autoindex_cinema_search_history_1",
+        "unique": 1,
+        "columns": [
+          "entry_id"
+        ]
+      },
+      {
+        "name": "sqlite_autoindex_cinema_search_history_2",
+        "unique": 1,
+        "columns": [
+          "query_key"
+        ]
+      }
+    ],
+    "foreign_keys": []
+  },
+  "cinema_watchlist": {
+    "columns": [
+      {
+        "name": "item_id",
+        "type": "TEXT",
+        "notnull": 0,
+        "default": null,
+        "pk": 1
+      },
+      {
+        "name": "tmdb_id",
+        "type": "INTEGER",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      {
+        "name": "media_type",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "'movie'",
+        "pk": 0
+      },
+      {
+        "name": "title",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      },
+      {
+        "name": "original_title",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "year",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "rating",
+        "type": "REAL",
+        "notnull": 1,
+        "default": "0",
+        "pk": 0
+      },
+      {
+        "name": "poster_url",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "overview",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": "''",
+        "pk": 0
+      },
+      {
+        "name": "added_at",
+        "type": "TEXT",
+        "notnull": 1,
+        "default": null,
+        "pk": 0
+      }
+    ],
+    "indexes": [
+      {
+        "name": "idx_cinema_watchlist_recent",
+        "unique": 0,
+        "columns": [
+          "added_at"
+        ]
+      },
+      {
+        "name": "sqlite_autoindex_cinema_watchlist_1",
+        "unique": 1,
+        "columns": [
+          "item_id"
+        ]
+      }
+    ],
+    "foreign_keys": []
+  },
   "compute_nodes": {
     "columns": [
       {
