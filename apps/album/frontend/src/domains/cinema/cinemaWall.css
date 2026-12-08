@@ -1,0 +1,26 @@
+.mw-browse-layout {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.mw-browse-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+@media (max-width: 980px) {
+  .mw-browse-layout {
+    flex-direction: column;
+  }
+}
+
+.mw-sentinel {
+  text-align: center;
+  padding: 20px;
+  color: var(--muted);
+  font-size: 13px;
+}
