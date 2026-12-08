@@ -294,3 +294,16 @@ ExecStart=/vol1/@appdata/spatial-3d-lab/scripts/run_studio3d.sh                 
   docker ps --filter name=qbittorrent
   docker logs --tail 30 qbittorrent
   ```
+
+## 9. NAS Docker TorrServer 种子边下边播引擎（P3）
+
+- **容器名**：`torrserver`（镜像 `ghcr.io/yourok/torrserver:latest`，`--network host`，监听端口 **`8095`**，避开旧服务 `8090`）。
+- **目录持久化**：`/vol2/docker/torrserver/config:/opt/ts/config`。
+- **环境变量**：`TS_PORT=8095`、`TS_CONF_PATH=/opt/ts/config`、`TS_TORR_DIR=/opt/ts/torrents`、`TS_DONTKILL=1`。
+- **推荐运行时设置**（`/settings`）：`CacheSize = 67108864`（64MB 内存/缓存窗）、`RemoveCacheOnDrop = true`、`ReaderReadAHead = 95`、`PreloadCache = 40`。
+- **常用运维**：
+  ```bash
+  curl -s http://127.0.0.1:8095/echo
+  docker ps --filter name=torrserver
+  docker logs --tail 30 torrserver
+  ```

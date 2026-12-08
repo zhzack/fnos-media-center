@@ -84,6 +84,10 @@ DEFAULT_ACQUIRE_CONFIG: dict[str, Any] = {
         "password": "adminadmin",
         "category": "Movie",
     },
+    "torrserver": {
+        "host": "http://127.0.0.1:8095",
+        "enabled": True,
+    },
 }
 
 _HISTORY_FILE_NAMES = (
@@ -100,7 +104,7 @@ def _normalize_config(raw: dict[str, Any] | None) -> dict[str, Any]:
         return cfg
     if "hide_jav" in raw:
         cfg["hide_jav"] = bool(raw["hide_jav"])
-    for section in ("indexers", "search", "downloader", "qbittorrent"):
+    for section in ("indexers", "search", "downloader", "qbittorrent", "torrserver"):
         incoming = raw.get(section)
         if not isinstance(incoming, dict):
             continue

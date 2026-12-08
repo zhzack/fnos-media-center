@@ -26,6 +26,7 @@ async function loadConfig() {
     const res = await api.hubConfigGet();
     if (res.success && res.config) {
       if (!res.config.downloader) res.config.downloader = { default: 'aria2' };
+      if (!res.config.torrserver) res.config.torrserver = { host: 'http://127.0.0.1:8095', enabled: true };
       cfg.value = res.config;
     }
   } catch (err: any) {
@@ -73,6 +74,20 @@ async function testQb() {
     showToast(`qBittorrent: ${res.msg} (${res.latency || 0}ms)`, res.reachable ? 'ok' : 'warn');
   } catch (err: any) {
     showToast('qBittorrent 测试失败: ' + err.message, 'error');
+  } finally {
+    probingKey.value = null;
+  }
+}
+
+async function testTorrServer() {
+  if (!cfg.value?.torrserver) return;
+  probingKey.value = 'torrserver';
+  try {
+    const res = await api.hubConfigTest({ indexer: 'torrserver', url: cfg.value.torrserver.host || '' });
+    probeResults.value = { ...probeResults.value, torrserver: { ok: Boolean(res.reachable), latency: res.latency || 0, msg: res.msg || '' } };
+    showToast(`TorrServer: ${res.msg} (${res.latency || 0}ms)`, res.reachable ? 'ok' : 'warn');
+  } catch (err: any) {
+    showToast('TorrServer 测试失败: ' + err.message, 'error');
   } finally {
     probingKey.value = null;
   }
@@ -221,6 +236,31 @@ onMounted(loadConfig);
             <input v-model="cfg.qbittorrent.category" type="text" placeholder="Movie" />
           </label>
         </div>
+      </div>
+
+      <div v-if="cfg.torrserver" class="row-card" style="flex-direction: column; align-items: stretch; gap: 10px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <strong style="font-size: 13px; color: var(--fg-default);">⚡ TorrServer 种子边下边播引擎</strong>
+            <span
+              v-if="probeResults.torrserver"
+              class="tag"
+              :style="probeResults.torrserver.ok ? 'color: var(--success); border-color: var(--success);' : 'color: var(--danger); border-color: var(--danger);'"
+            >
+              {{ probeResults.torrserver.ok ? `🟢 ${probeResults.torrserver.msg} (${probeResults.torrserver.latency}ms)` : `🔴 ${probeResults.torrserver.msg}` }}
+            </span>
+          </div>
+          <div style="display: flex; gap: 8px; align-items: center;">
+            <label class="chk-lbl"><input v-model="cfg.torrserver.enabled" type="checkbox" /> <span>启用边下边播</span></label>
+            <button class="btn-sm" :disabled="probingKey === 'torrserver'" @click="testTorrServer">
+              {{ probingKey === 'torrserver' ? '测试中...' : '⚡ 测试 TorrServer' }}
+            </button>
+          </div>
+        </div>
+        <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted);">
+          <span>TorrServer 服务地址 (默认 http://127.0.0.1:8095)</span>
+          <input v-model="cfg.torrserver.host" type="text" placeholder="http://127.0.0.1:8095" />
+        </label>
       </div>
     </template>
   </div>

@@ -212,3 +212,24 @@ def search_all_era_anime(
             "local_movie_id": local_mid,
         })
     return out
+
+
+def annotate_rules_with_library(rules: list[dict[str, Any]], movie_store: Any) -> list[dict[str, Any]]:
+    """Attach `local_movie_id` and `in_library` to each serialized bangumi rule via movie store title index."""
+    if not rules or movie_store is None:
+        return rules
+    try:
+        local_idx = movie_store._local_title_index(exclude_jav=True)
+    except Exception as exc:
+        logger.debug("Build local movie index for bangumi rules skipped: %s", exc)
+        return [{**r, "local_movie_id": None, "in_library": False} for r in rules]
+
+    out: list[dict[str, Any]] = []
+    for r in rules:
+        mid = movie_store._match_in_local(
+            str(r.get("official_title") or ""),
+            str(r.get("raw_title") or ""),
+            local_idx,
+        )
+        out.append({**r, "local_movie_id": mid, "in_library": mid is not None})
+    return out

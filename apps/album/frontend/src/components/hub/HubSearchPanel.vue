@@ -5,6 +5,7 @@ import { useToast } from '../../composables/useToast';
 import type { SearchHistoryEntry } from '../../types';
 import { pickBestTorrent } from '../movies/torrentSmartPick';
 import HubSourceMatrixBar from './HubSourceMatrixBar.vue';
+import TorrentStreamModal from './TorrentStreamModal.vue';
 
 const props = defineProps<{
   paths: any[];
@@ -43,6 +44,11 @@ const blockedNotice = ref('');
 const selectedIndices = ref<Set<number>>(new Set());
 const searchHistory = ref<SearchHistoryEntry[]>([]);
 const smartDownloading = ref(false);
+const streamTarget = ref<{ magnet: string; torrentUrl: string; title: string; poster: string } | null>(null);
+function openStreamModal(item: any) {
+  const poster = movieMeta.value?.poster ? `https://image.tmdb.org/t/p/w300${movieMeta.value.poster}` : '';
+  streamTarget.value = { magnet: item.magnet || '', torrentUrl: item.torrent_url || '', title: item.title || query.value, poster };
+}
 
 async function loadSearchHistory() {
   try {
@@ -469,25 +475,11 @@ function copySelectedMagnets() {
         style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-top: 6px; border-top: 1px dashed var(--border-subtle);"
       >
         <span class="meta" style="font-size: 11px;">🕒 搜索记录:</span>
-        <span
-          v-for="entry in searchHistory.slice(0, 10)"
-          :key="entry.id"
-          style="display: inline-flex; align-items: center; gap: 4px; background: var(--bg-sunken); border: 1px solid var(--border-default); border-radius: 999px; padding: 2px 8px; font-size: 11px;"
-        >
-          <button
-            style="background: none; border: none; color: var(--fg-default); cursor: pointer; padding: 0; font-size: 11px;"
-            :title="`点击立即恢复「${entry.query}」已记录的 ${entry.result_count} 条结果`"
-            @click="restoreFromHistory(entry)"
-          >
+        <span v-for="entry in searchHistory.slice(0, 10)" :key="entry.id" style="display: inline-flex; align-items: center; gap: 4px; background: var(--bg-sunken); border: 1px solid var(--border-default); border-radius: 999px; padding: 2px 8px; font-size: 11px;">
+          <button style="background: none; border: none; color: var(--fg-default); cursor: pointer; padding: 0; font-size: 11px;" :title="`点击立即恢复「${entry.query}」已记录的 ${entry.result_count} 条结果`" @click="restoreFromHistory(entry)">
             {{ entry.query }} ({{ entry.result_count }})
           </button>
-          <button
-            style="background: none; border: none; color: var(--fg-muted); cursor: pointer; padding: 0 0 0 2px; font-size: 10px;"
-            title="删除该条记录"
-            @click="deleteHistoryEntry(entry.id)"
-          >
-            ✕
-          </button>
+          <button style="background: none; border: none; color: var(--fg-muted); cursor: pointer; padding: 0 0 0 2px; font-size: 10px;" title="删除该条记录" @click="deleteHistoryEntry(entry.id)">✕</button>
         </span>
       </div>
 
@@ -653,18 +645,22 @@ function copySelectedMagnets() {
         </div>
         <div style="display: flex; gap: 6px; flex-wrap: wrap; flex-shrink: 0;">
           <button class="primary btn-sm" @click="handleDownload(item)">⬇️ 下载</button>
+          <button class="btn-sm" style="border-color: var(--brand); color: var(--brand);" title="通过 TorrServer 边下边播（免等待下载完成）" @click="openStreamModal(item)">⚡ 边下边播</button>
           <button class="btn-sm" title="推送到 qBittorrent WebUI" @click="handlePushQb([item])">📤 qB</button>
-          <a
-            :href="item.magnet"
-            class="btn-sm"
-            style="text-decoration: none; display: inline-flex; align-items: center; padding: 5px 10px; border: 1px solid var(--border); border-radius: 6px; color: var(--ui-text-soft); background: var(--surface2);"
-            title="调用本地默认 BT 客户端打开 (迅雷/BitComet/qB)"
-          >
-            🧲 打开
-          </a>
+          <a :href="item.magnet" class="btn-sm" style="text-decoration: none; display: inline-flex; align-items: center; padding: 5px 10px; border: 1px solid var(--border); border-radius: 6px; color: var(--ui-text-soft); background: var(--surface2);" title="调用本地默认 BT 客户端打开 (迅雷/BitComet/qB)">🧲 打开</a>
           <button class="btn-sm" @click="copyText(item.magnet)">📋</button>
         </div>
       </div>
     </div>
+    <TorrentStreamModal
+      :visible="!!streamTarget"
+      :magnet="streamTarget?.magnet || ''"
+      :torrent-url="streamTarget?.torrentUrl || ''"
+      :title="streamTarget?.title || ''"
+      :poster="streamTarget?.poster || ''"
+      :save-dir="selectedDir"
+      @close="streamTarget = null"
+      @saved-to-qb="emit('refresh-tasks')"
+    />
   </div>
 </template>

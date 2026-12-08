@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import { bangumiApi } from '../../api/bangumiApi';
 import { useToast } from '../../composables/useToast';
 import BangumiAllEraSearchModal from './BangumiAllEraSearchModal.vue';
+import TorrentStreamModal from './TorrentStreamModal.vue';
 import type {
   BangumiCalendarDay,
   BangumiCalendarShow,
@@ -18,7 +20,18 @@ const emit = defineEmits<{
   (e: 'refresh-tasks'): void;
 }>();
 
+const router = useRouter();
 const { showToast } = useToast();
+
+const streamTarget = ref<{ magnet: string; torrentUrl: string; title: string; poster: string; saveDir: string } | null>(null);
+function openWatchMovie(movieId?: number | null, playNow = true) {
+  if (!movieId) return;
+  void router.push({ name: 'movies', query: playNow ? { movieId: String(movieId), play: '1' } : { movieId: String(movieId) } });
+}
+function openStreamItem(it: BangumiItem) {
+  if (!it.magnet && !it.torrent_url) return;
+  streamTarget.value = { magnet: it.magnet || '', torrentUrl: it.torrent_url || '', title: it.raw_title, poster: '', saveDir: '' };
+}
 
 type BgTab = 'rules' | 'calendar' | 'feeds' | 'logs';
 const activeTab = ref<BgTab>('rules');
@@ -574,15 +587,18 @@ onMounted(() => {
 
       <div v-else class="ab-rule-grid">
         <div v-for="rule in rules" :key="rule.rule_id" class="ab-rule-card" :class="{ paused: !rule.enabled }">
-          <div class="ab-rule-poster">
+          <div class="ab-rule-poster" :class="{ playable: !!rule.local_movie_id }" :title="rule.local_movie_id ? '点击直接续播' : ''" @click="rule.local_movie_id && openWatchMovie(rule.local_movie_id, true)">
             <img v-if="rule.poster_url" :src="rule.poster_url" loading="lazy" :alt="rule.official_title" />
             <div v-else class="ab-rule-poster-ph">🌸</div>
             <span class="ab-season-badge">S{{ String(rule.season).padStart(2, '0') }}</span>
             <span v-if="rule.air_weekday > 0" class="ab-day-badge">{{ WEEKDAY_LABELS[rule.air_weekday] }}</span>
+            <span v-if="rule.local_movie_id" class="ab-play-overlay">▶ 观看</span>
             <span v-if="!rule.enabled" class="ab-paused-mask">已暂停</span>
           </div>
           <div class="ab-rule-body">
-            <div class="ab-rule-title" :title="rule.official_title">{{ rule.official_title }}</div>
+            <div class="ab-rule-title" :class="{ clickable: !!rule.local_movie_id }" :title="rule.local_movie_id ? '点击进详情选集' : rule.official_title" @click="rule.local_movie_id && openWatchMovie(rule.local_movie_id, false)">
+              {{ rule.official_title }}
+            </div>
             <div class="ab-rule-meta">
               <span v-if="rule.group_name" class="tag">{{ rule.group_name }}</span>
               <span class="tag art">{{ rule.resolution || '1080p' }}</span>
@@ -595,7 +611,8 @@ onMounted(() => {
               <template v-if="rule.latest_episode > 0"> · 最新 E{{ String(rule.latest_episode).padStart(2, '0') }}</template>
             </div>
             <div class="ab-rule-actions">
-              <button class="btn-sm primary" :disabled="backfilling || polling" title="扫描并多源补齐本番缺失/孤儿集数" @click="handleBackfill(rule.rule_id)">
+              <button v-if="rule.local_movie_id" class="btn-sm primary" title="直接播放本地已入库剧集" @click="openWatchMovie(rule.local_movie_id, true)">▶ 观看</button>
+              <button class="btn-sm" :class="{ primary: !rule.local_movie_id }" :disabled="backfilling || polling" title="扫描并多源补齐本番缺失/孤儿集数" @click="handleBackfill(rule.rule_id)">
                 🩹 补缺
               </button>
               <button class="btn-sm" title="编辑过滤/重命名规则" @click="openEditRule(rule)">✏️</button>
@@ -646,11 +663,11 @@ onMounted(() => {
       <div v-else-if="!currentDayShows.length" class="sentinel">当日暂无新番放送数据，可点击「刷新日历」重试。</div>
       <div v-else class="ab-cal-grid">
         <div v-for="show in currentDayShows" :key="show.bangumi_id || show.title" class="ab-cal-card">
-          <div class="ab-cal-poster">
+          <div class="ab-cal-poster" :class="{ playable: !!(show.in_library && show.local_movie_id) }" :title="show.in_library && show.local_movie_id ? '点击直接观看' : ''" @click="show.in_library && show.local_movie_id && openWatchMovie(show.local_movie_id, true)">
             <img v-if="show.poster_url" :src="show.poster_url" loading="lazy" :alt="show.title" />
             <div v-else class="ab-rule-poster-ph">🌸</div>
             <span v-if="show.rating > 0" class="ab-cal-rating">★ {{ show.rating }}</span>
-            <span v-if="show.in_library" class="ab-cal-lib">已在库</span>
+            <span v-if="show.in_library" class="ab-cal-lib">{{ show.local_movie_id ? '▶ 观看' : '已在库' }}</span>
           </div>
           <div class="ab-cal-info">
             <div class="ab-rule-title" :title="show.title">{{ show.title }}</div>
@@ -747,6 +764,7 @@ onMounted(() => {
           <div v-if="it.error_msg" style="font-size: 11.5px; color: var(--danger);">⚠️ {{ it.error_msg }}</div>
         </div>
         <div style="display: flex; gap: 6px; align-items: center;">
+          <button v-if="it.magnet || it.torrent_url" class="btn-sm" title="通过 TorrServer 秒开边下边播" @click="openStreamItem(it)">⚡ 边下边播</button>
           <button v-if="it.status === 'error'" class="btn-sm primary" @click="handleRetryItem(it, false)">🔄 重试推送</button>
           <button
             v-if="(it.status === 'error' || it.status === 'downloading') && it.episode !== null"
@@ -976,6 +994,16 @@ onMounted(() => {
       @close="showAllEraModal = false"
       @subscribed="loadAll(); emit('refresh-tasks')"
     />
+    <TorrentStreamModal
+      :visible="!!streamTarget"
+      :magnet="streamTarget?.magnet || ''"
+      :torrent-url="streamTarget?.torrentUrl || ''"
+      :title="streamTarget?.title || ''"
+      :save-dir="overview?.config?.default_save_root || ''"
+      qb-category="Bangumi"
+      @close="streamTarget = null"
+      @saved-to-qb="emit('refresh-tasks')"
+    />
   </div>
 </template>
 
@@ -1083,6 +1111,13 @@ onMounted(() => {
   color: #fbbf24;
 }
 
+.ab-rule-poster.playable, .ab-cal-poster.playable, .ab-rule-title.clickable { cursor: pointer; }
+.ab-play-overlay {
+  position: absolute; inset: auto 8px 8px auto; padding: 3px 9px; border-radius: 999px;
+  background: rgba(14, 165, 233, 0.92); color: #fff; font-size: 11px; font-weight: 700;
+  opacity: 0.92; transition: transform 0.15s ease;
+}
+.ab-rule-poster.playable:hover .ab-play-overlay { transform: scale(1.06); }
 .ab-rule-body { padding: 10px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
 .ab-rule-title { font-size: 13.5px; font-weight: 700; color: var(--ui-text-bright); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ab-rule-meta { display: flex; gap: 4px; flex-wrap: wrap; }

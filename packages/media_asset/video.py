@@ -251,37 +251,7 @@ def get_or_build_video_stream(src_path: Path, cache_dir: Path) -> tuple[Path, st
     return src_path, "application/octet-stream"
 
 
-def iter_live_remux_mp4(
-    src_path: Path,
-    *,
-    audio_index: int = 0,
-    start_sec: float = 0.0,
-    transcode_video: bool = False,
-):
-    """Stream on-the-fly fragmented MP4 with selected audio track transcoded to AAC."""
-    if not src_path.is_file():
-        raise FileNotFoundError(f"Video not found: {src_path}")
-    ffmpeg = shutil.which("ffmpeg")
-    if not ffmpeg:
-        raise RuntimeError("服务器未安装 ffmpeg，无法启用实时转封装")
-
-    cmd = [ffmpeg, "-hide_banner", "-v", "error"]
-    if start_sec > 0.5:
-        cmd.extend(["-ss", f"{start_sec:.2f}"])
-    cmd.extend(["-i", str(src_path), "-map", "0:v:0", "-map", f"0:a:{max(0, int(audio_index))}?"])
-    if transcode_video:
-        cmd.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"])
-    else:
-        cmd.extend(["-c:v", "copy"])
-    cmd.extend([
-        "-c:a", "aac",
-        "-ac", "2",
-        "-b:a", "192k",
-        "-movflags", "frag_keyframe+empty_moov+default_base_moof",
-        "-f", "mp4",
-        "pipe:1",
-    ])
-
+def _stream_ffmpeg_remux_cmd(cmd: list[str]):
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=65536)
     try:
         assert proc.stdout is not None
@@ -297,3 +267,70 @@ def iter_live_remux_mp4(
                 proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 proc.kill()
+
+
+def _build_remux_cmd(
+    source_input: str,
+    *,
+    audio_index: int = 0,
+    start_sec: float = 0.0,
+    transcode_video: bool = False,
+    network_reconnect: bool = False,
+) -> list[str]:
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("服务器未安装 ffmpeg，无法启用实时转封装")
+    cmd = [ffmpeg, "-hide_banner", "-v", "error"]
+    if network_reconnect:
+        cmd.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
+    if start_sec > 0.5:
+        cmd.extend(["-ss", f"{start_sec:.2f}"])
+    cmd.extend(["-i", source_input, "-map", "0:v:0", "-map", f"0:a:{max(0, int(audio_index))}?"])
+    if transcode_video:
+        cmd.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"])
+    else:
+        cmd.extend(["-c:v", "copy"])
+    cmd.extend([
+        "-c:a", "aac",
+        "-ac", "2",
+        "-b:a", "192k",
+        "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+        "-f", "mp4",
+        "pipe:1",
+    ])
+    return cmd
+
+
+def iter_live_remux_mp4(
+    src_path: Path,
+    *,
+    audio_index: int = 0,
+    start_sec: float = 0.0,
+    transcode_video: bool = False,
+):
+    """Stream on-the-fly fragmented MP4 with selected audio track transcoded to AAC."""
+    if not src_path.is_file():
+        raise FileNotFoundError(f"Video not found: {src_path}")
+    cmd = _build_remux_cmd(str(src_path), audio_index=audio_index, start_sec=start_sec, transcode_video=transcode_video)
+    return _stream_ffmpeg_remux_cmd(cmd)
+
+
+def iter_live_remux_url(
+    stream_url: str,
+    *,
+    audio_index: int = 0,
+    start_sec: float = 0.0,
+    transcode_video: bool = False,
+):
+    """Stream remote HTTP(S) media (e.g. TorrServer) via live fragmented-MP4 remux or H.264/AAC transcode."""
+    clean_url = str(stream_url or "").strip()
+    if not clean_url.startswith(("http://", "https://")):
+        raise ValueError("仅支持 HTTP/HTTPS 媒体流地址")
+    cmd = _build_remux_cmd(
+        clean_url,
+        audio_index=audio_index,
+        start_sec=start_sec,
+        transcode_video=transcode_video,
+        network_reconnect=True,
+    )
+    return _stream_ffmpeg_remux_cmd(cmd)

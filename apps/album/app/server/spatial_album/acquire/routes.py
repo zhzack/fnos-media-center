@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 from typing import Any, Callable
 
-from fastapi import Depends, FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+import requests
 
+from media_asset import iter_live_remux_url
 from spatial_album.acquire.service import AcquireService
 
 
@@ -139,3 +141,96 @@ def register_acquire_routes(
     @app.post("/api/v1/acquire/parse_codes")
     def acquire_parse_codes(payload: dict[str, Any] = Depends(_lenient_json_body)) -> dict[str, Any]:
         return acquire_svc.parse_codes(payload, exclude_jav=hide_jav())
+
+    @app.get("/api/v1/acquire/torrserver/status")
+    def torrserver_status() -> dict[str, Any]:
+        return acquire_svc.get_torrserver_status()
+
+    @app.post("/api/v1/acquire/torrserver/prepare")
+    def torrserver_prepare(payload: dict[str, Any] = Depends(_lenient_json_body)) -> dict[str, Any]:
+        try:
+            return acquire_svc.torrserver_prepare(payload, exclude_jav=hide_jav())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @app.get("/api/v1/acquire/torrserver/info")
+    def torrserver_info(hash: str = Query(...)) -> dict[str, Any]:
+        try:
+            return acquire_svc.torrserver_info(hash)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @app.post("/api/v1/acquire/torrserver/drop")
+    def torrserver_drop(payload: dict[str, Any] = Depends(_lenient_json_body)) -> dict[str, Any]:
+        try:
+            return acquire_svc.torrserver_drop(str(payload.get("hash") or ""))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/v1/acquire/torrserver/stream")
+    def torrserver_stream(
+        request: Request,
+        hash: str = Query(...),
+        index: int = Query(default=1, ge=1),
+        remux: bool = Query(default=False),
+        transcode_video: bool = Query(default=False),
+        audio: int = Query(default=0, ge=0),
+        start: float = Query(default=0.0, ge=0.0),
+    ) -> StreamingResponse:
+        try:
+            upstream_url = acquire_svc.torrserver_stream_url(hash, index)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        if remux or transcode_video or audio > 0 or start > 0.5:
+            try:
+                return StreamingResponse(
+                    iter_live_remux_url(
+                        upstream_url,
+                        audio_index=audio,
+                        start_sec=start,
+                        transcode_video=transcode_video,
+                    ),
+                    media_type="video/mp4",
+                    headers={"Cache-Control": "no-store"},
+                )
+            except (ValueError, RuntimeError) as exc:
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+        req_headers = {}
+        if request.headers.get("range"):
+            req_headers["Range"] = request.headers["range"]
+        try:
+            upstream = requests.get(
+                upstream_url,
+                headers=req_headers,
+                stream=True,
+                proxies={"http": None, "https": None},
+                timeout=(10, None),
+            )
+        except requests.RequestException as exc:
+            raise HTTPException(status_code=502, detail=f"连接 TorrServer 流失败: {exc}") from exc
+
+        if upstream.status_code >= 400:
+            upstream.close()
+            raise HTTPException(status_code=upstream.status_code, detail="TorrServer 媒体流暂不可用")
+
+        fwd_headers: dict[str, str] = {"Cache-Control": "no-store", "Accept-Ranges": "bytes"}
+        for hdr in ("Content-Length", "Content-Range"):
+            if upstream.headers.get(hdr):
+                fwd_headers[hdr] = upstream.headers[hdr]
+        media_type = upstream.headers.get("Content-Type") or "video/mp4"
+
+        def _iter_upstream():
+            try:
+                for chunk in upstream.iter_content(chunk_size=65536):
+                    if chunk:
+                        yield chunk
+            finally:
+                upstream.close()
+
+        return StreamingResponse(_iter_upstream(), status_code=upstream.status_code, media_type=media_type, headers=fwd_headers)

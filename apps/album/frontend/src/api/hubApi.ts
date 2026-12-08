@@ -79,4 +79,31 @@ export const hubApi = {
   }) => postJson<any>(resolveMediaHubUrl('config/test'), payload),
   hubParseCodes: (payload: { text?: string; url?: string }) =>
     postJson<any>(resolveMediaHubUrl('parse_codes'), payload),
+  hubTorrServerStatus: () => apiRequest<any>(resolveMediaHubUrl('torrserver/status')),
+  hubTorrServerPrepare: (payload: {
+    magnet?: string;
+    torrent_url?: string;
+    title?: string;
+    poster?: string;
+    type?: string;
+  }) => postJson<any>(resolveMediaHubUrl('torrserver/prepare'), payload),
+  hubTorrServerInfo: (hash: string) =>
+    apiRequest<any>(resolveMediaHubUrl(`torrserver/info?hash=${encodeURIComponent(hash)}`)),
+  hubTorrServerDrop: (hash: string) =>
+    postJson<any>(resolveMediaHubUrl('torrserver/drop'), { hash }),
+  resolveTorrServerStreamUrl: (params: {
+    hash: string;
+    index: number;
+    remux?: boolean;
+    transcode_video?: boolean;
+    audio?: number;
+    start?: number;
+  }) => {
+    const qs = new URLSearchParams({ hash: params.hash, index: String(params.index) });
+    if (params.remux) qs.set('remux', '1');
+    if (params.transcode_video) qs.set('transcode_video', '1');
+    if (params.audio) qs.set('audio', String(params.audio));
+    if (params.start && params.start > 0.5) qs.set('start', String(params.start));
+    return resolveMediaHubUrl(`torrserver/stream?${qs.toString()}`);
+  },
 };

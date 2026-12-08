@@ -703,6 +703,8 @@ export interface BangumiRule {
   enabled: boolean;
   auto_scrape: boolean;
   filter_tags: string[];
+  local_movie_id?: number | null;
+  in_library?: boolean;
   created_at: string;
   updated_at: string;
 }

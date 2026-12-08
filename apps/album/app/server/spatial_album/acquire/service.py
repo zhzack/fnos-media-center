@@ -16,6 +16,14 @@ from spatial_album.acquire.aria2_client import Aria2Client, default_download_dir
 from spatial_album.acquire.config import AcquireConfigStore, test_indexer_connection
 from spatial_album.acquire.qb_client import fetch_qb_tasks, push_to_qbittorrent, qb_task_action, test_qb_connection
 from spatial_album.acquire.routing import list_routing_presets
+from spatial_album.acquire.torrserver_client import (
+    build_torrserver_stream_url,
+    drop_torrserver_torrent,
+    get_torrserver_info,
+    list_torrserver_torrents,
+    prepare_torrserver_stream,
+    test_torrserver_connection,
+)
 from spatial_album.acquire.search_jav import (
     JavMagnetSearcher,
     TrackerVerifier,
@@ -185,6 +193,9 @@ class AcquireService:
                     "password": str(payload.get("password") or ""),
                 }
             )
+            return {"success": True, "reachable": ok, "latency": latency, "msg": msg}
+        if key == "torrserver":
+            ok, latency, msg = test_torrserver_connection({"host": str(payload.get("url") or payload.get("host") or "")})
             return {"success": True, "reachable": ok, "latency": latency, "msg": msg}
         ok, latency, msg = test_indexer_connection(
             key,
@@ -515,3 +526,34 @@ class AcquireService:
         if self._is_hide_jav(exclude_jav) and mode == "jav":
             return {"success": False, "error": "当前已开启隐藏 JAV 内容"}
         return self.refresh_feiniu()
+
+    def get_torrserver_status(self) -> dict[str, Any]:
+        cfg = self.config_store.load()
+        return list_torrserver_torrents(cfg.get("torrserver", {}))
+
+    def torrserver_prepare(self, payload: dict[str, Any], *, exclude_jav: bool | None = None) -> dict[str, Any]:
+        if self._is_hide_jav(exclude_jav) and str(payload.get("type", "") or "").lower() in ("jav", "anime_adult"):
+            return {"success": False, "error": "当前已开启隐藏成人向内容"}
+        cfg = self.config_store.load()
+        app_cfg = self._app_settings()
+        proxy = str((cfg.get("search") or {}).get("proxy") or app_cfg.get("http_proxy") or "")
+        return prepare_torrserver_stream(
+            cfg.get("torrserver", {}),
+            magnet=str(payload.get("magnet") or "").strip(),
+            torrent_url=str(payload.get("torrent_url") or "").strip(),
+            title=str(payload.get("title") or "").strip(),
+            poster=str(payload.get("poster") or "").strip(),
+            proxy=proxy,
+        )
+
+    def torrserver_info(self, info_hash: str) -> dict[str, Any]:
+        cfg = self.config_store.load()
+        return get_torrserver_info(cfg.get("torrserver", {}), info_hash)
+
+    def torrserver_drop(self, info_hash: str) -> dict[str, Any]:
+        cfg = self.config_store.load()
+        return drop_torrserver_torrent(cfg.get("torrserver", {}), info_hash)
+
+    def torrserver_stream_url(self, info_hash: str, file_index: int = 1) -> str:
+        cfg = self.config_store.load()
+        return build_torrserver_stream_url(cfg.get("torrserver", {}), info_hash, file_index)

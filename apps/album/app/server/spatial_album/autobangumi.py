@@ -494,7 +494,7 @@ class AutoBangumiManager:
             rows = conn.execute(
                 f"SELECT * FROM bangumi_rules {where} ORDER BY enabled DESC, air_weekday ASC, updated_at DESC"
             ).fetchall()
-        return [self._serialize_rule(r) for r in rows]
+        return catalog_search.annotate_rules_with_library([self._serialize_rule(r) for r in rows], self.movie_store)
 
     def get_rule(self, rule_id: str) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:
