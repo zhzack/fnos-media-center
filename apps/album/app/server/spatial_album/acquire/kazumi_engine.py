@@ -364,6 +364,20 @@ class KazumiEngine:
                     stats.append({"rule": rname, "ok": True, "count": len(found)})
                 except Exception as exc:
                     stats.append({"rule": rname, "ok": False, "count": 0, "error": str(exc)})
+        q_low = clean_q.lower()
+
+        def _sort_key(it: dict[str, Any]) -> tuple[int, int, str]:
+            mode_rank = 0 if str(it.get("mode") or "") == "api" else 1
+            t_low = str(it.get("title") or "").strip().lower()
+            if t_low == q_low:
+                match_rank = 0
+            elif q_low in t_low:
+                match_rank = 1
+            else:
+                match_rank = 2
+            return (mode_rank, match_rank, t_low)
+
+        items.sort(key=_sort_key)
         return {"success": True, "query": clean_q, "items": items, "rule_stats": stats}
 
     def get_chapters(self, rule_name: str, source_url: str) -> dict[str, Any]:
@@ -381,6 +395,32 @@ class KazumiEngine:
             if resp.status_code != 200:
                 raise RuntimeError(f"获取剧集目录失败 (HTTP {resp.status_code})")
             data = resp.json()
+            fmt = str(ccfg.get("format") or "delimited").lower()
+            roads_api: list[dict[str, Any]] = []
+            if fmt == "nested":
+                roads_path = str(ccfg.get("roadsPath") or "").strip()
+                road_name_path = str(ccfg.get("roadNamePath") or "").strip()
+                eps_path = str(ccfg.get("episodesPath") or "$.data[*]").strip()
+                ep_name_path = str(ccfg.get("episodeNamePath") or "$.name").strip()
+                ep_url_path = str(ccfg.get("episodeUrlPath") or "$.url").strip()
+                road_objs = eval_json_path(data, roads_path) if roads_path else [data]
+                if not isinstance(road_objs, list):
+                    road_objs = [road_objs] if road_objs is not None else []
+                for idx, robj in enumerate(road_objs):
+                    ep_rows = eval_json_path(robj, eps_path)
+                    if not isinstance(ep_rows, list):
+                        continue
+                    eps: list[dict[str, Any]] = []
+                    for ep_idx, erow in enumerate(ep_rows, start=1):
+                        ep_t = str(eval_json_path(erow, ep_name_path) or f"第 {ep_idx} 集").strip()
+                        ep_u = str(eval_json_path(erow, ep_url_path) or "").strip() if ep_url_path else ""
+                        if ep_u:
+                            eps.append({"index": ep_idx, "title": ep_t, "url": ep_u})
+                    if eps:
+                        r_t = str(eval_json_path(robj, road_name_path) or "").strip() if road_name_path else ""
+                        roads_api.append({"name": r_t or f"线路 {idx + 1}", "episodes": eps})
+                return {"success": True, "rule_name": rule["name"], "roads": roads_api}
+
             names_raw = str(eval_json_path(data, str(ccfg.get("roadNamesPath") or "")) or "")
             eps_raw = str(eval_json_path(data, str(ccfg.get("roadEpisodesPath") or "")) or "")
             r_sep = str(ccfg.get("roadSeparator") or "$$$")
@@ -388,9 +428,8 @@ class KazumiEngine:
             f_sep = str(ccfg.get("fieldSeparator") or "$")
             road_names = names_raw.split(r_sep) if names_raw else []
             road_chunks = eps_raw.split(r_sep) if eps_raw else []
-            roads_api: list[dict[str, Any]] = []
             for idx, chunk in enumerate(road_chunks):
-                eps: list[dict[str, Any]] = []
+                eps = []
                 for ep_idx, pair in enumerate([x for x in chunk.split(e_sep) if x.strip()], start=1):
                     parts = pair.split(f_sep, 1)
                     ep_title = parts[0].strip() if len(parts) == 2 else f"第 {ep_idx} 集"

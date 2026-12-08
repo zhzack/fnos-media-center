@@ -233,3 +233,115 @@ def annotate_rules_with_library(rules: list[dict[str, Any]], movie_store: Any) -
         )
         out.append({**r, "local_movie_id": mid, "in_library": mid is not None})
     return out
+
+
+_INFOBOX_KEYS = (
+    "中文名",
+    "话数",
+    "放送开始",
+    "放送星期",
+    "导演",
+    "原作",
+    "动画制作",
+    "人物设定",
+    "音乐",
+    "别名",
+)
+
+
+def _format_infobox(raw_box: Any) -> list[dict[str, str]]:
+    if not isinstance(raw_box, list):
+        return []
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for item in raw_box:
+        if not isinstance(item, dict):
+            continue
+        k = str(item.get("key") or "").strip()
+        if not k or k in seen or k not in _INFOBOX_KEYS:
+            continue
+        val = item.get("value")
+        if isinstance(val, list):
+            parts = [str(x.get("v") if isinstance(x, dict) else x).strip() for x in val]
+            v_str = " / ".join([p for p in parts if p][:4])
+        else:
+            v_str = str(val or "").strip()
+        if v_str:
+            seen.add(k)
+            out.append({"key": k, "value": v_str})
+    return out
+
+
+def fetch_subject_detail(
+    bangumi_id: str,
+    *,
+    http_get_json: Callable[[str], Any | None],
+    cache_get: Callable[[str, str, int], Any | None],
+    cache_set: Callable[[str, str, Any, str, str], None],
+    rules: list[dict[str, Any]],
+    movie_store: Any,
+) -> dict[str, Any]:
+    """Fetch and cache full Bangumi.tv subject metadata (synopsis, tags, staff, eps) with live local links."""
+    bid = str(bangumi_id or "").strip()
+    if not bid.isdigit():
+        raise ValueError("无效的 Bangumi 条目 ID")
+
+    raw = cache_get("bangumi_subject", bid, 24 * 3600)
+    if not isinstance(raw, dict) or not raw.get("id"):
+        fetched = http_get_json(f"https://api.bgm.tv/v0/subjects/{bid}")
+        if not isinstance(fetched, dict) or not fetched.get("id"):
+            raise RuntimeError(f"未能从 Bangumi.tv 获取条目 {bid} 详情")
+        raw = fetched
+        cache_set("bangumi_subject", bid, raw, str(raw.get("name_cn") or raw.get("name") or bid).lower(), "bangumi")
+
+    cn_name = str(raw.get("name_cn") or "").strip()
+    orig_name = str(raw.get("name") or "").strip()
+    title = cn_name or orig_name or f"Bangumi #{bid}"
+    imgs = raw.get("images") if isinstance(raw.get("images"), dict) else {}
+    poster = str(imgs.get("large") or imgs.get("common") or imgs.get("medium") or "")
+    rating_obj = raw.get("rating") if isinstance(raw.get("rating"), dict) else {}
+    tags_raw = raw.get("tags") if isinstance(raw.get("tags"), list) else []
+    tags = [str(t.get("name") or "").strip() for t in tags_raw if isinstance(t, dict) and t.get("name")][:10]
+    infobox = _format_infobox(raw.get("infobox"))
+
+    sub_rule_id = ""
+    t_key = norm_title_key(title)
+    o_key = norm_title_key(orig_name)
+    for r in rules:
+        if str(r.get("bangumi_id") or "") == bid:
+            sub_rule_id = str(r.get("rule_id") or "")
+            break
+        rk = norm_title_key(str(r.get("official_title") or ""))
+        if rk and (rk == t_key or (o_key and rk == o_key)):
+            sub_rule_id = str(r.get("rule_id") or "")
+            break
+
+    local_mid: int | None = None
+    if movie_store is not None:
+        try:
+            local_idx = movie_store._local_title_index(exclude_jav=True)
+            local_mid = movie_store._match_in_local(title, orig_name, local_idx)
+        except Exception:
+            local_mid = None
+
+    return {
+        "bangumi_id": bid,
+        "title": title,
+        "original_title": orig_name,
+        "poster_url": poster,
+        "summary": str(raw.get("summary") or "").strip(),
+        "air_date": str(raw.get("date") or "").strip(),
+        "platform": str(raw.get("platform") or "").strip(),
+        "eps": int(raw.get("eps") or 0),
+        "total_episodes": int(raw.get("total_episodes") or raw.get("eps") or 0),
+        "rating": round(float(rating_obj.get("score") or 0.0), 1),
+        "rating_total": int(rating_obj.get("total") or 0),
+        "rank": int(rating_obj.get("rank") or 0),
+        "tags": tags,
+        "infobox": infobox,
+        "bgm_url": f"https://bgm.tv/subject/{bid}",
+        "subscribed": bool(sub_rule_id),
+        "rule_id": sub_rule_id,
+        "in_library": local_mid is not None,
+        "local_movie_id": local_mid,
+    }

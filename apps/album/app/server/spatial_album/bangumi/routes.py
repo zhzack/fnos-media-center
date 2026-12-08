@@ -184,6 +184,27 @@ def register_bangumi_routes(app: FastAPI, *, bangumi_mgr: Any) -> None:
     def search_bangumi_catalog(q: str = "", limit: int = Query(default=20, ge=1, le=25)) -> dict[str, Any]:
         return {"items": bangumi_mgr.search_anime_catalog(q, limit=limit)}
 
+    @app.get("/api/v1/bangumi/subject/{bangumi_id}")
+    def get_bangumi_subject_detail(bangumi_id: str) -> dict[str, Any]:
+        from spatial_album.bangumi import catalog_search
+
+        try:
+            detail = catalog_search.fetch_subject_detail(
+                bangumi_id,
+                http_get_json=lambda u: bangumi_mgr._http_get_json(u, timeout=8.0, proxy_first=False),
+                cache_get=lambda ns, key, age: bangumi_mgr.movie_store.get_scrape_cache(ns, key, max_age_sec=age),
+                cache_set=lambda ns, key, val, qn, src: bangumi_mgr.movie_store.set_scrape_cache(
+                    ns, key, val, query_norm=qn, source=src
+                ),
+                rules=bangumi_mgr.list_rules(enabled_only=False),
+                movie_store=bangumi_mgr.movie_store,
+            )
+            return {"ok": True, "subject": detail}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
     @app.get("/api/v1/bangumi/rules")
     def list_bangumi_rules(enabled_only: bool = False) -> dict[str, Any]:
         return {"items": bangumi_mgr.list_rules(enabled_only=enabled_only)}

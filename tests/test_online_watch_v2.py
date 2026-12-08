@@ -1,0 +1,165 @@
+"""Tests for online-watch v2: Kazumi nested chapter API, api-first ranking, and Bangumi subject detail route."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+ALBUM_SERVER_DIR = REPO_ROOT / "apps" / "album" / "app" / "server"
+for _p in (str(ALBUM_SERVER_DIR), str(REPO_ROOT / "packages")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from spatial_album.acquire import kazumi_xpath  # noqa: E402
+from spatial_album.app import create_album_app  # noqa: E402
+from spatial_album.bangumi import catalog_search  # noqa: E402
+from spatial_album.store import AlbumStore  # noqa: E402
+
+
+class _Resp:
+    def __init__(self, *, status_code: int = 200, text: str = "", json_data: Any = None, url: str = "https://site.test/"):
+        self.status_code = status_code
+        self.text = text
+        self._json = json_data
+        self.url = url
+
+    def json(self) -> Any:
+        return self._json
+
+
+def test_nested_chapter_api_and_api_first_ranking(tmp_path: Path, monkeypatch):
+    app = create_album_app(AlbumStore(tmp_path / "data"), auto_scan_on_startup=False)
+    monkeypatch.setattr(kazumi_xpath.socket, "getaddrinfo", lambda *a, **kw: [(2, 1, 6, "", ("93.184.216.34", 80))])
+
+    nested_rule = {
+        "name": "NestedAPI",
+        "baseURL": "https://nested.example.com",
+        "searchMode": "api",
+        "chapterMode": "api",
+        "searchApiConfig": {
+            "request": {"method": "GET", "url": "https://nested.example.com/search", "query": {"q": "@keyword"}},
+            "listPath": "$.list[*]",
+            "namePath": "$.name",
+            "sourcePath": "$.id",
+        },
+        "chapterApiConfig": {
+            "request": {"method": "GET", "url": "https://nested.example.com/detail/@source"},
+            "format": "nested",
+            "roadsPath": "$.data.sources[*]",
+            "roadNamePath": "$.sourceName",
+            "episodesPath": "$.episodes[*]",
+            "episodeNamePath": "$.name",
+            "episodeUrlPath": "$.url",
+        },
+    }
+    xpath_rule = {
+        "name": "HtmlSite",
+        "baseURL": "https://html.example.com/",
+        "searchURL": "https://html.example.com/s?wd=@keyword",
+        "searchList": "//ul/li",
+        "searchName": "//a",
+        "searchResult": "//a",
+    }
+
+    def _mock_http(url: str, **kwargs):
+        if "nested.example.com/search" in url:
+            return _Resp(json_data={"list": [{"id": "7", "name": "葬送的芙莉莲 第二季"}]}, url=url)
+        if "nested.example.com/detail/7" in url:
+            return _Resp(
+                json_data={
+                    "data": {
+                        "sources": [
+                            {"sourceName": "A线", "episodes": [{"name": "第01集", "url": "https://cdn.example.com/a1.mp4"}]},
+                            {"sourceName": "B线", "episodes": [{"name": "第01集", "url": "https://cdn.example.com/b1.mp4"}, {"name": "第02集", "url": "https://cdn.example.com/b2.mp4"}]},
+                        ]
+                    }
+                },
+                url=url,
+            )
+        if "html.example.com/s" in url:
+            return _Resp(text="<ul><li><a href='/v/1'>葬送的芙莉莲</a></li></ul>", url=url)
+        return _Resp(status_code=404, url=url)
+
+    monkeypatch.setattr(app.state.acquire_svc.kazumi_engine, "_http_fetch", _mock_http)
+
+    with TestClient(app) as client:
+        assert client.post("/api/v1/acquire/online/rules/import", json={"rules": [xpath_rule, nested_rule]}).status_code == 200
+
+        items = client.post("/api/v1/acquire/online/search", json={"query": "葬送的芙莉莲"}).json()["items"]
+        assert [it["rule_name"] for it in items] == ["NestedAPI", "HtmlSite"], "api 直链规则应排在 xpath 规则之前"
+
+        ch = client.post("/api/v1/acquire/online/chapters", json={"rule_name": "NestedAPI", "source_url": "7"}).json()
+        assert [r["name"] for r in ch["roads"]] == ["A线", "B线"]
+        assert ch["roads"][1]["episodes"][1] == {"index": 2, "title": "第02集", "url": "https://cdn.example.com/b2.mp4"}
+
+
+def test_fetch_subject_detail_formats_and_caches():
+    calls: list[str] = []
+    cache: dict[tuple[str, str], Any] = {}
+    raw = {
+        "id": 400602,
+        "name": "葬送のフリーレン",
+        "name_cn": "葬送的芙莉莲",
+        "summary": "勇者一行打倒魔王之后的故事。",
+        "date": "2023-09-29",
+        "platform": "TV",
+        "eps": 28,
+        "total_episodes": 28,
+        "images": {"large": "https://lain.bgm.tv/l/frieren.jpg"},
+        "rating": {"score": 8.53, "total": 30000, "rank": 12},
+        "tags": [{"name": "奇幻"}, {"name": "治愈"}],
+        "infobox": [
+            {"key": "导演", "value": "斋藤圭一郎"},
+            {"key": "别名", "value": [{"v": "Frieren"}, {"v": "芙莉莲"}]},
+            {"key": "官方网站", "value": "https://example.com"},
+        ],
+    }
+
+    def _get(url: str):
+        calls.append(url)
+        return raw
+
+    kwargs = dict(
+        http_get_json=_get,
+        cache_get=lambda ns, key, age: cache.get((ns, key)),
+        cache_set=lambda ns, key, val, qn, src: cache.__setitem__((ns, key), val),
+        rules=[{"rule_id": "r1", "bangumi_id": "", "official_title": "葬送的芙莉莲"}],
+        movie_store=None,
+    )
+    d = catalog_search.fetch_subject_detail("400602", **kwargs)
+    assert d["title"] == "葬送的芙莉莲" and d["rating"] == 8.5 and d["rank"] == 12
+    assert d["subscribed"] is True and d["rule_id"] == "r1"
+    assert d["tags"] == ["奇幻", "治愈"]
+    assert {"key": "别名", "value": "Frieren / 芙莉莲"} in d["infobox"]
+    assert all(row["key"] != "官方网站" for row in d["infobox"])
+
+    catalog_search.fetch_subject_detail("400602", **kwargs)
+    assert len(calls) == 1, "第二次应命中缓存"
+
+    try:
+        catalog_search.fetch_subject_detail("abc", **kwargs)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("非数字 ID 必须拒绝")
+
+
+def test_bangumi_subject_route(tmp_path: Path, monkeypatch):
+    app = create_album_app(AlbumStore(tmp_path / "data"), auto_scan_on_startup=False)
+    mgr = app.state.bangumi_mgr
+    monkeypatch.setattr(
+        mgr,
+        "_http_get_json",
+        lambda url, **kw: {"id": 1, "name": "Steins;Gate", "name_cn": "命运石之门", "eps": 24, "rating": {"score": 9.1}} if url.endswith("/1") else None,
+    )
+    with TestClient(app) as client:
+        ok = client.get("/api/v1/bangumi/subject/1")
+        assert ok.status_code == 200
+        body = ok.json()["subject"]
+        assert body["title"] == "命运石之门" and body["total_episodes"] == 24 and body["in_library"] is False
+        assert client.get("/api/v1/bangumi/subject/2").status_code == 502
+        assert client.get("/api/v1/bangumi/subject/xyz").status_code == 400
