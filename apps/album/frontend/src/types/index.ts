@@ -377,6 +377,7 @@ export interface MovieDownloadItem {
   year?: string;
   media_type?: string;
   category?: string;
+  library_id?: string;
   gid?: string;
   info_hash?: string;
   save_dir?: string;

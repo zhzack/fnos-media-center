@@ -129,3 +129,73 @@ def test_cinema_query_contract_and_facades(tmp_path: Path):
 
     for sym in ("register_media_center_routes", "search_network_candidates", "stream_file_with_range"):
         assert hasattr(extra_routes, sym), f"spatial_album.extra_routes missing {sym}"
+
+
+def test_adopted_downloads_category_library_and_dedup(tmp_path: Path):
+    mstore = movies.MovieStore(tmp_path / "album.db", tmp_path / "thumbs")
+    series_dir = tmp_path / "series_lib"
+    series_dir.mkdir(parents=True)
+    lib_row = mstore.add_library("剧集库", str(series_dir), "series")
+
+    class _FakePort:
+        def get_aria2_tasks(self):
+            bg_dir = "/vol1/@appdata/spatial_album/media_cache/bangumi_staging/bg_1/ep03"
+            return {
+                "success": True,
+                "active": [
+                    {
+                        "gid": "bg_active",
+                        "name": "[Group] Test Anime - 03.mkv",
+                        "status": "active",
+                        "dir": bg_dir,
+                        "progress": 59.5,
+                        "speed_str": "1.2 MB/s",
+                    },
+                    {
+                        "gid": "ser_1",
+                        "name": "Andor.S02E01.1080p.mkv",
+                        "status": "active",
+                        "dir": str(series_dir / "Andor"),
+                        "progress": 10.0,
+                        "speed_str": "2.0 MB/s",
+                    },
+                ],
+                "waiting": [
+                    {
+                        "gid": "bg_dup_wait",
+                        "name": "[Group] Test Anime - 03.mkv",
+                        "status": "waiting",
+                        "dir": bg_dir,
+                        "progress": 0.0,
+                        "speed_str": "0.0 B/s",
+                    },
+                    {
+                        "gid": "mov_wait",
+                        "name": "Inception.2010.2160p.mkv",
+                        "status": "waiting",
+                        "dir": "/vol00/movies",
+                        "progress": 0.0,
+                        "speed_str": "0.0 B/s",
+                    },
+                ],
+                "stopped": [],
+            }
+
+        def get_qb_tasks(self, *, exclude_jav: bool = False):
+            del exclude_jav
+            return {"success": True, "tasks": []}
+
+    mstore.bind_acquire_port(_FakePort())
+    dls = mstore.list_movie_downloads(hub_base_url="")
+    by_gid = {d["gid"]: d for d in dls}
+
+    assert "bg_dup_wait" not in by_gid
+    assert by_gid["bg_active"]["category"] == "anime"
+    assert by_gid["bg_active"]["status"] == "downloading"
+    assert by_gid["bg_active"]["save_dir"].endswith("ep03")
+
+    assert by_gid["ser_1"]["category"] == "series"
+    assert by_gid["ser_1"]["library_id"] == lib_row["library_id"]
+
+    assert by_gid["mov_wait"]["category"] == "movie"
+    assert by_gid["mov_wait"]["status"] == "queued"

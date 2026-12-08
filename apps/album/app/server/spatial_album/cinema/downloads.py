@@ -5,7 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 from pathlib import Path
+import re
 import sqlite3
 from typing import Any
 
@@ -15,6 +17,55 @@ from spatial_album.acquire.contract import is_inproc_hub_url
 from spatial_album.cinema.parsing import _utc_now
 
 logger = logging.getLogger("spatial_album.movies")
+
+_SERIES_EP_RE = re.compile(r"(?:S\d{1,2}E\d{1,3}|EP\d{1,3}|第\s*\d+\s*[集话]| - \d{2,3}(?:\s|\[|\())", re.IGNORECASE)
+_VALID_DL_CATS = {"movie", "series", "anime", "jav"}
+
+
+def _norm_dir(path_str: str) -> str:
+    clean = str(path_str or "").strip().replace("\\", "/").rstrip("/")
+    return clean.lower() if os.name == "nt" else clean
+
+
+def _match_library(libs: list[dict[str, Any]], save_dir: str) -> tuple[str, str]:
+    norm_s = _norm_dir(save_dir)
+    if not norm_s:
+        return "", ""
+    best_len = -1
+    best_id, best_cat = "", ""
+    for lib in libs:
+        root_norm = _norm_dir(str(lib.get("root_path") or ""))
+        if not root_norm:
+            continue
+        if norm_s == root_norm or norm_s.startswith(f"{root_norm}/"):
+            if len(root_norm) > best_len:
+                best_len = len(root_norm)
+                best_id = str(lib.get("library_id") or "")
+                best_cat = str(lib.get("category") or "").strip().lower()
+    return best_id, best_cat
+
+
+def _infer_download_category_and_lib(
+    libs: list[dict[str, Any]],
+    t_name: str,
+    save_dir: str,
+    explicit_cat: str,
+) -> tuple[str, str]:
+    lib_id, lib_cat = _match_library(libs, save_dir)
+    exp = str(explicit_cat or "").strip().lower()
+    low_dir = save_dir.lower()
+    if exp in _VALID_DL_CATS:
+        return exp, lib_id
+    if "bangumi_staging" in low_dir:
+        return "anime", lib_id
+    if lib_cat in _VALID_DL_CATS:
+        return lib_cat, lib_id
+    if "jav" in low_dir or parse_jav_code(t_name):
+        return "jav", lib_id
+    if _SERIES_EP_RE.search(t_name):
+        return ("anime" if t_name.lstrip().startswith("[") else "series"), lib_id
+    return "movie", lib_id
+
 
 def upsert_movie_download(store: Any, payload: dict[str, Any]) -> dict[str, Any]:
     title = str(payload.get("title") or "").strip() or "未知下载任务"
@@ -48,8 +99,14 @@ def upsert_movie_download(store: Any, payload: dict[str, Any]) -> dict[str, Any]
     return item
 
 def list_movie_downloads(store: Any, *, exclude_jav: bool = False, hub_base_url: str = "") -> list[dict[str, Any]]:
+    libs = store.list_libraries(exclude_jav=False)
     with store._lock:
         items = store._read_json_list(store.downloads_file)
+    for dl in items:
+        if not dl.get("library_id") and dl.get("save_dir"):
+            lib_id, _ = _match_library(libs, str(dl.get("save_dir") or ""))
+            if lib_id:
+                dl["library_id"] = lib_id
     if exclude_jav:
         items = [x for x in items if str(x.get("category") or "").lower() != "jav"]
 
@@ -146,7 +203,9 @@ def list_movie_downloads(store: Any, *, exclude_jav: bool = False, hub_base_url:
                 upd_map = {str(x.get("id")): x for x in items}
                 store._write_json_list(store.downloads_file, [upd_map.get(str(x.get("id")), x) for x in full])
 
-        # Auto-adopt active/waiting/paused external tasks started directly in 8090 or qBittorrent
+        # Auto-adopt active/waiting/paused external tasks started directly in acquire/8090 or qBittorrent
+        deduped_adopted: dict[tuple[str, str], dict[str, Any]] = {}
+        status_rank = {"downloading": 3, "paused": 2, "queued": 1}
         for t in live_tasks:
             if id(t) in matched_live_ids:
                 continue
@@ -157,30 +216,49 @@ def list_movie_downloads(store: Any, *, exclude_jav: bool = False, hub_base_url:
             t_name = str(t.get("name") or "").strip()
             if not t_name:
                 continue
-            t_cat = str(t.get("category") or "").lower()
-            if exclude_jav and (t_cat == "jav" or "jav" in str(t.get("save_path") or "").lower() or parse_jav_code(t_name)):
+            save_dir = str(t.get("save_path") or t.get("dir") or "").strip()
+            inferred_cat, inferred_lib_id = _infer_download_category_and_lib(
+                libs,
+                t_name,
+                save_dir,
+                str(t.get("category") or ""),
+            )
+            if exclude_jav and inferred_cat == "jav":
                 continue
             client_tag = str(t.get("_client") or "aria2")
             uid = str(t.get("gid") or t.get("hash") or hashlib.sha1(t_name.encode("utf-8")).hexdigest()[:10])
-            adopted.append({
+            dl_status = "paused" if st_raw == "paused" else ("queued" if bucket == "waiting" else "downloading")
+            clean_title = strip_ad_prefix(t_name)
+            entry = {
                 "id": f"live_{client_tag}_{uid}",
-                "title": strip_ad_prefix(t_name),
+                "title": clean_title,
                 "original_title": t_name,
                 "poster_url": "",
                 "year": "",
-                "media_type": "movie",
-                "category": "jav" if t_cat == "jav" else "movie",
+                "media_type": inferred_cat if inferred_cat in ("anime", "series") else "movie",
+                "category": inferred_cat,
+                "library_id": inferred_lib_id,
                 "gid": str(t.get("gid") or ""),
                 "info_hash": str(t.get("hash") or "").upper(),
-                "save_dir": str(t.get("save_path") or ""),
+                "save_dir": save_dir,
                 "client": client_tag,
-                "status": "paused" if st_raw == "paused" else "downloading",
+                "status": dl_status,
                 "progress": float(t.get("progress") or 0.0),
-                "speed_str": str(t.get("speed_str") or ("qB 下载中" if client_tag == "qb" else "下载中")),
+                "speed_str": str(t.get("speed_str") or ("排队等待中" if dl_status == "queued" else ("qB 下载中" if client_tag == "qb" else "下载中"))),
                 "size_done": str(t.get("size_done") or "0 B"),
                 "size_total": str(t.get("size_total") or ""),
                 "auto_discovered": True,
-            })
+            }
+            dedup_key = (_norm_dir(save_dir), clean_title.lower())
+            prev = deduped_adopted.get(dedup_key)
+            if prev is None:
+                deduped_adopted[dedup_key] = entry
+            else:
+                prev_key = (status_rank.get(prev["status"], 0), float(prev.get("progress") or 0.0))
+                cur_key = (status_rank.get(dl_status, 0), float(entry.get("progress") or 0.0))
+                if cur_key > prev_key:
+                    deduped_adopted[dedup_key] = entry
+        adopted.extend(deduped_adopted.values())
     return items + adopted
 
 def remove_movie_download(store: Any, dl_id: str = "") -> list[dict[str, Any]]:

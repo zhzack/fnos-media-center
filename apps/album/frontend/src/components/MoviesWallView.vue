@@ -18,7 +18,7 @@ import PlaylistQueueModal from './movies/PlaylistQueueModal.vue';
 import CollectionMissingBanner from '@/domains/cinema/components/CollectionMissingBanner.vue';
 import PhotoQueuePlayerModal from '@/domains/cinema/components/PhotoQueuePlayerModal.vue';
 import { useCinemaCatalog } from '@/domains/cinema/composables/useCinemaCatalog';
-import { useCinemaDownloads } from '@/domains/cinema/composables/useCinemaDownloads';
+import { filterDownloadsForWall, filterRacesForWall, useCinemaDownloads } from '@/domains/cinema/composables/useCinemaDownloads';
 import { useCinemaPlayback } from '@/domains/cinema/composables/useCinemaPlayback';
 import { useCinemaScrape } from '@/domains/cinema/composables/useCinemaScrape';
 import { usePlayerFullscreenStage } from '@/domains/cinema/composables/usePlayerFullscreenStage';
@@ -94,6 +94,27 @@ const downloads = useCinemaDownloads({
   loadMovies: catalog.loadMovies,
   applyUpdatedMovieToLists: scrape.applyUpdatedMovieToLists,
 });
+
+const wallDownloadFilters = computed(() => ({
+  category: catalog.category.value,
+  libraryId: catalog.libraryId.value,
+  libraries: catalog.libraries.value,
+  query: catalog.query.value,
+  onlyWatched: catalog.onlyWatched.value,
+  onlyLiked: catalog.onlyLiked.value,
+  watchState: catalog.watchState.value,
+  scrapeStatus: catalog.scrapeStatus.value,
+  collection: catalog.collection.value,
+  genre: catalog.genre.value,
+  year: catalog.year.value,
+  decade: catalog.decade.value,
+  resolution: catalog.resolution.value,
+  dynamicRange: catalog.dynamicRange.value,
+  audioSpec: catalog.audioSpec.value,
+  country: catalog.country.value,
+}));
+const visibleDownloads = computed(() => filterDownloadsForWall(downloads.downloadingItems.value, wallDownloadFilters.value));
+const visibleRaces = computed(() => filterRacesForWall(downloads.downloadRaces.value, wallDownloadFilters.value));
 
 const stageCtrl = usePlayerFullscreenStage({
   stageFullscreen: playback.stageFullscreen,
@@ -266,8 +287,8 @@ onUnmounted(lifecycle.unmount);
 
           <MovieCardGrid
             :movies="catalog.movies.value"
-            :downloads="downloads.downloadingItems.value"
-            :races="downloads.downloadRaces.value"
+            :downloads="visibleDownloads"
+            :races="visibleRaces"
             :libraries="catalog.libraries.value"
             :group-by="catalog.groupBy.value"
             :card-density="catalog.cardDensity.value"

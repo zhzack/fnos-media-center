@@ -226,3 +226,37 @@ def test_inproc_acquire_dispatch_zero_http_and_portal_proxy(tmp_path: Path, monk
     assert "media" not in hub_mod.PROXY_TARGETS
     fake_handler = SimpleNamespace(headers={})
     assert hub_mod.HubHandler._detect_proxy_target(fake_handler, "/p/media/api/tasks") == ("album", "/api/v1/acquire/tasks")
+
+
+def test_aria2_client_dedupes_same_bangumi_staging_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from spatial_album.acquire.aria2_client import Aria2Client
+    import requests as req_mod
+
+    client = Aria2Client(torrents_dir=tmp_path / "torrents", fallback_download_dir=tmp_path / "dl")
+    monkeypatch.setattr(client, "ensure_daemon", lambda: True)
+    stage_dir = str(tmp_path / "bangumi_staging" / "bg_1" / "ep02")
+    rpc_calls: list[str] = []
+
+    class _FakeResp:
+        def __init__(self, data: Any) -> None:
+            self._data = data
+            self.status_code = 200
+
+        def json(self) -> Any:
+            return self._data
+
+    def _fake_post(url: str, json: dict[str, Any], timeout: float = 5):
+        del url, timeout
+        rpc_calls.append(json["method"])
+        if json["method"] == "aria2.tellActive":
+            return _FakeResp({"result": []})
+        if json["method"] == "aria2.tellWaiting":
+            return _FakeResp({"result": [{"gid": "existing_wait_gid", "dir": stage_dir}]})
+        raise AssertionError(f"Unexpected RPC call when deduping: {json['method']}")
+
+    monkeypatch.setattr(req_mod, "post", _fake_post)
+    res = client.add_uri("magnet:?xt=urn:btih:1234", stage_dir, title="Ep 02")
+    assert res["success"] is True
+    assert res["deduped"] is True
+    assert res["gid"] == "existing_wait_gid"
+    assert "aria2.addUri" not in rpc_calls

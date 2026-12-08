@@ -21,6 +21,7 @@ DEFAULT_ARIA2_RPC_URL = f"http://127.0.0.1:{ARIA2_RPC_PORT}/jsonrpc"
 
 DEFAULT_MOVIE_TRACKERS = [
     "udp://tracker.opentrackr.org:1337/announce",
+    "http://tracker.opentrackr.org:1337/announce",
     "udp://open.stealth.si:80/announce",
     "udp://exodus.desync.com:6969/announce",
     "udp://tracker.torrent.eu.org:451/announce",
@@ -28,9 +29,23 @@ DEFAULT_MOVIE_TRACKERS = [
     "udp://p4p.arenabg.com:1337/announce",
     "udp://open.demonii.com:1337/announce",
     "udp://tracker.dler.org:6969/announce",
-    "udp://tracker.coppersurfer.tk:6969/announce",
-    "http://tracker.opentrackr.org:1337/announce",
+    "http://tracker.dler.org:6969/announce",
     "http://nyaa.tracker.wf:7777/announce",
+    "https://tracker.anibt.net/announce",
+    "udp://tracker.qu.ax:6969/announce",
+    "https://tracker.zhuqiy.com:443/announce",
+    "https://tracker.gbitt.info:443/announce",
+    "http://tracker.gbitt.info:80/announce",
+    "udp://tracker.bittor.pw:1337/announce",
+    "udp://tracker.tiny-vps.com:6969/announce",
+    "udp://tracker.moeking.me:6969/announce",
+    "udp://www.torrent.eu.org:451/announce",
+    "https://tracker.tamersunion.org:443/announce",
+    "udp://open.tracker.cl:1337/announce",
+    "udp://tracker.0x7c0.com:6969/announce",
+    "udp://opentracker.io:6969/announce",
+    "udp://leet-tracker.moe:1337/announce",
+    "https://tracker.bt4g.com:443/announce",
 ]
 
 
@@ -122,9 +137,14 @@ class Aria2Client:
             "--enable-peer-exchange=true",
             "--follow-torrent=mem",
             "--file-allocation=none",
-            "--max-concurrent-downloads=5",
+            "--max-concurrent-downloads=12",
+            "--bt-max-peers=120",
+            "--bt-request-peer-speed-limit=256K",
+            "--bt-stop-timeout=1800",
             f"--bt-tracker={tracker_param}",
-            "--seed-time=0",
+            "--seed-time=5",
+            "--peer-id-prefix=-qB4650-",
+            "--peer-agent=qBittorrent/4.6.5",
             "--max-connection-per-server=16",
             "--split=16",
             "--summary-interval=1",
@@ -140,9 +160,32 @@ class Aria2Client:
         time.sleep(1.0)
         return True
 
+    def _find_existing_staging_gid(self, save_dir: str) -> str:
+        clean_dir = str(save_dir or "").strip()
+        if not clean_dir or "bangumi_staging" not in clean_dir.lower():
+            return ""
+        target_norm = os.path.normpath(clean_dir)
+        for method, params in (("aria2.tellActive", []), ("aria2.tellWaiting", [0, 100])):
+            try:
+                resp = requests.post(
+                    self.rpc_url,
+                    json={"jsonrpc": "2.0", "id": "dedup", "method": method, "params": params},
+                    timeout=1.5,
+                )
+                for item in resp.json().get("result") or []:
+                    item_dir = str(item.get("dir") or "").strip()
+                    if item_dir and os.path.normpath(item_dir) == target_norm and item.get("gid"):
+                        return str(item["gid"])
+            except Exception as exc:
+                logger.debug("Staging dir dedup query %s failed: %s", method, exc)
+        return ""
+
     def add_uri(self, magnet: str, save_dir: str, title: str = "") -> dict[str, Any]:
         del title
         self.ensure_daemon()
+        existing_gid = self._find_existing_staging_gid(save_dir)
+        if existing_gid:
+            return {"success": True, "gid": existing_gid, "dir": save_dir, "deduped": True}
         params: list[Any] = [[magnet]]
         options: dict[str, Any] = {}
         if save_dir:
@@ -172,6 +215,9 @@ class Aria2Client:
         proxy: str = "",
     ) -> dict[str, Any]:
         self.ensure_daemon()
+        existing_gid = self._find_existing_staging_gid(save_dir)
+        if existing_gid:
+            return {"success": True, "gid": existing_gid, "dir": save_dir, "deduped": True}
         clean_torrent_url = str(torrent_url or "").strip()
         if clean_torrent_url:
             try:

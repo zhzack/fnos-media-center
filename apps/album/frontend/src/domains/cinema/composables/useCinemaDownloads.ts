@@ -2,7 +2,92 @@ import { ref, type Ref } from 'vue';
 import { api } from '@/api/client';
 import { movieApi } from '@/api/movieApi';
 import { pickBestTorrent } from '@/components/movies/torrentSmartPick';
-import type { DiscoverItem, DownloadRaceItem, MovieDownloadItem, MovieItem } from '@/types';
+import type { DiscoverItem, DownloadRaceItem, MovieDownloadItem, MovieItem, MovieLibrary } from '@/types';
+
+export interface WallDownloadFilterState {
+  category: string;
+  libraryId: string;
+  libraries: MovieLibrary[];
+  query: string;
+  onlyWatched: boolean;
+  onlyLiked: boolean;
+  watchState: string;
+  scrapeStatus: string;
+  collection: string;
+  genre: string;
+  year: string;
+  decade: string;
+  resolution: string;
+  dynamicRange: string;
+  audioSpec: string;
+  country: string;
+}
+
+function normPath(raw?: string): string {
+  return String(raw || '').trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+function hasNarrowWallFilters(f: WallDownloadFilterState): boolean {
+  return Boolean(
+    f.onlyWatched
+    || f.onlyLiked
+    || f.watchState === 'watched'
+    || f.scrapeStatus === 'scraped'
+    || f.collection
+    || f.genre
+    || f.year
+    || f.decade
+    || f.resolution
+    || f.dynamicRange
+    || f.audioSpec
+    || f.country
+  );
+}
+
+function matchesLibraryFilter(itemCat: string, itemLibId: string | undefined, saveDir: string | undefined, f: WallDownloadFilterState): boolean {
+  if (!f.libraryId || f.libraryId === 'all') return true;
+  if (itemLibId) return itemLibId === f.libraryId;
+  const lib = f.libraries.find((l) => l.library_id === f.libraryId);
+  if (!lib) return true;
+  const sNorm = normPath(saveDir);
+  const rNorm = normPath(lib.root_path);
+  if (sNorm && rNorm) return sNorm === rNorm || sNorm.startsWith(`${rNorm}/`);
+  return itemCat === String(lib.category || 'movie').toLowerCase();
+}
+
+export function filterDownloadsForWall(items: MovieDownloadItem[], f: WallDownloadFilterState): MovieDownloadItem[] {
+  if (!items.length || hasNarrowWallFilters(f)) return [];
+  const catFilter = f.category.trim().toLowerCase();
+  const qFilter = f.query.trim().toLowerCase();
+  return items.filter((dl) => {
+    if (dl.status === 'queued') return false;
+    const dlCat = String(dl.category || 'movie').toLowerCase();
+    if (catFilter && dlCat !== catFilter) return false;
+    if (!matchesLibraryFilter(dlCat, dl.library_id, dl.save_dir, f)) return false;
+    if (qFilter) {
+      const hay = `${dl.title || ''} ${dl.original_title || ''}`.toLowerCase();
+      if (!hay.includes(qFilter)) return false;
+    }
+    return true;
+  });
+}
+
+export function filterRacesForWall(races: DownloadRaceItem[], f: WallDownloadFilterState): DownloadRaceItem[] {
+  if (!races.length || hasNarrowWallFilters(f)) return [];
+  const catFilter = f.category.trim().toLowerCase();
+  const qFilter = f.query.trim().toLowerCase();
+  const lib = f.libraryId && f.libraryId !== 'all' ? f.libraries.find((l) => l.library_id === f.libraryId) : undefined;
+  return races.filter((r) => {
+    const rCat = String(r.category || 'movie').toLowerCase();
+    if (catFilter && rCat !== catFilter) return false;
+    if (lib && rCat !== String(lib.category || 'movie').toLowerCase()) return false;
+    if (qFilter) {
+      const hay = `${r.title || ''} ${r.original_title || ''}`.toLowerCase();
+      if (!hay.includes(qFilter)) return false;
+    }
+    return true;
+  });
+}
 
 export interface DownloadsDeps {
   hideJav: Ref<boolean>;
