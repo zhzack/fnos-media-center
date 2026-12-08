@@ -173,6 +173,7 @@ def test_remote_movie_detail_caches_and_validates(tmp_path: Path, monkeypatch):
 
     class _FakeTmdb:
         def enrich_candidate(self, cand: dict[str, Any]):
+            assert cand.get("source") == "tmdb" and cand.get("source_id") == "27205"
             calls.append(cand)
             return {
                 "title": "盗梦空间",
@@ -180,10 +181,10 @@ def test_remote_movie_detail_caches_and_validates(tmp_path: Path, monkeypatch):
                 "year": "2010",
                 "rating": 8.4,
                 "runtime_min": 148,
-                "plot": "造梦师团队潜入梦境植入想法。",
+                "overview": "造梦师团队潜入梦境植入想法。",
                 "genres": ["科幻", "动作"],
                 "country": "美国",
-                "director": "克里斯托弗·诺兰",
+                "directors": ["克里斯托弗·诺兰"],
                 "actors": ["莱昂纳多·迪卡普里奥", "约瑟夫·高登-莱维特"],
                 "poster_url": "https://image.tmdb.org/t/p/w500/p.jpg",
                 "fanart_url": "https://image.tmdb.org/t/p/w1280/b.jpg",

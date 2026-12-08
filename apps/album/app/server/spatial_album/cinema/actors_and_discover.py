@@ -508,8 +508,12 @@ def get_remote_detail(
     detail: dict[str, Any] = dict(cached) if isinstance(cached, dict) and cached.get("title") else {}
 
     if not detail and tmdb_client is not None:
-        enriched = tmdb_client.enrich_candidate({"source_id": str(tid), "media_type": mtype, "title": "", "original_title": ""})
+        enriched = tmdb_client.enrich_candidate(
+            {"source": "tmdb", "source_id": str(tid), "media_type": mtype, "title": "", "original_title": ""}
+        )
         if isinstance(enriched, dict) and (enriched.get("title") or enriched.get("original_title")):
+            dirs = enriched.get("directors")
+            director_str = ", ".join(str(x).strip() for x in dirs if str(x).strip()) if isinstance(dirs, list) else str(enriched.get("director") or "")
             detail = {
                 "tmdb_id": tid,
                 "media_type": mtype,
@@ -518,11 +522,11 @@ def get_remote_detail(
                 "year": str(enriched.get("year") or ""),
                 "rating": round(float(enriched.get("rating") or 0.0), 1),
                 "runtime_min": int(enriched.get("runtime_min") or 0),
-                "plot": str(enriched.get("plot") or ""),
+                "plot": str(enriched.get("overview") or enriched.get("plot") or ""),
                 "genres": list(enriched.get("genres") or []),
                 "country": str(enriched.get("country") or ""),
                 "collection_name": str(enriched.get("collection_name") or ""),
-                "director": str(enriched.get("director") or ""),
+                "director": director_str,
                 "actors": list(enriched.get("actors") or [])[:16],
                 "poster_url": str(enriched.get("poster_url") or ""),
                 "fanart_url": str(enriched.get("fanart_url") or ""),
