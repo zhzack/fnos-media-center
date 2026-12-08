@@ -68,6 +68,10 @@ def register_acquire_routes(
     def acquire_config_get() -> dict[str, Any]:
         return acquire_svc.get_config()
 
+    @app.get("/api/v1/acquire/routing")
+    def acquire_routing() -> dict[str, Any]:
+        return acquire_svc.get_routing(exclude_jav=hide_jav())
+
     @app.post("/api/v1/acquire/search")
     def acquire_search(payload: dict[str, Any] = Depends(_lenient_json_body)) -> dict[str, Any]:
         return acquire_svc.search(payload, exclude_jav=hide_jav())
@@ -91,6 +95,14 @@ def register_acquire_routes(
     @app.post("/api/v1/acquire/task_action")
     def acquire_task_action(payload: dict[str, Any] = Depends(_lenient_json_body)) -> dict[str, Any]:
         return acquire_svc.task_action(str(payload.get("action", "")), str(payload.get("gid", "")))
+
+    @app.post("/api/v1/acquire/qb_action")
+    def acquire_qb_action(payload: dict[str, Any] = Depends(_lenient_json_body)) -> dict[str, Any]:
+        return acquire_svc.qb_task_action(
+            str(payload.get("action", "")),
+            str(payload.get("hash", "")),
+            delete_files=bool(payload.get("delete_files", False)),
+        )
 
     @app.post("/api/v1/acquire/refresh_feiniu")
     def acquire_refresh_feiniu(_payload: dict[str, Any] = Depends(_lenient_json_body)) -> dict[str, Any]:

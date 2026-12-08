@@ -14,7 +14,8 @@ from typing import Any, Callable
 from media_core.codes import extract_codes_from_text
 from spatial_album.acquire.aria2_client import Aria2Client, default_download_dir
 from spatial_album.acquire.config import AcquireConfigStore, test_indexer_connection
-from spatial_album.acquire.qb_client import fetch_qb_tasks, push_to_qbittorrent
+from spatial_album.acquire.qb_client import fetch_qb_tasks, push_to_qbittorrent, qb_task_action, test_qb_connection
+from spatial_album.acquire.routing import list_routing_presets
 from spatial_album.acquire.search_jav import (
     JavMagnetSearcher,
     TrackerVerifier,
@@ -148,6 +149,15 @@ class AcquireService:
     def get_config(self) -> dict[str, Any]:
         return {"success": True, "config": self.config_store.load(hide_jav=self._is_hide_jav())}
 
+    def get_routing(self, *, exclude_jav: bool | None = None) -> dict[str, Any]:
+        hide_jav = self._is_hide_jav(exclude_jav)
+        cfg = self.config_store.load(hide_jav=hide_jav)
+        return {
+            "success": True,
+            **list_routing_presets(hide_jav=hide_jav),
+            "default_downloader": str((cfg.get("downloader") or {}).get("default") or "aria2"),
+        }
+
     def save_config(self, payload: dict[str, Any]) -> dict[str, Any]:
         patch = payload.get("patch")
         if isinstance(patch, dict) and patch:
@@ -166,8 +176,18 @@ class AcquireService:
         return {"success": False, "error": "无效的配置参数"}
 
     def test_config(self, payload: dict[str, Any]) -> dict[str, Any]:
+        key = str(payload.get("indexer", "")).strip().lower()
+        if key == "qbittorrent":
+            ok, latency, msg = test_qb_connection(
+                {
+                    "host": str(payload.get("url") or payload.get("host") or ""),
+                    "username": str(payload.get("username") or "admin"),
+                    "password": str(payload.get("password") or ""),
+                }
+            )
+            return {"success": True, "reachable": ok, "latency": latency, "msg": msg}
         ok, latency, msg = test_indexer_connection(
-            str(payload.get("indexer", "")),
+            key,
             str(payload.get("url", "")),
             str(payload.get("proxy", "")),
             api_key=str(payload.get("api_key", "") or "").strip(),
@@ -180,7 +200,8 @@ class AcquireService:
             return {"success": False, "error": "搜索内容不能为空！"}
 
         hide_jav = self._is_hide_jav(exclude_jav)
-        search_type = str(payload.get("type", "auto") or "auto")
+        search_type = str(payload.get("type", "auto") or "auto").strip().lower()
+        explicit_sources = payload.get("sources") if isinstance(payload.get("sources"), list) else None
         prefer_zh = bool(payload.get("chinese", False))
         prefer_un = bool(payload.get("uncensored", False))
         res_filter = payload.get("res")
@@ -192,11 +213,15 @@ class AcquireService:
         app_cfg = self._app_settings()
         proxy = str(cfg.get("search", {}).get("proxy") or app_cfg.get("http_proxy") or "")
 
+        if hide_jav and search_type in ("jav", "anime_adult"):
+            return {"success": False, "error": "当前已开启隐藏 JAV/成人向内容"}
+
         detected_type = "movie"
+        routing_category = search_type if search_type in ("anime_airing", "anime_archive", "anime_adult", "movie", "audio_other") else "movie"
         extracted_codes: list[str] = []
         if search_type == "jav":
             detected_type = "jav"
-        elif search_type == "movie":
+        elif search_type in ("movie", "anime_airing", "anime_archive", "anime_adult", "audio_other"):
             detected_type = "movie"
         else:
             cat, tokens = classify_input(query)
@@ -218,6 +243,8 @@ class AcquireService:
                 detected_type = "jav"
             elif cat in ("jav", "jav_batch"):
                 detected_type = "jav"
+            else:
+                routing_category = "auto"
 
         if detected_type == "jav":
             if hide_jav:
@@ -247,6 +274,9 @@ class AcquireService:
             resolution_filter=res_filter,
             min_seeds=min_seeds,
             sort_mode=sort_mode,
+            category=routing_category,
+            sources=explicit_sources,
+            hide_jav=hide_jav,
         )
         results = [serialize_movie_torrent(it) for it in items]
         return {
@@ -277,19 +307,50 @@ class AcquireService:
         if hide_jav and str(payload.get("type", "") or "").lower() == "jav":
             return {"success": False, "error": "当前已开启隐藏 JAV 内容"}
 
-        if torrent_url:
-            cfg = self.config_store.load(hide_jav=hide_jav)
-            proxy = str(cfg.get("search", {}).get("proxy") or self._app_settings().get("http_proxy") or "")
-            res = self.aria2.add_torrent_or_uri(
-                magnet=magnet,
-                save_dir=save_dir,
-                title=title,
+        cfg = self.config_store.load(hide_jav=hide_jav)
+        proxy = str(cfg.get("search", {}).get("proxy") or self._app_settings().get("http_proxy") or "")
+        explicit_client = str(payload.get("client") or "").strip().lower()
+        target_client = explicit_client or str((cfg.get("downloader") or {}).get("default") or "aria2").strip().lower()
+        res: dict[str, Any] = {}
+
+        if target_client in ("qb", "qbittorrent"):
+            qb_cfg = cfg.get("qbittorrent", {})
+            raw_cat = str(payload.get("type") or qb_cfg.get("category") or "Movie")
+            qb_cat = "Bangumi" if raw_cat.lower() == "anime" else ("Movie" if hide_jav and raw_cat.lower() == "jav" else raw_cat)
+            ok_qb = push_to_qbittorrent(
+                [magnet] if magnet else [],
+                host=str(qb_cfg.get("host") or "http://127.0.0.1:8080"),
+                username=str(qb_cfg.get("username") or "admin"),
+                password=str(qb_cfg.get("password") or "adminadmin"),
+                category=qb_cat,
+                savepath=save_dir,
+                sequential=bool(payload.get("sequential", True)),
+                first_last_prio=True,
                 torrent_url=torrent_url,
-                code=str(payload.get("code", "") or ""),
                 proxy=proxy,
             )
-        else:
-            res = self.aria2.add_uri(magnet=magnet, save_dir=save_dir, title=title)
+            if ok_qb:
+                gid_val = str(payload.get("hash") or "").upper() or f"qb_{int(time.time() * 1000)}"
+                res = {"success": True, "gid": gid_val, "client": "qb", "dir": save_dir}
+            elif explicit_client:
+                return {"success": False, "error": "推送至 qBittorrent 失败，请检查 WebUI 连通性与配置"}
+            else:
+                logger.warning("Default qBittorrent push failed for %s, falling back to Aria2", title or magnet[:48])
+
+        if not res:
+            if torrent_url:
+                res = self.aria2.add_torrent_or_uri(
+                    magnet=magnet,
+                    save_dir=save_dir,
+                    title=title,
+                    torrent_url=torrent_url,
+                    code=str(payload.get("code", "") or ""),
+                    proxy=proxy,
+                )
+            else:
+                res = self.aria2.add_uri(magnet=magnet, save_dir=save_dir, title=title)
+            if isinstance(res, dict) and "client" not in res:
+                res["client"] = "aria2"
 
         if res.get("success") and (payload.get("type") or payload.get("record_history")):
             append_download_history(self.history_dir, payload, exclude_jav=hide_jav)
@@ -316,6 +377,10 @@ class AcquireService:
         if hide_jav and category.lower() == "jav":
             category = "Movie"
         savepath = str(payload.get("savepath") or payload.get("dir") or "").strip()
+        torrent_url = str(payload.get("torrent_url") or "").strip()
+        tags = str(payload.get("tags") or "").strip()
+        seq = bool(payload.get("sequential", True))
+        proxy = str(self.config_store.load(hide_jav=hide_jav).get("search", {}).get("proxy") or self._app_settings().get("http_proxy") or "")
 
         ok = push_to_qbittorrent(
             clean_magnets,
@@ -324,6 +389,11 @@ class AcquireService:
             password=password,
             category=category,
             savepath=savepath,
+            sequential=seq,
+            first_last_prio=True,
+            tags=tags,
+            torrent_url=torrent_url,
+            proxy=proxy,
         )
         if ok:
             return {"success": True, "count": len(clean_magnets), "host": host, "category": category}
@@ -331,6 +401,10 @@ class AcquireService:
 
     def task_action(self, action: str, gid: str) -> dict[str, Any]:
         return self.aria2.task_action(str(action or ""), str(gid or ""))
+
+    def qb_task_action(self, action: str, torrent_hash: str, *, delete_files: bool = False) -> dict[str, Any]:
+        cfg = self.config_store.load()
+        return qb_task_action(cfg.get("qbittorrent", {}), action, torrent_hash, delete_files=delete_files)
 
     def clean_junk(self, payload: dict[str, Any]) -> dict[str, Any]:
         return clean_junk_dir(str(payload.get("dir", "")).strip(), dry_run=bool(payload.get("dry_run", True)))

@@ -39,6 +39,20 @@ DEFAULT_ACQUIRE_CONFIG: dict[str, Any] = {
             "url": "https://nyaa.si/?page=rss",
             "description": "亚洲电影、动漫剧场版、日韩影片首发站",
         },
+        "acgnx": {
+            "name": "末日动漫 ACGNX (全年代/合集)",
+            "type": "acgnx",
+            "enabled": True,
+            "url": "https://share.acgnx.se/rss.xml",
+            "description": "简体/繁体中文动漫资源库，完结旧番与 BDRip 合集极丰富",
+        },
+        "mikan": {
+            "name": "蜜柑计划 Mikan (当季新番)",
+            "type": "mikan",
+            "enabled": True,
+            "url": "https://mikanani.me/RSS/Search",
+            "description": "国内当季新番字幕组首发站，支持 .torrent 种子直推",
+        },
         "sukebei": {
             "name": "Sukebei (Nyaa JAV专属)",
             "type": "sukebei",
@@ -60,6 +74,9 @@ DEFAULT_ACQUIRE_CONFIG: dict[str, Any] = {
         "prefer_chinese": True,
         "min_seeders": 1,
         "proxy": "",
+    },
+    "downloader": {
+        "default": "aria2",
     },
     "qbittorrent": {
         "host": "http://127.0.0.1:8080",
@@ -83,7 +100,7 @@ def _normalize_config(raw: dict[str, Any] | None) -> dict[str, Any]:
         return cfg
     if "hide_jav" in raw:
         cfg["hide_jav"] = bool(raw["hide_jav"])
-    for section in ("indexers", "search", "qbittorrent"):
+    for section in ("indexers", "search", "downloader", "qbittorrent"):
         incoming = raw.get(section)
         if not isinstance(incoming, dict):
             continue
@@ -225,6 +242,12 @@ def test_indexer_connection(
         test_target = f"{clean_url}?q=test"
     elif indexer_key == "nyaa" and "rss" in clean_url:
         test_target = f"{clean_url}&q=test"
+    elif indexer_key == "acgnx":
+        sep = "&" if "?" in clean_url else "?"
+        test_target = f"{clean_url}{sep}keyword=test"
+    elif indexer_key == "mikan":
+        sep = "&" if "?" in clean_url else "?"
+        test_target = f"{clean_url}{sep}searchstr=test"
     elif indexer_key == "sukebei":
         test_target = f"{clean_url}/?page=rss&q=test"
     elif indexer_key == "torznab":

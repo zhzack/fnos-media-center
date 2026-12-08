@@ -15,6 +15,13 @@ import xml.etree.ElementTree as ET
 import requests
 
 from spatial_album.acquire.aria2_client import DEFAULT_MOVIE_TRACKERS, format_bytes
+from spatial_album.acquire.routing import (
+    fetch_acgnx_rss,
+    fetch_mikan_rss,
+    fetch_nyaa_compatible_rss,
+    parse_size_text,
+    resolve_active_sources,
+)
 
 logger = logging.getLogger("spatial_album.acquire.search_movie")
 
@@ -40,21 +47,11 @@ class MovieTorrent:
     is_chinese: bool = False
     pub_date: str = ""
     score: float = 0.0
+    torrent_url: str = ""
 
 
 def parse_nyaa_size(size_str: str) -> int:
-    m = re.match(r"([\d.]+)\s*([KMGT]?i?B)", str(size_str or "").strip(), re.IGNORECASE)
-    if not m:
-        return 0
-    val, unit = float(m.group(1)), m.group(2).upper()
-    multiplier = {
-        "B": 1,
-        "KB": 1024, "KIB": 1024,
-        "MB": 1024**2, "MIB": 1024**2,
-        "GB": 1024**3, "GIB": 1024**3,
-        "TB": 1024**4, "TIB": 1024**4,
-    }.get(unit, 1)
-    return int(val * multiplier)
+    return parse_size_text(size_str)
 
 
 def build_magnet(info_hash: str, title: str, trackers: list[str] = DEFAULT_MOVIE_TRACKERS) -> str:
@@ -270,50 +267,62 @@ class MovieSearchEngine:
             logger.debug("Apibay query error for %r: %s", query, exc)
         return results
 
-    def search_nyaa(self, query: str, rss_url: str | None = None) -> list[MovieTorrent]:
-        results: list[MovieTorrent] = []
-        base_url = rss_url or "https://nyaa.si/?page=rss"
-        delim = "&" if "?" in base_url else "?"
-        url = f"{base_url}{delim}q={urllib.parse.quote(query)}&c=0_0"
-        try:
-            resp = self.session.get(url, timeout=8)
-            if resp.status_code != 200:
-                return results
-            root = ET.fromstring(resp.content)
-            for item in root.findall(".//item"):
-                title_el = item.find("title")
-                title = title_el.text if title_el is not None and title_el.text else ""
-                hash_el = item.find("{https://nyaa.si/xmlns/nyaa}infoHash")
-                info_hash = hash_el.text.strip().upper() if hash_el is not None and hash_el.text else ""
-                if len(info_hash) != 40:
-                    continue
-                seed_el = item.find("{https://nyaa.si/xmlns/nyaa}seeders")
-                seeds = int(seed_el.text) if seed_el is not None and (seed_el.text or "").isdigit() else 0
-                leech_el = item.find("{https://nyaa.si/xmlns/nyaa}leechers")
-                leech = int(leech_el.text) if leech_el is not None and (leech_el.text or "").isdigit() else 0
-                size_el = item.find("{https://nyaa.si/xmlns/nyaa}size")
-                size_str = size_el.text if size_el is not None and size_el.text else "0 B"
-                size_b = parse_nyaa_size(size_str)
-                pub_el = item.find("pubDate")
-                pub = pub_el.text[:16] if pub_el is not None and pub_el.text else ""
-                res, tags, is_zh = analyze_title(title)
-                results.append(MovieTorrent(
-                    title=title,
-                    info_hash=info_hash,
-                    magnet=build_magnet(info_hash, title),
-                    seeders=seeds,
-                    leechers=leech,
-                    size_bytes=size_b,
-                    size_str=format_bytes(size_b) if size_b > 0 else size_str,
-                    source="Nyaa",
-                    resolution=res,
-                    quality_tags=tags,
-                    is_chinese=is_zh,
-                    pub_date=pub,
-                ))
-        except Exception as exc:
-            logger.debug("Nyaa query error for %r: %s", query, exc)
-        return results
+    def _map_rss_items(self, raw_items: list[dict[str, Any]], *, force_chinese: bool = False) -> list[MovieTorrent]:
+        out: list[MovieTorrent] = []
+        for it in raw_items:
+            title = str(it.get("title") or "")
+            info_hash = str(it.get("info_hash") or "").upper()
+            size_b = int(it.get("size_bytes") or 0)
+            res, tags, is_zh = analyze_title(title)
+            if force_chinese or re.search(r"[\u4e00-\u9fff]", title):
+                is_zh = True
+                if "中字/国语" not in tags and "中字" not in tags:
+                    tags.append("中字")
+            out.append(MovieTorrent(
+                title=title,
+                info_hash=info_hash,
+                magnet=str(it.get("magnet") or "") or build_magnet(info_hash, title),
+                seeders=int(it.get("seeders") or 0),
+                leechers=int(it.get("leechers") or 0),
+                size_bytes=size_b,
+                size_str=format_bytes(size_b) if size_b > 0 else str(it.get("size_str_raw") or "未知"),
+                source=str(it.get("source") or "RSS"),
+                resolution=res,
+                quality_tags=tags,
+                is_chinese=is_zh,
+                pub_date=str(it.get("pub_date") or ""),
+                torrent_url=str(it.get("torrent_url") or ""),
+            ))
+        return out
+
+    def search_nyaa(self, query: str, rss_url: str | None = None, *, category: str = "0_0") -> list[MovieTorrent]:
+        raw = fetch_nyaa_compatible_rss(
+            self.session,
+            query,
+            base_url=rss_url or "https://nyaa.si/?page=rss",
+            category=category,
+            source_name="Nyaa",
+        )
+        return self._map_rss_items(raw)
+
+    def search_acgnx(self, query: str, rss_url: str | None = None) -> list[MovieTorrent]:
+        raw = fetch_acgnx_rss(self.session, query, rss_url=rss_url or "https://share.acgnx.se/rss.xml")
+        return self._map_rss_items(raw, force_chinese=True)
+
+    def search_mikan(self, query: str, rss_url: str | None = None) -> list[MovieTorrent]:
+        raw = fetch_mikan_rss(self.session, query, rss_url=rss_url or "https://mikanani.me/RSS/Search")
+        return self._map_rss_items(raw, force_chinese=True)
+
+    def search_sukebei(self, query: str, base_url: str | None = None, *, category: str = "1_1") -> list[MovieTorrent]:
+        raw = fetch_nyaa_compatible_rss(
+            self.session,
+            query,
+            base_url=base_url or "https://sukebei.nyaa.si",
+            category=category,
+            source_name="Sukebei",
+            allow_direct_fallback=True,
+        )
+        return self._map_rss_items(raw)
 
     def search_torznab(self, query: str, torznab_url: str, api_key: str = "") -> list[MovieTorrent]:
         results: list[MovieTorrent] = []
@@ -391,6 +400,10 @@ class MovieSearchEngine:
         resolution_filter: str | None = None,
         min_seeds: int = 1,
         sort_mode: str = "smart",
+        *,
+        category: str = "movie",
+        sources: list[str] | None = None,
+        hide_jav: bool = False,
     ) -> tuple[list[MovieTorrent], dict[str, Any] | None]:
         meta = MovieMetadataFetcher.get_movie_info(query, self.session, tmdb_api_key=self.tmdb_api_key)
         search_terms: set[str] = {query.strip()}
@@ -410,22 +423,29 @@ class MovieSearchEngine:
 
         all_items: list[MovieTorrent] = []
         cfg_idx = self.cfg.get("indexers", {})
-        apibay_cfg = cfg_idx.get("apibay", {})
-        solid_cfg = cfg_idx.get("solidtorrents", {})
-        nyaa_cfg = cfg_idx.get("nyaa", {})
-        torznab_cfg = cfg_idx.get("torznab", {})
+        active_sources = resolve_active_sources(category, sources, cfg_idx, hide_jav=hide_jav)
+        nyaa_cat = "1_0" if category in ("anime_airing", "anime_archive") else ("2_0" if category == "audio_other" else "0_0")
+        sukebei_cat = "1_1" if category == "anime_adult" else "0_0"
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
             futures = []
             for term in search_terms:
-                if solid_cfg.get("enabled", True):
-                    futures.append(executor.submit(self.search_solidtorrents, term, 2, solid_cfg.get("url")))
-                if apibay_cfg.get("enabled", True) and re.search(r"[a-zA-Z0-9]", term):
-                    futures.append(executor.submit(self.search_apibay, term, allowed_keywords, apibay_cfg.get("url")))
-                if nyaa_cfg.get("enabled", True):
-                    futures.append(executor.submit(self.search_nyaa, term, nyaa_cfg.get("url")))
-                if torznab_cfg.get("enabled", False) and torznab_cfg.get("url"):
-                    futures.append(executor.submit(self.search_torznab, term, torznab_cfg.get("url"), torznab_cfg.get("api_key", "")))
+                if "solidtorrents" in active_sources:
+                    futures.append(executor.submit(self.search_solidtorrents, term, 2, (cfg_idx.get("solidtorrents") or {}).get("url")))
+                if "apibay" in active_sources and re.search(r"[a-zA-Z0-9]", term):
+                    futures.append(executor.submit(self.search_apibay, term, allowed_keywords, (cfg_idx.get("apibay") or {}).get("url")))
+                if "nyaa" in active_sources:
+                    futures.append(executor.submit(self.search_nyaa, term, (cfg_idx.get("nyaa") or {}).get("url"), category=nyaa_cat))
+                if "acgnx" in active_sources:
+                    futures.append(executor.submit(self.search_acgnx, term, (cfg_idx.get("acgnx") or {}).get("url")))
+                if "mikan" in active_sources:
+                    futures.append(executor.submit(self.search_mikan, term, (cfg_idx.get("mikan") or {}).get("url")))
+                if "sukebei" in active_sources:
+                    futures.append(executor.submit(self.search_sukebei, term, (cfg_idx.get("sukebei") or {}).get("url"), category=sukebei_cat))
+                if "torznab" in active_sources:
+                    tc = cfg_idx.get("torznab") or {}
+                    if tc.get("url"):
+                        futures.append(executor.submit(self.search_torznab, term, tc.get("url"), tc.get("api_key", "")))
             for fut in concurrent.futures.as_completed(futures):
                 try:
                     res = fut.result()
@@ -506,6 +526,7 @@ def serialize_movie_torrent(it: MovieTorrent) -> dict[str, Any]:
         "tags": tags,
         "source": it.source,
         "magnet": it.magnet,
+        "torrent_url": it.torrent_url,
         "hash": it.info_hash,
         "is_chinese": it.is_chinese,
     }
