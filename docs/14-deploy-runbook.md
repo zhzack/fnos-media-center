@@ -297,10 +297,16 @@ ExecStart=/vol1/@appdata/spatial-3d-lab/scripts/run_studio3d.sh                 
 
 ## 9. NAS Docker TorrServer 种子边下边播引擎（P3）
 
-- **容器名**：`torrserver`（镜像 `ghcr.io/yourok/torrserver:latest`，`--network host`，监听端口 **`8095`**，避开旧服务 `8090`）。
-- **目录持久化**：`/vol2/docker/torrserver/config:/opt/ts/config`。
-- **环境变量**：`TS_PORT=8095`、`TS_CONF_PATH=/opt/ts/config`、`TS_TORR_DIR=/opt/ts/torrents`、`TS_DONTKILL=1`。
-- **推荐运行时设置**（`/settings`）：`CacheSize = 67108864`（64MB 内存/缓存窗）、`RemoveCacheOnDrop = true`、`ReaderReadAHead = 95`、`PreloadCache = 40`。
+- **容器名**：`torrserver`（基于本地已有 `alpine:3.19` 挂载 GitHub Release 官方静态二进制 `/vol2/docker/torrserver/bin/TorrServer-linux-amd64` `MatriX.152`，`--network host`，监听端口 **`8095`**，避开旧服务 `8090`；避开 NAS Docker 无代理拉 `ghcr.io` 超时问题）。
+- **目录持久化**：`/vol2/docker/torrserver/bin/TorrServer-linux-amd64:/usr/local/bin/torrserver:ro`、`/vol2/docker/torrserver/config:/opt/ts/config`。
+- **启动命令**：
+  ```bash
+  docker run -d --name torrserver --network host --restart unless-stopped \
+    -v /vol2/docker/torrserver/bin/TorrServer-linux-amd64:/usr/local/bin/torrserver:ro \
+    -v /vol2/docker/torrserver/config:/opt/ts/config \
+    alpine:3.19 /usr/local/bin/torrserver -p 8095 -d /opt/ts/config
+  ```
+- **推荐运行时设置**（`/settings`）：`CacheSize = 67108864`（64MB 内存/缓存窗）、`RemoveCacheOnDrop = true`、`ReaderReadAHead = 95`、`PreloadCache = 40`、`ConnectionsLimit = 60`。
 - **常用运维**：
   ```bash
   curl -s http://127.0.0.1:8095/echo

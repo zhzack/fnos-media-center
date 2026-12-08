@@ -17,6 +17,7 @@ for _p in (str(ALBUM_SERVER_DIR), str(REPO_ROOT / "packages")):
 
 from spatial_album.acquire import torrserver_client  # noqa: E402
 from spatial_album.app import create_album_app  # noqa: E402
+from spatial_album.autobangumi import AutoBangumiManager  # noqa: E402
 from spatial_album.movies import MovieStore  # noqa: E402
 from spatial_album.store import AlbumStore  # noqa: E402
 
@@ -170,3 +171,52 @@ def test_torrserver_routes_and_bangumi_rules_local_movie_link(tmp_path: Path, mo
         )
         r_prep = client.post("/api/v1/acquire/torrserver/prepare", json={"magnet": f"magnet:?xt=urn:btih:{'d' * 40}"})
         assert r_prep.status_code == 200 and r_prep.json()["hash"] == "d" * 40
+
+
+def test_backfill_detects_archived_episode_missing_on_disk(tmp_path: Path):
+    anime_root = tmp_path / "anime"
+    show_dir = anime_root / "鼠标光标" / "Season 01"
+    show_dir.mkdir(parents=True)
+    e02_file = show_dir / "鼠标光标 S01E02.mp4"
+    e02_file.write_bytes(b"EP2_OK" * 32)
+    e01_missing = show_dir / "鼠标光标 S01E01.mp4"
+
+    app = create_album_app(AlbumStore(tmp_path / "data"), auto_scan_on_startup=False)
+    mgr: AutoBangumiManager = app.state.bangumi_mgr
+    mgr.update_config({"default_save_root": str(anime_root), "default_downloader": "qb"})
+    rule = mgr.create_rule({"official_title": "鼠标光标", "raw_title": "鼠标光标", "season": 1, "downloader": "qb"}, auto_enrich=False)
+    rid = rule["rule_id"]
+    now = "2026-12-08T10:00:00+00:00"
+    with mgr._lock, mgr._connect() as conn:
+        for iid, ep, tp in (("it_e1_lost", 1, str(e01_missing)), ("it_e2_ok", 2, str(e02_file))):
+            conn.execute(
+                """
+                INSERT INTO bangumi_items (
+                    item_id, rule_id, feed_id, raw_title, torrent_url, magnet, info_hash,
+                    season, episode, version, downloader, gid, staging_dir, target_path,
+                    status, error_msg, created_at, updated_at
+                ) VALUES (?, ?, '', ?, '', '', ?, 1, ?, 1, 'aria2', ?, '', ?, 'archived', '', ?, ?)
+                """,
+                (iid, rid, f"Cursor E{ep:02d}", iid[-4:].upper() * 10, ep, f"g{ep}", tp, now, now),
+            )
+        mgr._refresh_rule_counters(conn, rid)
+
+    dry = mgr.backfill_missing(dry_run=True, live_snapshot_override=([], {"qb"}))
+    assert dry["orphans_cleaned"] == 1 and dry["missing_found"] == 1
+    assert dry["details"][0]["missing_episodes"] == [1]
+
+    sample_rss = """<?xml version="1.0" encoding="utf-8"?>
+    <rss version="2.0"><channel><item>
+      <title>[LoliHouse] 鼠标光标 - 01 [1080p][简日内嵌]</title>
+      <enclosure url="magnet:?xt=urn:btih:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" length="1" />
+    </item></channel></rss>"""
+
+    res = mgr.backfill_missing(
+        dry_run=False,
+        live_snapshot_override=([], {"qb"}),
+        fetch_rss_fn=lambda _u: sample_rss,
+        push_fn=lambda p: (True, f"qb_{p['hash'][:8]}", ""),
+    )
+    assert res["pushed_count"] == 1 and res["unresolved"] == []
+    updated_rule = mgr.get_rule(rid)
+    assert updated_rule is not None and updated_rule["downloaded_episodes"] == 1

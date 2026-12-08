@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import logging
+import os
 import re
 import sqlite3
 from typing import Any, Callable
@@ -130,12 +131,34 @@ def reconcile_orphan_items(
         clause += " AND rule_id = ?"
         params = (rule_id,)
 
-    deduped = 0
-    orphaned = 0
+    deduped = orphaned = missing_disk = 0
     orphan_ids: set[str] = set()
+    missing_disk_ids: set[str] = set()
+    affected_rules: set[str] = set()
+    default_root = str(mgr.get_config().get("default_save_root") or "").strip()
     now = utc_now_fn()
 
     with mgr._lock, mgr._connect() as conn:
+        arch_where = "WHERE bi.status = 'archived' AND COALESCE(bi.target_path, '') != ''" + (" AND bi.rule_id = ?" if rule_id else "")
+        arch_rows = conn.execute(
+            f"SELECT bi.item_id, bi.rule_id, bi.target_path, br.save_root FROM bangumi_items bi "
+            f"LEFT JOIN bangumi_rules br ON br.rule_id = bi.rule_id {arch_where}",
+            params,
+        ).fetchall()
+        for r in arch_rows:
+            sr, tp = str(r["save_root"] or default_root).strip(), str(r["target_path"] or "").strip()
+            if sr and os.path.isdir(sr) and tp and not os.path.isfile(tp):
+                missing_disk += 1
+                missing_disk_ids.add(str(r["item_id"]))
+                affected_rules.add(str(r["rule_id"]))
+                if not dry_run:
+                    conn.execute(
+                        "UPDATE bangumi_items SET status = 'error', error_msg = '归档视频文件已丢失（可能已被隔离/删除），待补齐', updated_at = ? WHERE item_id = ?",
+                        (now, r["item_id"]),
+                    )
+        if not dry_run:
+            for rid in affected_rules:
+                mgr._refresh_rule_counters(conn, rid)
         pending = conn.execute(f"SELECT * FROM bangumi_items {clause}", params).fetchall()
         for row in pending:
             it = dict(row)
@@ -179,43 +202,24 @@ def reconcile_orphan_items(
                     "UPDATE bangumi_items SET status = 'error', error_msg = '下载器中任务已消失（孤儿任务），待补齐', updated_at = ? WHERE item_id = ?",
                     (now, iid),
                 )
-    return {"deduped": deduped, "orphaned": orphaned, "orphan_ids": orphan_ids}
+    return {"deduped": deduped, "orphaned": orphaned, "missing_disk": missing_disk, "orphan_ids": orphan_ids, "missing_disk_ids": missing_disk_ids}
 
 
 def _push_and_record_episode(
-    mgr: Any,
-    *,
-    picked: dict[str, Any],
-    rule_id: str,
-    feed_id: str,
-    season: int,
-    episode: int,
-    dl_client: str,
-    utc_now_fn: Callable[[], str],
-    replace_item_id: str = "",
-    replace_msg: str = "",
-    replace_errors_for_ep: bool = False,
-    refresh_counters: bool = False,
-    push_fn: Any = None,
+    mgr: Any, *, picked: dict[str, Any], rule_id: str, feed_id: str, season: int, episode: int,
+    dl_client: str, utc_now_fn: Callable[[], str], replace_item_id: str = "", replace_msg: str = "",
+    replace_errors_for_ep: bool = False, refresh_counters: bool = False, push_fn: Any = None,
 ) -> tuple[bool, str, str]:
     p = picked.get("parsed") or {}
     staging_dir = mgr.staging_root / rule_id / picked["item_id"]
     ok_push, gid, push_err = mgr._push_to_downloader(
-        downloader=dl_client,
-        raw_title=picked["raw_title"],
-        magnet=picked["magnet"],
-        torrent_url=picked["torrent_url"],
-        info_hash=picked["info_hash"],
-        staging_dir=staging_dir,
-        push_fn=push_fn,
+        downloader=dl_client, raw_title=picked["raw_title"], magnet=picked["magnet"],
+        torrent_url=picked["torrent_url"], info_hash=picked["info_hash"], staging_dir=staging_dir, push_fn=push_fn,
     )
     now = utc_now_fn()
     with mgr._lock, mgr._connect() as conn:
         if replace_item_id:
-            conn.execute(
-                "UPDATE bangumi_items SET status = 'replaced', error_msg = ?, updated_at = ? WHERE item_id = ?",
-                (replace_msg, now, replace_item_id),
-            )
+            conn.execute("UPDATE bangumi_items SET status = 'replaced', error_msg = ?, updated_at = ? WHERE item_id = ?", (replace_msg, now, replace_item_id))
         if replace_errors_for_ep:
             conn.execute(
                 "UPDATE bangumi_items SET status = 'replaced', error_msg = '已由自动补缺替换', updated_at = ? "
@@ -223,18 +227,15 @@ def _push_and_record_episode(
                 (now, rule_id, int(season), int(episode)),
             )
         conn.execute(
-            """
-            INSERT INTO bangumi_items (
-                item_id, rule_id, feed_id, raw_title, torrent_url, magnet, info_hash,
-                group_name, season, episode, version, resolution, subtitle_lang,
-                file_size, published_at, downloader, gid, staging_dir, target_path,
-                status, error_msg, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)
-            ON CONFLICT(item_id) DO UPDATE SET
-                rule_id = excluded.rule_id, downloader = excluded.downloader,
-                gid = excluded.gid, staging_dir = excluded.staging_dir,
-                status = excluded.status, error_msg = excluded.error_msg, updated_at = excluded.updated_at
-            """,
+            "INSERT INTO bangumi_items ("
+            "item_id, rule_id, feed_id, raw_title, torrent_url, magnet, info_hash, "
+            "group_name, season, episode, version, resolution, subtitle_lang, "
+            "file_size, published_at, downloader, gid, staging_dir, target_path, "
+            "status, error_msg, created_at, updated_at"
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?) "
+            "ON CONFLICT(item_id) DO UPDATE SET rule_id=excluded.rule_id, downloader=excluded.downloader, "
+            "gid=excluded.gid, staging_dir=excluded.staging_dir, status=excluded.status, "
+            "error_msg=excluded.error_msg, updated_at=excluded.updated_at",
             (
                 picked["item_id"], rule_id, feed_id, picked["raw_title"], picked["torrent_url"],
                 picked["magnet"], picked["info_hash"], p.get("group_name") or "", int(season), int(episode),
@@ -445,6 +446,7 @@ def backfill_missing_episodes(
         dry_run=dry_run,
     )
     orphan_ids = set(rec["orphan_ids"])
+    missing_disk_ids = set(rec.get("missing_disk_ids") or ())
     rss_cache: dict[tuple[str, str], list[dict[str, Any]]] = {}
     default_dl = str(mgr.get_config().get("default_downloader") or "qb").lower()
 
@@ -465,7 +467,11 @@ def backfill_missing_episodes(
                     (rid, season_num),
                 ).fetchall()
             ]
-        archived_eps = {int(it["episode"]) for it in r_items if it["status"] == "archived" and it["episode"] is not None}
+        archived_eps = {
+            int(it["episode"])
+            for it in r_items
+            if it["status"] == "archived" and it["episode"] is not None and str(it["item_id"]) not in missing_disk_ids
+        }
         active_eps = {
             int(it["episode"])
             for it in r_items
@@ -473,7 +479,11 @@ def backfill_missing_episodes(
             and it["episode"] is not None
             and str(it["item_id"]) not in orphan_ids
         }
-        error_eps = {int(it["episode"]) for it in r_items if it["status"] == "error" and it["episode"] is not None}
+        error_eps = {
+            int(it["episode"])
+            for it in r_items
+            if (it["status"] == "error" or str(it["item_id"]) in missing_disk_ids) and it["episode"] is not None
+        }
         upper = max([0, *archived_eps, *active_eps, *error_eps, int(rule.get("latest_episode") or 0)])
         missing_eps = sorted(ep for ep in range(1, upper + 1) if ep not in archived_eps and ep not in active_eps)
         total_missing += len(missing_eps)
@@ -565,7 +575,7 @@ def backfill_missing_episodes(
         "ok": True,
         "dry_run": dry_run,
         "rules_checked": len(target_rules),
-        "orphans_cleaned": int(rec["deduped"]) + int(rec["orphaned"]),
+        "orphans_cleaned": int(rec["deduped"]) + int(rec["orphaned"]) + int(rec.get("missing_disk", 0)),
         "missing_found": total_missing,
         "pushed_count": total_pushed,
         "unresolved": unresolved,

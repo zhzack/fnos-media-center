@@ -611,18 +611,16 @@ onMounted(() => {
               <template v-if="rule.latest_episode > 0"> · 最新 E{{ String(rule.latest_episode).padStart(2, '0') }}</template>
             </div>
             <div class="ab-rule-actions">
-              <button v-if="rule.local_movie_id" class="btn-sm primary" title="直接播放本地已入库剧集" @click="openWatchMovie(rule.local_movie_id, true)">▶ 观看</button>
-              <button class="btn-sm" :class="{ primary: !rule.local_movie_id }" :disabled="backfilling || polling" title="扫描并多源补齐本番缺失/孤儿集数" @click="handleBackfill(rule.rule_id)">
-                🩹 补缺
-              </button>
-              <button class="btn-sm" title="编辑过滤/重命名规则" @click="openEditRule(rule)">✏️</button>
-              <button class="btn-sm" :title="rule.enabled ? '暂停自动追番' : '恢复自动追番'" @click="toggleRuleEnabled(rule)">
-                {{ rule.enabled ? '⏸' : '▶️' }}
-              </button>
-              <button class="btn-sm" title="查看该番下载归档记录" @click="itemRuleFilter = rule.rule_id; activeTab = 'logs'; loadItemsOnly()">
-                📋
-              </button>
-              <button class="btn-sm danger" title="移除追番规则" @click="removeRule(rule)">🗑</button>
+              <div class="ab-rule-actions-main">
+                <button v-if="rule.local_movie_id" class="btn-sm primary" title="直接播放本地已入库剧集" @click="openWatchMovie(rule.local_movie_id, true)">▶ 观看</button>
+                <button class="btn-sm" :class="{ primary: !rule.local_movie_id }" :disabled="backfilling || polling" title="扫描并多源补齐本番缺失/孤儿集数" @click="handleBackfill(rule.rule_id)">🩹 补缺</button>
+              </div>
+              <div class="ab-rule-actions-sub">
+                <button class="btn-sm" title="编辑过滤/重命名规则" @click="openEditRule(rule)">✏️</button>
+                <button class="btn-sm" :title="rule.enabled ? '暂停自动追番' : '恢复自动追番'" @click="toggleRuleEnabled(rule)">{{ rule.enabled ? '⏸' : '▶️' }}</button>
+                <button class="btn-sm" title="查看该番下载归档记录" @click="itemRuleFilter = rule.rule_id; activeTab = 'logs'; loadItemsOnly()">📋</button>
+                <button class="btn-sm danger" title="移除追番规则" @click="removeRule(rule)">🗑</button>
+              </div>
             </div>
           </div>
         </div>
@@ -1122,8 +1120,11 @@ onMounted(() => {
 .ab-rule-title { font-size: 13.5px; font-weight: 700; color: var(--ui-text-bright); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ab-rule-meta { display: flex; gap: 4px; flex-wrap: wrap; }
 .ab-rule-progress { font-size: 12px; color: var(--muted); }
-.ab-rule-actions { display: flex; gap: 5px; margin-top: auto; padding-top: 4px; }
-.ab-rule-actions > .primary { flex: 1; }
+.ab-rule-actions { display: flex; flex-direction: column; gap: 6px; margin-top: auto; padding-top: 6px; }
+.ab-rule-actions-main { display: flex; gap: 6px; }
+.ab-rule-actions-main > button { flex: 1; white-space: nowrap; justify-content: center; }
+.ab-rule-actions-sub { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+.ab-rule-actions-sub > button { justify-content: center; }
 .ab-cal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 12px; }
 .ab-cal-card { background: var(--surface2); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
 .ab-cal-poster { position: relative; aspect-ratio: 2 / 3; background: var(--bg-sunken); overflow: hidden; }
