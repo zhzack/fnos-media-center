@@ -3,6 +3,8 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { api } from '../api/client';
 import { useSettings } from '../composables/useSettings';
 import { useToast } from '../composables/useToast';
+import DataToolbar from '../design/patterns/DataToolbar.vue';
+import PageHeader from '../design/patterns/PageHeader.vue';
 import HubBangumiPanel from './hub/HubBangumiPanel.vue';
 import HubCodeSnifferPanel from './hub/HubCodeSnifferPanel.vue';
 import HubCompareVideosPanel from './hub/HubCompareVideosPanel.vue';
@@ -166,9 +168,19 @@ onUnmounted(() => {
 
 <template>
   <div class="pane">
+    <PageHeader
+      title="📥 下载搜片与追番中心"
+      subtitle="全网磁力/BT 搜片 · AutoBangumi 自动追番 · Aria2 下载队列与刮削整理"
+      domain="acquire"
+    >
+      <template #actions>
+        <span class="tag art" title="Aria2 实时下行速度">⚡ {{ globalSpeed }}</span>
+      </template>
+    </PageHeader>
+
     <!-- Hub Sub-Navigation -->
-    <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 10px;">
-      <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+    <DataToolbar>
+      <template #left>
         <button class="btn-sm" :class="{ active: subTab === 'search' }" @click="subTab = 'search'">
           🔍 万能搜片
         </button>
@@ -195,10 +207,8 @@ onUnmounted(() => {
         <button class="btn-sm" :class="{ active: subTab === 'settings' }" @click="subTab = 'settings'">
           ⚙️ 站点与配置
         </button>
-      </div>
-
-      <span class="tag art" title="Aria2 实时下行速度">⚡ {{ globalSpeed }}</span>
-    </div>
+      </template>
+    </DataToolbar>
 
     <HubSearchPanel
       v-show="subTab === 'search'"

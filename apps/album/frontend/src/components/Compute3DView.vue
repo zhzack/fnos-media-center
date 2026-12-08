@@ -2,6 +2,8 @@
 import { ref, onMounted, onUnmounted } from 'vue';
 import { api } from '../api/client';
 import { useToast } from '../composables/useToast';
+import DataToolbar from '../design/patterns/DataToolbar.vue';
+import PageHeader from '../design/patterns/PageHeader.vue';
 import ArtifactsView from './ArtifactsView.vue';
 import type { ComputeNode, RemoteJob3D } from '../types';
 
@@ -147,13 +149,15 @@ async function handleRun3D() {
 <template>
   <div class="pane">
     <!-- Compute Nodes Section -->
-    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-      <div>
-        <strong style="font-size: 15px; color: var(--ui-text-strong);">🖥️ 外部 3D 算力节点管理</strong>
-        <span class="meta" style="margin-left: 8px;">支持 Mac Apple Silicon / NVIDIA CUDA / AMD ROCm 多设备接入</span>
-      </div>
-      <button class="primary" @click="showAddNode = true">+ 接入新算力设备</button>
-    </div>
+    <PageHeader
+      title="🖥️ 外部 3D 算力节点管理"
+      subtitle="支持 Mac Apple Silicon / NVIDIA CUDA / AMD ROCm 多设备接入"
+      domain="recon"
+    >
+      <template #actions>
+        <button class="primary" @click="showAddNode = true">+ 接入新算力设备</button>
+      </template>
+    </PageHeader>
 
     <div class="disk-grid">
       <div v-for="n in nodes" :key="n.node_id" class="disk-card">
@@ -175,7 +179,7 @@ async function handleRun3D() {
     </div>
 
     <!-- Submit 3D Generation Task -->
-    <div class="toolbar" style="background: var(--surface); padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border);">
+    <DataToolbar>
       <strong style="font-size: 13px;">✨ 提交 3D 高斯生成：</strong>
       <select v-model="selectedNodeId">
         <option v-for="n in nodes" :key="n.node_id" :value="n.node_id">
@@ -188,7 +192,7 @@ async function handleRun3D() {
       <button class="primary" :disabled="submitting" @click="handleRun3D">
         {{ submitting ? '⏳ 提交中...' : '🚀 开始生成 3D' }}
       </button>
-    </div>
+    </DataToolbar>
 
     <!-- Active/Recent Jobs -->
     <div v-if="jobs.length" style="display: flex; flex-direction: column; gap: 6px;">

@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue';
 import { api } from '../api/client';
 import { useToast } from '../composables/useToast';
 import { DEFAULT_SHORTCUTS, useSettings } from '../composables/useSettings';
+import PageHeader from '../design/patterns/PageHeader.vue';
 import type { LibraryItem, MovieLibrary } from '../types';
 import FolderPickerModal from './FolderPickerModal.vue';
 import MountsAndDisksView from './MountsAndDisksView.vue';
@@ -225,20 +226,18 @@ async function triggerBatchJavOrganize() {
 
 <template>
   <div class="pane">
-    <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
-      <div>
-        <h2 style="margin: 0; font-size: 18px; color: var(--ui-text-bright);">⚙️ 系统设置 · 播放偏好 · 存储挂载与规则</h2>
-        <div style="font-size: 12px; color: var(--muted); margin-top: 2px;">
-          所有播放习惯、快捷键、Live 图行为、网络代理、刮削规则与磁盘挂载统一在此配置
-        </div>
-      </div>
-      <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+    <PageHeader
+      title="⚙️ 系统设置 · 播放偏好 · 存储挂载与规则"
+      subtitle="所有播放习惯、快捷键、Live 图行为、网络代理、刮削规则与磁盘挂载统一在此配置"
+      domain="platform"
+    >
+      <template #actions>
         <button @click="emit('open-tasks')">📋 查看任务进度</button>
         <button class="primary" :disabled="saving" @click="saveSettings">
           {{ saving ? '保存中...' : '💾 保存全部设置' }}
         </button>
-      </div>
-    </div>
+      </template>
+    </PageHeader>
 
     <!-- One-Click Privacy Toggle: Hide All JAV Content -->
     <div

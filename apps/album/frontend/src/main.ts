@@ -3,11 +3,7 @@ import { createPinia } from 'pinia';
 import App from './App.vue';
 import { router } from './app/router';
 import BaseScrollArea from './components/BaseScrollArea.vue';
-// Open Props (MIT) + legacy theme + v2 tokens (dark default, light optional)
-import 'open-props/sizes';
-import 'open-props/borders';
-import 'open-props/easings';
-import 'open-props/fonts';
+// Legacy theme + v2 tokens (dark default, light optional)
 import './assets/theme.css';
 import './design/tokens.css';
 import './assets/styles.css';

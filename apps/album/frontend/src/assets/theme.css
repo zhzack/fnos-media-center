@@ -1,10 +1,10 @@
 /**
- * 全项目统一设计令牌（Design Tokens）
- * 底层引用开源项目 Open Props (MIT) 的圆角 / 间距 / 字体 / 动效令牌，
- * 项目语义色板在此集中定义；换肤只需改本文件。
+ * 全项目统一设计令牌（Design Tokens，历史 `--ui-*` 别名层）
+ * 引用 v2 design/tokens.css 的圆角 / 间距 / 字体 / 动效令牌，
+ * 项目语义色板在此集中定义；换肤只需改本文件与 design/tokens.css。
  *
  * 加载顺序（见 main.ts）：
- *   open-props → theme.css → styles.css → scrollbar.css
+ *   theme.css → design/tokens.css → styles.css → scrollbar.css
  */
 :root {
   /* ---------- 语义色板 ---------- */
@@ -41,24 +41,23 @@
   --ui-err-soft: #fca5a5;
   --ui-err-bright: #fecaca;
 
-  /* ---------- 圆角 / 间距（复用 Open Props） ---------- */
-  --ui-radius-xs: var(--radius-1, 2px);
-  --ui-radius-sm: var(--radius-2, 5px);
-  --ui-radius-md: 8px;
-  --ui-radius-lg: 12px;
-  --ui-radius-pill: 999px;
-  --ui-space-1: var(--size-1, 4px);
-  --ui-space-2: var(--size-2, 8px);
-  --ui-space-3: var(--size-3, 16px);
-  --ui-space-4: var(--size-4, 20px);
+  /* ---------- 圆角 / 间距（复用 v2 design/tokens.css） ---------- */
+  --ui-radius-xs: var(--radius-xs, 4px);
+  --ui-radius-sm: var(--radius-sm, 6px);
+  --ui-radius-md: var(--radius-md, 10px);
+  --ui-radius-lg: var(--radius-lg, 14px);
+  --ui-radius-pill: var(--radius-full, 999px);
+  --ui-space-1: var(--sp-1, 4px);
+  --ui-space-2: var(--sp-2, 8px);
+  --ui-space-3: var(--sp-4, 16px);
+  --ui-space-4: var(--sp-5, 20px);
 
   /* ---------- 阴影 / 动效 / 字体 ---------- */
   --ui-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35);
   --ui-shadow-md: 0 12px 30px rgba(0, 0, 0, 0.55);
   --ui-shadow-lg: 0 20px 50px rgba(0, 0, 0, 0.7);
-  --ui-ease: var(--ease-3, cubic-bezier(0.25, 0, 0.3, 1));
-  /* 复用 Open Props 的 system-ui 栈，并补齐中文回退 */
-  --ui-font: var(--font-system-ui, system-ui), "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --ui-ease: var(--ease, cubic-bezier(0.2, 0.8, 0.3, 1));
+  --ui-font: var(--font-sans, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif);
 
   /* ---------- 层级 ---------- */
   --ui-z-header: 50;

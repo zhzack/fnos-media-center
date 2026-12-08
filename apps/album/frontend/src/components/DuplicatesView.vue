@@ -4,6 +4,9 @@ import { api } from '../api/client';
 import { formatBytes } from '../composables/useFormat';
 import { useToast } from '../composables/useToast';
 import { useInfiniteScroll } from '../composables/useInfiniteScroll';
+import AsyncBoundary from '../design/patterns/AsyncBoundary.vue';
+import DataToolbar from '../design/patterns/DataToolbar.vue';
+import PageHeader from '../design/patterns/PageHeader.vue';
 import type { DuplicateGroup, DuplicateSummary } from '../types';
 
 const emit = defineEmits<{
@@ -17,6 +20,7 @@ const offset = ref(0);
 const limit = ref(25);
 const hasMore = ref(false);
 const loading = ref(false);
+const loadError = ref<string | null>(null);
 const sentinelRef = ref<HTMLElement | null>(null);
 
 useInfiniteScroll(sentinelRef, () => !loading.value && hasMore.value, () => loadData(false));
@@ -32,6 +36,7 @@ async function loadData(reset = false) {
   if (reset) {
     offset.value = 0;
     hasMore.value = false;
+    loadError.value = null;
     groups.value = [];
     selectedIds.value.clear();
   }
@@ -47,7 +52,9 @@ async function loadData(reset = false) {
       groups.value.push(...(res.groups || []));
     }
   } catch (err: any) {
-    showToast('加载查重数据失败: ' + err.message, 'error');
+    const msg = err?.message || '未知错误';
+    if (!groups.value.length) loadError.value = msg;
+    showToast('加载查重数据失败: ' + msg, 'error');
   } finally {
     loading.value = false;
   }
@@ -202,6 +209,19 @@ function computeSelectedBytes() {
 
 <template>
   <div class="pane">
+    <PageHeader
+      title="🪞 重复照片查重与清理"
+      subtitle="智能识别 MD5 完全一致副本与衍生命名副本，每组原件自动受保护"
+      domain="photo"
+    >
+      <template #actions>
+        <button :disabled="scanning" @click="handleScanHashes">
+          ⚡ {{ scanning ? '正在计算哈希...' : '立即扫描哈希' }}
+        </button>
+        <button @click="loadData(true)">🔄 刷新</button>
+      </template>
+    </PageHeader>
+
     <!-- Top Summary Banner -->
     <div v-if="summary" class="dup-summary-banner">
       <div class="dup-summary-item">
@@ -223,65 +243,63 @@ function computeSelectedBytes() {
     </div>
 
     <!-- Toolbar -->
-    <div class="toolbar">
-      <select v-model="kind" @change="loadData(true)">
-        <option value="all">全部重复 (MD5完全一致 + 衍生副本命名)</option>
-        <option value="exact">仅内容完全相同 (MD5 / 大小)</option>
-        <option value="name_copy">仅衍生副本命名 (_2 / 副本 / (1))</option>
-      </select>
+    <DataToolbar>
+      <template #left>
+        <select v-model="kind" @change="loadData(true)">
+          <option value="all">全部重复 (MD5完全一致 + 衍生副本命名)</option>
+          <option value="exact">仅内容完全相同 (MD5 / 大小)</option>
+          <option value="name_copy">仅衍生副本命名 (_2 / 副本 / (1))</option>
+        </select>
 
-      <select v-model.number="limit" title="每页加载的重复组数量" @change="loadData(true)">
-        <option :value="25">每次加载 25 组</option>
-        <option :value="100">每次加载 100 组</option>
-        <option :value="200">每次加载 200 组</option>
-        <option :value="500">每次加载 500 组</option>
-      </select>
+        <select v-model.number="limit" title="每页加载的重复组数量" @change="loadData(true)">
+          <option :value="25">每次加载 25 组</option>
+          <option :value="100">每次加载 100 组</option>
+          <option :value="200">每次加载 200 组</option>
+          <option :value="500">每次加载 500 组</option>
+        </select>
 
-      <button
-        v-if="summary && summary.total_reclaimable_photos > 0"
-        class="primary"
-        :disabled="resolvingAll"
-        title="无需翻页，直接对整个数据库中的所有冗余副本移入回收站（每组原图自动保护）"
-        @click="handleResolveAll(false)"
-      >
-        {{ resolvingAll ? '⏳ 处理中...' : `🚀 一键全库移入回收站 (${summary.total_reclaimable_photos.toLocaleString()} 张 · ${formatBytes(summary.total_reclaimable_bytes)})` }}
-      </button>
+        <button @click="selectAllRedundant">
+          ✨ 勾选已加载页 ({{ groups.length }} 组)
+        </button>
+      </template>
 
-      <button
-        v-if="summary && summary.total_reclaimable_photos > 0"
-        class="danger"
-        :disabled="resolvingAll"
-        title="直接对全库所有冗余副本执行物理永久删除（每组原图自动保护）"
-        @click="handleResolveAll(true)"
-      >
-        🔥 全库永久清理
-      </button>
+      <template #right>
+        <span v-if="scanStatusText" class="meta" style="color: var(--accent);">
+          {{ scanStatusText }}
+        </span>
 
-      <button @click="selectAllRedundant">
-        ✨ 勾选已加载页 ({{ groups.length }} 组)
-      </button>
+        <button
+          v-if="summary && summary.total_reclaimable_photos > 0"
+          class="primary"
+          :disabled="resolvingAll"
+          title="无需翻页，直接对整个数据库中的所有冗余副本移入回收站（每组原图自动保护）"
+          @click="handleResolveAll(false)"
+        >
+          {{ resolvingAll ? '⏳ 处理中...' : `🚀 一键全库移入回收站 (${summary.total_reclaimable_photos.toLocaleString()} 张 · ${formatBytes(summary.total_reclaimable_bytes)})` }}
+        </button>
 
-      <button :disabled="scanning" @click="handleScanHashes">
-        ⚡ {{ scanning ? '正在计算哈希...' : '立即扫描哈希' }}
-      </button>
-
-      <button @click="loadData(true)">🔄 刷新</button>
-
-      <span v-if="scanStatusText" class="meta" style="color: var(--accent); margin-left: auto;">
-        {{ scanStatusText }}
-      </span>
-    </div>
+        <button
+          v-if="summary && summary.total_reclaimable_photos > 0"
+          class="danger"
+          :disabled="resolvingAll"
+          title="直接对全库所有冗余副本执行物理永久删除（每组原图自动保护）"
+          @click="handleResolveAll(true)"
+        >
+          🔥 全库永久清理
+        </button>
+      </template>
+    </DataToolbar>
 
     <!-- Duplicate Groups List -->
-    <div v-if="loading && !groups.length" class="sentinel">
-      正在智能分析相册中的完全重复与衍生副本...
-    </div>
-
-    <div v-else-if="!groups.length" class="sentinel">
-      🎉 未发现任何重复或衍生副本文件！相册非常整洁。
-    </div>
-
-    <div v-else style="display: flex; flex-direction: column; gap: 14px;">
+    <AsyncBoundary
+      :loading="loading"
+      :error="loadError"
+      :empty="!groups.length"
+      loading-text="正在智能分析相册中的完全重复与衍生副本..."
+      empty-title="🎉 未发现任何重复或衍生副本文件！相册非常整洁。"
+      @retry="loadData(true)"
+    >
+      <div style="display: flex; flex-direction: column; gap: 14px;">
       <div v-for="grp in groups" :key="grp.group_id" class="dup-group-card">
         <div class="dup-group-header">
           <div class="dup-group-title">
@@ -354,7 +372,8 @@ function computeSelectedBytes() {
         <span v-else-if="hasMore">向下滚动自动加载</span>
         <span v-else-if="groups.length > 0">已展示全部 {{ groups.length }} 组</span>
       </div>
-    </div>
+      </div>
+    </AsyncBoundary>
 
     <!-- Floating Batch Resolve Bar -->
     <div v-if="selectedIds.size > 0" class="batch-bar">
