@@ -76,6 +76,7 @@ def create_download_race(store: Any,
             slot_dir,
             media_type=str(payload.get("media_type") or "movie"),
             push_fn=push_fn,
+            acquire_port=getattr(store, "_acquire_port", None),
         )
         if ok and gid:
             cand["state"] = "active"
@@ -159,7 +160,7 @@ def list_download_races(store: Any,
     include_finished: bool = True,
     hub_base_url: str = "",
 ) -> list[dict[str, Any]]:
-    if hub_base_url and store.has_active_download_races():
+    if (hub_base_url or getattr(store, "_acquire_port", None) is not None) and store.has_active_download_races():
         store.tick_download_races(hub_base_url=hub_base_url)
     clauses = ["1=1"]
     if exclude_jav:
@@ -185,7 +186,11 @@ def tick_download_races(store: Any,
     if not rows:
         return []
 
-    live_tasks = live_tasks_override if live_tasks_override is not None else store._hub_fetch_aria2_tasks(hub_base_url)
+    live_tasks = (
+        live_tasks_override
+        if live_tasks_override is not None
+        else store._hub_fetch_aria2_tasks(hub_base_url, acquire_port=getattr(store, "_acquire_port", None))
+    )
     by_gid = {str(t.get("gid") or ""): t for t in live_tasks if t.get("gid")}
     cur_ts = float(now_ts if now_ts is not None else time.time())
     now_iso = datetime.fromtimestamp(cur_ts, tz=timezone.utc).isoformat(timespec="seconds")
@@ -261,7 +266,7 @@ def tick_download_races(store: Any,
                 cancelled_cnt = 0
                 for other in tasks:
                     if other["gid"] != winner_task["gid"] and other.get("status") in ("downloading", "paused"):
-                        store._hub_cancel_gid(hub_base_url, str(other["gid"]), cancel_fn=cancel_fn)
+                        store._hub_cancel_gid(hub_base_url, str(other["gid"]), cancel_fn=cancel_fn, acquire_port=getattr(store, "_acquire_port", None))
                         other["status"] = "cancelled_by_winner"
                         other["fail_reason"] = "已有更快的同片任务完成，自动删除"
                         cancelled_cnt += 1
@@ -305,7 +310,7 @@ def tick_download_races(store: Any,
                 next_cand = next((c for c in cands if c.get("state") == "queued"), None)
                 if not next_cand:
                     continue
-                store._hub_cancel_gid(hub_base_url, str(t["gid"]), cancel_fn=cancel_fn)
+                store._hub_cancel_gid(hub_base_url, str(t["gid"]), cancel_fn=cancel_fn, acquire_port=getattr(store, "_acquire_port", None))
                 old_spd = t.get("speed_str") or f"{t.get('speed_kbps', 0)} KB/s"
                 t["status"] = "switched_slow"
                 t["fail_reason"] = f"速度过低 ({old_spd})，已自动切换备用源"
@@ -317,6 +322,7 @@ def tick_download_races(store: Any,
                     new_dir,
                     media_type=race["media_type"],
                     push_fn=push_fn,
+                    acquire_port=getattr(store, "_acquire_port", None),
                 )
                 if ok and new_gid:
                     next_cand["state"] = "active"
@@ -392,7 +398,7 @@ def keep_race_winner(store: Any,
     if cancel_others:
         for other in race["active_tasks"]:
             if str(other.get("gid")) != str(gid) and other.get("status") in ("downloading", "paused"):
-                store._hub_cancel_gid(hub_base_url, str(other["gid"]), cancel_fn=cancel_fn)
+                store._hub_cancel_gid(hub_base_url, str(other["gid"]), cancel_fn=cancel_fn, acquire_port=getattr(store, "_acquire_port", None))
                 other["status"] = "cancelled_by_winner"
                 other["fail_reason"] = "用户手动保留优胜源，已删除"
     race["winner_gid"] = str(gid)
@@ -432,7 +438,7 @@ def switch_race_source(store: Any,
         raise ValueError("已无更多备用片源可切换")
 
     now_iso = _utc_now()
-    store._hub_cancel_gid(hub_base_url, str(gid), cancel_fn=cancel_fn)
+    store._hub_cancel_gid(hub_base_url, str(gid), cancel_fn=cancel_fn, acquire_port=getattr(store, "_acquire_port", None))
     target["status"] = "switched_slow"
     target["fail_reason"] = "用户手动切换至备用片源"
     slot_base = str(Path(str(target.get("save_dir") or store.media_cache_dir / "race_staging")).parent)
@@ -443,6 +449,7 @@ def switch_race_source(store: Any,
         new_dir,
         media_type=race["media_type"],
         push_fn=push_fn,
+        acquire_port=getattr(store, "_acquire_port", None),
     )
     if not ok or not new_gid:
         next_cand["state"] = "failed"
@@ -539,7 +546,7 @@ def cancel_download_race(store: Any,
     if delete_tasks:
         for t in race["active_tasks"]:
             if t.get("status") in ("downloading", "paused"):
-                store._hub_cancel_gid(hub_base_url, str(t.get("gid") or ""), cancel_fn=cancel_fn)
+                store._hub_cancel_gid(hub_base_url, str(t.get("gid") or ""), cancel_fn=cancel_fn, acquire_port=getattr(store, "_acquire_port", None))
     with store._lock, store._connect() as conn:
         cur = conn.execute("DELETE FROM download_races WHERE race_id = ?", (race_id,))
     return int(cur.rowcount or 0) > 0

@@ -245,7 +245,7 @@ class AlbumStore:
         "http_proxy": os.environ.get("SPATIAL_HTTP_PROXY", "http://127.0.0.1:7897"),
         "tmdb_api_key": os.environ.get("TMDB_API_KEY", ""),
         "javinfo_api_key": os.environ.get("JAVINFO_API_KEY", ""),
-        "media_hub_url": os.environ.get("MEDIA_HUB_BASE_URL", "http://127.0.0.1:8090"),
+        "media_hub_url": os.environ.get("MEDIA_HUB_BASE_URL", ""),
         "default_hide_raw": True,
         "hide_jav": False,
         "auto_skip_movie_libs": True,

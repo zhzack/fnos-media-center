@@ -6,6 +6,7 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException
 
+from spatial_album.acquire import AcquireService, register_acquire_routes
 from spatial_album.autobangumi import AutoBangumiManager
 from spatial_album.bangumi.routes import register_bangumi_routes
 from spatial_album.cinema.routes_catalog import register_cinema_catalog_routes
@@ -24,7 +25,6 @@ __all__ = ["register_media_center_routes", "search_network_candidates", "stream_
 def register_media_center_routes(app: FastAPI, store: Any) -> None:
     """Attach Movie Wall, Settings/Tasks, AutoBangumi, and 3D Compute Node routes onto `app`."""
     movie_store = MovieStore(store.db_path, store.thumbs_dir)
-    bangumi_mgr = AutoBangumiManager(store, movie_store)
     node_mgr = NodeManager(store.db_path)
     # 相册扫描要跳过影视库目录：注入只读根路径方法而非让相册直接查表
     store.bind_movie_roots_provider(movie_store.list_library_roots)
@@ -35,7 +35,18 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
 
         task_mgr = TaskManager(store.db_path)
         app.state.task_mgr = task_mgr
+    acquire_svc = AcquireService(
+        store.data_dir,
+        settings_getter=store.get_settings,
+        settings_updater=store.update_settings,
+        cinema_query=movie_store,
+        task_mgr=task_mgr,
+        rescan_fn=movie_store.rescan,
+    )
+    movie_store.bind_acquire_port(acquire_svc)
+    bangumi_mgr = AutoBangumiManager(store, movie_store, acquire_port=acquire_svc)
     app.state.movie_store = movie_store
+    app.state.acquire_svc = acquire_svc
     app.state.bangumi_mgr = bangumi_mgr
     app.state.node_mgr = node_mgr
 
@@ -132,4 +143,5 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
         get_visible_movie=_get_visible_movie,
     )
     register_bangumi_routes(app, bangumi_mgr=bangumi_mgr)
+    register_acquire_routes(app, acquire_svc=acquire_svc, hide_jav=_hide_jav)
     register_recon_routes(app, node_mgr=node_mgr, store=store, build_worker_bundle_fn=build_worker_bundle_bytes)

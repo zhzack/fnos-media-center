@@ -11,6 +11,7 @@ from typing import Any
 
 from media_core.codes import parse_jav_code
 from media_core.titles import strip_ad_prefix
+from spatial_album.acquire.contract import is_inproc_hub_url
 from spatial_album.cinema.parsing import _utc_now
 
 logger = logging.getLogger("spatial_album.movies")
@@ -54,7 +55,24 @@ def list_movie_downloads(store: Any, *, exclude_jav: bool = False, hub_base_url:
 
     live_tasks: list[dict[str, Any]] = []
     base = str(hub_base_url or "").strip().rstrip("/")
-    if base:
+    acquire_port = getattr(store, "_acquire_port", None)
+    if acquire_port is not None and is_inproc_hub_url(hub_base_url):
+        try:
+            aria = acquire_port.get_aria2_tasks()
+            for bucket in ("active", "waiting", "stopped"):
+                for t in aria.get(bucket) or []:
+                    if isinstance(t, dict):
+                        live_tasks.append({**t, "_client": "aria2", "_bucket": bucket})
+        except Exception as exc:
+            logger.debug("In-proc aria2 task fetch in list_movie_downloads failed: %s", exc)
+        try:
+            qb = acquire_port.get_qb_tasks(exclude_jav=exclude_jav)
+            for t in qb.get("tasks") or []:
+                if isinstance(t, dict):
+                    live_tasks.append({**t, "_client": "qb", "_bucket": str(t.get("status") or "")})
+        except Exception as exc:
+            logger.debug("In-proc qB task fetch in list_movie_downloads failed: %s", exc)
+    elif base:
         try:
             import httpx  # noqa: PLC0415
 
@@ -213,9 +231,32 @@ def hub_push_candidate(
     media_type: str = "movie",
     *,
     push_fn: Any = None,
+    acquire_port: Any = None,
 ) -> tuple[bool, str, str]:
     if push_fn is not None:
         return push_fn(cand, save_dir)
+    if acquire_port is not None and is_inproc_hub_url(hub_base_url):
+        try:
+            Path(save_dir).mkdir(parents=True, exist_ok=True)
+            data = acquire_port.download({
+                "magnet": str(cand.get("magnet") or ""),
+                "torrent_url": str(cand.get("torrent_url") or ""),
+                "title": str(cand.get("title") or ""),
+                "dir": save_dir,
+                "type": media_type or "movie",
+                "size": str(cand.get("size") or ""),
+                "seeders": int(cand.get("seeders") or 0),
+                "resolution": str(cand.get("resolution") or ""),
+                "source": str(cand.get("source") or ""),
+                "hash": str(cand.get("hash") or ""),
+                "tags": list(cand.get("tags") or []),
+                "record_history": True,
+            })
+            if data.get("success") and data.get("gid"):
+                return True, str(data["gid"]), ""
+            return False, "", str(data.get("error") or "内置下载推送失败")
+        except Exception as exc:
+            return False, "", str(exc)
     base = str(hub_base_url or "").strip().rstrip("/")
     if not base:
         return False, "", "未配置 Media Hub 地址"
@@ -246,11 +287,18 @@ def hub_push_candidate(
     except Exception as exc:
         return False, "", str(exc)
 
-def hub_cancel_gid(hub_base_url: str, gid: str, *, cancel_fn: Any = None) -> None:
+def hub_cancel_gid(hub_base_url: str, gid: str, *, cancel_fn: Any = None, acquire_port: Any = None) -> None:
     if not gid:
         return
     if cancel_fn is not None:
         cancel_fn(gid)
+        return
+    if acquire_port is not None and is_inproc_hub_url(hub_base_url):
+        for act in ("force_remove", "remove", "remove_result"):
+            try:
+                acquire_port.task_action(act, gid)
+            except Exception as exc:
+                logger.debug("In-proc hub_cancel_gid failed (%s %s): %s", act, gid, exc)
         return
     base = str(hub_base_url or "").strip().rstrip("/")
     if not base:
@@ -267,7 +315,19 @@ def hub_cancel_gid(hub_base_url: str, gid: str, *, cancel_fn: Any = None) -> Non
     except Exception as exc:
         logger.debug("Ignored failure in hub_cancel_gid: %s", exc)
 
-def hub_fetch_aria2_tasks(hub_base_url: str) -> list[dict[str, Any]]:
+def hub_fetch_aria2_tasks(hub_base_url: str, *, acquire_port: Any = None) -> list[dict[str, Any]]:
+    if acquire_port is not None and is_inproc_hub_url(hub_base_url):
+        try:
+            data = acquire_port.get_aria2_tasks()
+            out: list[dict[str, Any]] = []
+            for bucket in ("active", "waiting", "stopped"):
+                for t in data.get(bucket) or []:
+                    if isinstance(t, dict):
+                        out.append({**t, "_bucket": bucket})
+            return out
+        except Exception as exc:
+            logger.debug("In-proc hub_fetch_aria2_tasks failed: %s", exc)
+            return []
     base = str(hub_base_url or "").strip().rstrip("/")
     if not base:
         return []

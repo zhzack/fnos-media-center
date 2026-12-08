@@ -18,7 +18,7 @@ dependencies = ["numpy>=1.26"]
 # 必须一起装上，否则本机有 requests、CI 干净 venv 里则直接收集失败。
 imaging = ["pillow>=10.0", "pillow-heif>=0.16"]
 ply = ["plyfile>=1.0"]
-api = ["fastapi>=0.110", "uvicorn>=0.27", "python-multipart>=0.0.9"]
+api = ["fastapi>=0.110", "uvicorn>=0.27", "python-multipart>=0.0.9", "requests>=2.31"]
 dev = ["pytest>=8.0", "httpx>=0.27", "requests>=2.31"]
 # torch 刻意不声明：wheel 随平台/加速器（CPU / CUDA / ROCm / MPS）而变，
 # 由使用方按 docs 里的平台说明自行安装。缺失时 gaussian_preview 会退化为不可用，

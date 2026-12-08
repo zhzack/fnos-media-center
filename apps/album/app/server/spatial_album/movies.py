@@ -83,7 +83,12 @@ class MovieStore:
         self.episode_meta_cache_file = self.thumbs_dir / "episode_meta_cache.json"
         self._lock = threading.RLock()
         self._mediainfo_cache: dict[tuple[str, int, int], dict[str, Any]] = {}
+        self._acquire_port: Any = None
         self._init_schema()
+
+    def bind_acquire_port(self, port: Any) -> None:
+        """Bind built-in AcquirePort for in-process download and race execution."""
+        self._acquire_port = port
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, timeout=30.0)
@@ -420,16 +425,16 @@ class MovieStore:
         return downloads.serialize_race_row(self, row)
 
     @staticmethod
-    def _hub_push_candidate(hub_base_url: str, cand: dict[str, Any], save_dir: str, media_type: str = "movie", *, push_fn: Any = None) -> tuple[bool, str, str]:
-        return downloads.hub_push_candidate(hub_base_url, cand, save_dir, media_type=media_type, push_fn=push_fn)
+    def _hub_push_candidate(hub_base_url: str, cand: dict[str, Any], save_dir: str, media_type: str = "movie", *, push_fn: Any = None, acquire_port: Any = None) -> tuple[bool, str, str]:
+        return downloads.hub_push_candidate(hub_base_url, cand, save_dir, media_type=media_type, push_fn=push_fn, acquire_port=acquire_port)
 
     @staticmethod
-    def _hub_cancel_gid(hub_base_url: str, gid: str, *, cancel_fn: Any = None) -> None:
-        downloads.hub_cancel_gid(hub_base_url, gid, cancel_fn=cancel_fn)
+    def _hub_cancel_gid(hub_base_url: str, gid: str, *, cancel_fn: Any = None, acquire_port: Any = None) -> None:
+        downloads.hub_cancel_gid(hub_base_url, gid, cancel_fn=cancel_fn, acquire_port=acquire_port)
 
     @staticmethod
-    def _hub_fetch_aria2_tasks(hub_base_url: str) -> list[dict[str, Any]]:
-        return downloads.hub_fetch_aria2_tasks(hub_base_url)
+    def _hub_fetch_aria2_tasks(hub_base_url: str, *, acquire_port: Any = None) -> list[dict[str, Any]]:
+        return downloads.hub_fetch_aria2_tasks(hub_base_url, acquire_port=acquire_port)
 
     def create_download_race(self, payload: dict[str, Any], *, hub_base_url: str = "", push_fn: Any = None) -> dict[str, Any]:
         return races.create_download_race(self, payload, hub_base_url=hub_base_url, push_fn=push_fn)

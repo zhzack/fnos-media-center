@@ -36,7 +36,10 @@ def register_cinema_download_routes(
 
     def _hub_base_url() -> str:
         cfg = store.get_settings()
-        return str(cfg.get("media_hub_url") or os.environ.get("SPATIAL_MEDIA_HUB_URL", "") or "http://127.0.0.1:8090").strip()
+        raw = str(cfg.get("media_hub_url") or os.environ.get("SPATIAL_MEDIA_HUB_URL", "")).strip()
+        if raw.rstrip("/").lower() in ("http://127.0.0.1:8090", "http://localhost:8090"):
+            return ""
+        return raw
 
     @app.get("/api/v1/movies/downloads")
     def get_movie_downloads() -> dict[str, Any]:

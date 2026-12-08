@@ -26,6 +26,8 @@ from media_core.bangumi_parser import (
     parse_bangumi_title,
 )
 from spatial_album import migrations
+from spatial_album.acquire.contract import is_inproc_hub_url
+from spatial_album.bangumi import downloader_bridge
 from spatial_album.scraper_and_subs import (
     ScraperConfig,
     apply_candidate_to_folder,
@@ -174,9 +176,10 @@ def parse_rss_xml(xml_text: str) -> list[dict[str, Any]]:
 class AutoBangumiManager:
     """Manage AutoBangumi RSS feeds, anime rules, auto-downloading, standard renaming, and Bangumi calendar."""
 
-    def __init__(self, store: Any, movie_store: Any) -> None:
+    def __init__(self, store: Any, movie_store: Any, *, acquire_port: Any = None) -> None:
         self.store = store
         self.movie_store = movie_store
+        self.acquire_port = acquire_port
         self.db_path: Path = movie_store.db_path
         self.staging_root: Path = movie_store.media_cache_dir / "bangumi_staging"
         self.staging_root.mkdir(parents=True, exist_ok=True)
@@ -240,7 +243,10 @@ class AutoBangumiManager:
 
     def _hub_base_url(self) -> str:
         cfg = self.store.get_settings()
-        return str(cfg.get("media_hub_url") or os.environ.get("SPATIAL_MEDIA_HUB_URL", "") or "http://127.0.0.1:8090").strip().rstrip("/")
+        raw = str(cfg.get("media_hub_url") or os.environ.get("SPATIAL_MEDIA_HUB_URL", "")).strip().rstrip("/")
+        if getattr(self, "acquire_port", None) is not None and raw.lower() in ("", "http://127.0.0.1:8090", "http://localhost:8090"):
+            return ""
+        return raw or ("" if getattr(self, "acquire_port", None) is not None else "http://127.0.0.1:8090")
 
     def _scraper_config(self) -> ScraperConfig:
         return ScraperConfig.from_settings(
@@ -843,6 +849,17 @@ class AutoBangumiManager:
                 }
             )
         base = self._hub_base_url()
+        acquire_port = getattr(self, "acquire_port", None)
+        if acquire_port is not None and is_inproc_hub_url(base):
+            return downloader_bridge.push_inproc_downloader(
+                acquire_port,
+                downloader=downloader,
+                raw_title=raw_title,
+                magnet=magnet,
+                torrent_url=torrent_url,
+                info_hash=info_hash,
+                staging_dir=staging_dir,
+            )
         if not base:
             return False, "", "未配置 Media Hub 地址"
 
@@ -1172,33 +1189,7 @@ class AutoBangumiManager:
         return [dict(r) for r in rows]
 
     def _fetch_live_downloader_tasks(self) -> list[dict[str, Any]]:
-        base = self._hub_base_url()
-        if not base:
-            return []
-        out: list[dict[str, Any]] = []
-        try:
-            with httpx.Client(timeout=2.5) as cli:
-                try:
-                    r = cli.get(f"{base}/api/tasks")
-                    if r.status_code == 200:
-                        data = r.json()
-                        for bucket in ("active", "waiting", "stopped"):
-                            for t in data.get(bucket) or []:
-                                if isinstance(t, dict):
-                                    out.append({**t, "_client": "aria2", "_bucket": bucket})
-                except Exception:
-                    pass
-                try:
-                    rq = cli.get(f"{base}/api/qb_tasks")
-                    if rq.status_code == 200:
-                        for t in (rq.json() or {}).get("tasks") or []:
-                            if isinstance(t, dict):
-                                out.append({**t, "_client": "qb"})
-                except Exception:
-                    pass
-        except Exception:
-            pass
-        return out
+        return downloader_bridge.fetch_live_downloader_tasks(getattr(self, "acquire_port", None), self._hub_base_url())
 
     @staticmethod
     def _place_file(src: Path, dst: Path, mode: str) -> None:
