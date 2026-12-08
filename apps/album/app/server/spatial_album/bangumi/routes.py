@@ -170,6 +170,10 @@ def register_bangumi_routes(app: FastAPI, *, bangumi_mgr: Any) -> None:
     def get_bangumi_calendar(refresh: bool = False) -> dict[str, Any]:
         return bangumi_mgr.get_calendar(refresh=refresh)
 
+    @app.get("/api/v1/bangumi/search")
+    def search_bangumi_catalog(q: str = "", limit: int = Query(default=20, ge=1, le=25)) -> dict[str, Any]:
+        return {"items": bangumi_mgr.search_anime_catalog(q, limit=limit)}
+
     @app.get("/api/v1/bangumi/rules")
     def list_bangumi_rules(enabled_only: bool = False) -> dict[str, Any]:
         return {"items": bangumi_mgr.list_rules(enabled_only=enabled_only)}
@@ -223,9 +227,9 @@ def register_bangumi_routes(app: FastAPI, *, bangumi_mgr: Any) -> None:
         return {"items": bangumi_mgr.list_items(rule_id=rule_id, status=status, limit=limit)}
 
     @app.post("/api/v1/bangumi/items/{item_id}/retry")
-    def retry_bangumi_item(item_id: str) -> dict[str, Any]:
+    def retry_bangumi_item(item_id: str, switch_source: bool = False) -> dict[str, Any]:
         try:
-            return bangumi_mgr.retry_item(item_id)
+            return bangumi_mgr.retry_item(item_id, switch_source=switch_source)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except RuntimeError as exc:

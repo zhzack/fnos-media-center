@@ -77,7 +77,14 @@ def push_inproc_downloader(
     if downloader == "qb":
         target_uri = magnet or torrent_url
         data = acquire_port.qb_push(
-            {"magnets": [target_uri], "category": "Bangumi", "savepath": str(staging_dir)},
+            {
+                "magnets": [target_uri] if target_uri else [],
+                "torrent_url": torrent_url,
+                "category": "Bangumi",
+                "savepath": str(staging_dir),
+                "sequential": True,
+                "tags": "autobangumi",
+            },
             exclude_jav=True,
         )
         if data.get("success"):
@@ -99,3 +106,15 @@ def push_inproc_downloader(
     if data.get("success") and data.get("gid"):
         return True, str(data["gid"]), ""
     return False, "", str(data.get("error") or "Aria2 推送失败")
+
+
+def cleanup_completed_qb_task(acquire_port: Any, info_hash: str) -> None:
+    """Remove completed qB torrent entry after moving its file so qB does not show missing-files errors."""
+    clean_hash = str(info_hash or "").strip()
+    if acquire_port is None or not clean_hash:
+        return
+    try:
+        if hasattr(acquire_port, "qb_task_action"):
+            acquire_port.qb_task_action("remove", clean_hash, delete_files=False)
+    except Exception as exc:
+        logger.debug("Cleanup qB task %s failed: %s", clean_hash, exc)

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-import hashlib
 import json
 import logging
 import os
@@ -16,18 +15,13 @@ import time
 from typing import Any
 from urllib.parse import quote
 import uuid
-import xml.etree.ElementTree as ET
 
 import httpx
 
-from media_core.bangumi_parser import (
-    ParsedBangumiRelease,
-    build_standard_anime_path,
-    parse_bangumi_title,
-)
+from media_core.bangumi_parser import build_standard_anime_path
 from spatial_album import migrations
 from spatial_album.acquire.contract import is_inproc_hub_url
-from spatial_album.bangumi import archive_guard, downloader_bridge
+from spatial_album.bangumi import archive_guard, catalog_search, downloader_bridge, failover
 from spatial_album.scraper_and_subs import (
     ScraperConfig,
     apply_candidate_to_folder,
@@ -38,8 +32,6 @@ from spatial_album.thumbs import VIDEO_EXTS
 logger = logging.getLogger("spatial_album.autobangumi")
 
 SUBTITLE_EXTS = {".ass", ".srt", ".ssa", ".vtt", ".sub"}
-_BTIH_RE = re.compile(r"btih:([A-Fa-f0-9]{40}|[A-Za-z2-7]{32})", re.IGNORECASE)
-_MIKAN_HASH_RE = re.compile(r"/Download/[^/]+/([A-Fa-f0-9]{40})\.torrent", re.IGNORECASE)
 
 
 # 8090 的 /api/download 最坏路径要先抓 .torrent（8s）再回退 aria2 RPC（5s），
@@ -65,112 +57,14 @@ def _utc_now() -> str:
 
 
 def _norm_key(text: str) -> str:
-    return re.sub(r"[\W_]+", "", str(text or "").lower())
+    return catalog_search.norm_title_key(text)
 
 
 def _detect_feed_type(url: str) -> str:
-    low = str(url or "").lower()
-    if "mikan" in low:
-        return "mikan"
-    if "nyaa" in low:
-        return "nyaa"
-    if "dmhy" in low:
-        return "dmhy"
-    return "custom"
+    return catalog_search.detect_feed_type(url)
 
 
-def _fmt_size_bytes(raw: Any) -> str:
-    try:
-        n = int(str(raw or "").strip())
-    except ValueError:
-        return str(raw or "").strip()
-    if n <= 0:
-        return ""
-    if n < 1024 * 1024:
-        return f"{n / 1024:.1f} KB"
-    if n < 1024 * 1024 * 1024:
-        return f"{n / (1024 * 1024):.1f} MB"
-    return f"{n / (1024 * 1024 * 1024):.2f} GB"
-
-
-def parse_rss_xml(xml_text: str) -> list[dict[str, Any]]:
-    """Parse Mikan, Nyaa, DMHY, and standard RSS/Atom XML into normalized torrent item dicts."""
-    if not xml_text or not xml_text.strip():
-        return []
-    try:
-        root = ET.fromstring(xml_text.strip())
-    except ET.ParseError as exc:
-        raise ValueError(f"RSS XML 解析失败: {exc}") from exc
-
-    items: list[dict[str, Any]] = []
-    # Support RSS <channel>/<item>
-    for el in root.findall(".//item"):
-        raw_title = (el.findtext("title") or "").strip()
-        if not raw_title:
-            continue
-        link = (el.findtext("link") or "").strip()
-        guid = (el.findtext("guid") or "").strip()
-        pub_date = (el.findtext("pubDate") or "").strip()
-        torrent_url = ""
-        magnet = ""
-        file_size = ""
-        info_hash = ""
-
-        enc = el.find("enclosure")
-        if enc is not None:
-            e_url = (enc.attrib.get("url") or "").strip()
-            e_len = (enc.attrib.get("length") or "").strip()
-            if e_url.lower().startswith("magnet:"):
-                magnet = e_url
-            elif e_url:
-                torrent_url = e_url
-            if e_len:
-                file_size = _fmt_size_bytes(e_len)
-
-        # Inspect namespaced children (Mikan <torrent>, Nyaa <nyaa:infoHash> / <nyaa:size>)
-        for child in el:
-            tag_low = child.tag.split("}", 1)[-1].lower()
-            if tag_low == "torrent":
-                for sub in child:
-                    st = sub.tag.split("}", 1)[-1].lower()
-                    if st == "contentlength" and not file_size and sub.text:
-                        file_size = _fmt_size_bytes(sub.text)
-                    elif st == "pubdate" and not pub_date and sub.text:
-                        pub_date = sub.text.strip()
-                    elif st == "link" and not torrent_url and sub.text:
-                        torrent_url = sub.text.strip()
-            elif tag_low == "infohash" and child.text:
-                info_hash = child.text.strip().upper()
-            elif tag_low == "size" and child.text and not file_size:
-                file_size = child.text.strip()
-
-        if not magnet and link.lower().startswith("magnet:"):
-            magnet = link
-        elif not torrent_url and link.lower().endswith(".torrent"):
-            torrent_url = link
-
-        if not info_hash:
-            hm = _BTIH_RE.search(magnet) or _MIKAN_HASH_RE.search(torrent_url) or _MIKAN_HASH_RE.search(link)
-            if hm:
-                info_hash = hm.group(1).upper()
-        if info_hash and not magnet and len(info_hash) in (32, 40):
-            magnet = f"magnet:?xt=urn:btih:{info_hash}&dn={quote(raw_title)}"
-
-        parsed: ParsedBangumiRelease = parse_bangumi_title(raw_title)
-        dedup_seed = info_hash or torrent_url or magnet or guid or raw_title
-        item_id = hashlib.sha1(dedup_seed.encode("utf-8")).hexdigest()[:16]
-        items.append({
-            "item_id": item_id,
-            "raw_title": raw_title,
-            "link": link,
-            "torrent_url": torrent_url,
-            "magnet": magnet,
-            "info_hash": info_hash,
-            "file_size": file_size,
-            "published_at": pub_date,
-            "parsed": parsed.to_dict(),
-        })
-    return items
+parse_rss_xml = catalog_search.parse_rss_xml
 
 
 class AutoBangumiManager:
@@ -533,6 +427,21 @@ class AutoBangumiManager:
             })
         return {"from_cache": from_cache, "days": days_out}
 
+    def search_anime_catalog(self, query: str, *, limit: int = 20) -> list[dict[str, Any]]:
+        """Search all-era anime via Bangumi.tv and annotate subscribed/local library status."""
+        rules = self.list_rules(enabled_only=False)
+        sub_ids = {str(r["bangumi_id"]) for r in rules if r.get("bangumi_id")}
+        sub_keys = {_norm_key(k) for r in rules for k in (r.get("official_title") or "", r.get("raw_title") or "") if k}
+        local_idx = self.movie_store._local_title_index(exclude_jav=True)
+        return catalog_search.search_all_era_anime(
+            query,
+            http_get_json=lambda u: self._http_get_json(u, timeout=8.0, proxy_first=True),
+            subscribed_bangumi_ids=sub_ids,
+            subscribed_title_keys=sub_keys,
+            match_in_local=lambda t, orig: self.movie_store._match_in_local(t, orig, local_idx),
+            limit=limit,
+        )
+
     # ================= Rules CRUD =================
 
     def _serialize_rule(self, row: sqlite3.Row) -> dict[str, Any]:
@@ -723,18 +632,10 @@ class AutoBangumiManager:
         fetch_rss_fn: Any = None,
         push_fn: Any = None,
     ) -> dict[str, Any]:
-        """One-click subscribe to an anime from calendar or manual entry by auto-generating its Mikan/Nyaa RSS feed."""
+        """One-click subscribe to an anime by generating its Mikan/ACGNX/Nyaa/Sukebei/DMHY RSS feed."""
         q = str(title or official_title).strip()
-        if not q:
-            raise ValueError("番剧名称不能为空")
-        src_low = str(source or "mikan").strip().lower()
-        if src_low == "nyaa":
-            rss_url = f"https://nyaa.si/?page=rss&q={quote(q)}&c=1_0&f=0"
-        elif src_low == "dmhy":
-            rss_url = f"https://share.dmhy.org/topics/rss/rss.xml?keyword={quote(q)}"
-        else:
-            rss_url = f"https://mikanani.me/RSS/Search?searchstr={quote(q)}"
-            src_low = "mikan"
+        hide_jav = bool(self.store.get_settings().get("hide_jav", False))
+        src_low, rss_url = catalog_search.build_source_rss_url(source, q, hide_jav=hide_jav)
 
         feed = self.add_feed(
             name=f"{official_title or q} ({src_low.upper()})",
@@ -1066,6 +967,9 @@ class AutoBangumiManager:
                         if dup_ep and int(dup_ep["version"] or 1) >= ver:
                             summary["skipped_count"] += 1
                             continue
+                        if failover.has_cross_rule_episode(conn, matched_rule["official_title"], season_num, adj_ep, ver):
+                            summary["skipped_count"] += 1
+                            continue
 
                 if dry_run:
                     summary["pushed_count"] += 1
@@ -1283,6 +1187,8 @@ class AutoBangumiManager:
                     pass
 
         # Cleanup empty staging dir when moving
+        if rename_mode == "move" and str(item.get("downloader") or "").lower() == "qb":
+            downloader_bridge.cleanup_completed_qb_task(getattr(self, "acquire_port", None), str(item.get("info_hash") or ""))
         if rename_mode == "move" and staging_dir:
             sdir_p = Path(staging_dir)
             if sdir_p.is_dir():
@@ -1416,9 +1322,35 @@ class AutoBangumiManager:
                         "UPDATE bangumi_items SET status = 'error', error_msg = ?, updated_at = ? WHERE item_id = ?",
                         (err_msg[:300], _utc_now(), iid),
                     )
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            failover_cnt = 0
+            for st_item in failover.find_stalled_items(pending, by_gid, by_hash, stall_minutes=30)[:2]:
+                try:
+                    failover.failover_episode_item(
+                        self,
+                        st_item["item_id"],
+                        parse_rss_fn=parse_rss_xml,
+                        utc_now_fn=_utc_now,
+                        hide_jav=bool(self.store.get_settings().get("hide_jav", False)),
+                    )
+                    failover_cnt += 1
+                except Exception as exc:
+                    logger.debug("Auto failover skipped for %s: %s", st_item.get("item_id"), exc)
+            if failover_cnt:
+                logger.info("AutoBangumi stalled failover switched %d episode(s)", failover_cnt)
         return {"checked": len(pending), "archived": archived_cnt, "errors": errors}
 
-    def retry_item(self, item_id: str, *, push_fn: Any = None) -> dict[str, Any]:
+    def retry_item(self, item_id: str, *, switch_source: bool = False, fetch_rss_fn: Any = None, push_fn: Any = None) -> dict[str, Any]:
+        if switch_source:
+            return failover.failover_episode_item(
+                self,
+                item_id,
+                parse_rss_fn=parse_rss_xml,
+                utc_now_fn=_utc_now,
+                fetch_rss_fn=fetch_rss_fn,
+                push_fn=push_fn,
+                hide_jav=bool(self.store.get_settings().get("hide_jav", False)),
+            )
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT * FROM bangumi_items WHERE item_id = ?", (item_id,)).fetchone()
             if not row:
