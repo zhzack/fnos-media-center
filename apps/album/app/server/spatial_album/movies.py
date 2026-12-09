@@ -79,6 +79,7 @@ class MovieStore:
         self.downloads_file = self.db_path.parent / "movie_downloads.json"
         self.watchlist_file = self.db_path.parent / "movie_watchlist.json"
         self.episode_progress_file = self.db_path.parent / "movie_episode_progress.json"
+        self.online_history_file = self.db_path.parent / "movie_online_history.json"
         self.movie_merges_file = self.db_path.parent / "movie_merges.json"
         self.episode_meta_cache_file = self.thumbs_dir / "episode_meta_cache.json"
         self._lock = threading.RLock()

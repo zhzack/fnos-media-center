@@ -249,6 +249,38 @@ def register_cinema_catalog_routes(
         except RuntimeError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
 
+    @app.get("/api/v1/movies/online-history")
+    def get_online_watch_history(limit: int = Query(default=60, ge=1, le=100)) -> dict[str, Any]:
+        from spatial_album.cinema.online_history import list_online_history
+
+        return {"items": list_online_history(movie_store, exclude_jav=hide_jav(), limit=limit)}
+
+    @app.post("/api/v1/movies/online-history")
+    def save_online_watch_history(payload: dict[str, Any]) -> dict[str, Any]:
+        from spatial_album.cinema.online_history import save_online_history
+
+        try:
+            entry = save_online_history(movie_store, payload or {})
+            return {"ok": True, "item": entry}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/v1/movies/online-history")
+    def delete_online_watch_history(media_key: str = "") -> dict[str, Any]:
+        from spatial_album.cinema.online_history import delete_online_history
+
+        return {"ok": True, "items": delete_online_history(movie_store, media_key)}
+
+    @app.get("/api/v1/movies/resolve-local")
+    def resolve_online_to_local(
+        title: str = Query(default=""),
+        original_title: str = Query(default=""),
+    ) -> dict[str, Any]:
+        from spatial_album.cinema.online_history import resolve_local_movie
+
+        movie = resolve_local_movie(movie_store, title=title, original_title=original_title, exclude_jav=hide_jav())
+        return {"found": movie is not None, "movie": movie}
+
     @app.get("/api/v1/movies/watchlist")
     def get_movie_watchlist() -> dict[str, Any]:
         return {"items": movie_store.list_watchlist(exclude_jav=hide_jav())}

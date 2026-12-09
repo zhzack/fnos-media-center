@@ -200,3 +200,46 @@ def test_remote_movie_detail_caches_and_validates(tmp_path: Path, monkeypatch):
         ok = client.get("/api/v1/movies/remote-detail?tmdb_id=27205&media_type=movie")
         assert ok.status_code == 200 and ok.json()["detail"]["title"] == "盗梦空间"
         assert client.get("/api/v1/movies/remote-detail?tmdb_id=0").status_code == 422
+
+
+def test_online_watch_history_and_resolve_local(tmp_path: Path):
+    app = create_album_app(AlbumStore(tmp_path / "data"), auto_scan_on_startup=False)
+    lib_dir = tmp_path / "anime_lib"
+    show_dir = lib_dir / "葬送的芙莉莲"
+    show_dir.mkdir(parents=True)
+    (show_dir / "葬送的芙莉莲 S01E01.mp4").write_bytes(b"\x00\x00\x00\x18ftypisom" + b"0" * 1024)
+    app.state.movie_store.add_library("动漫库", str(lib_dir), category="anime")
+    app.state.movie_store.rescan()
+
+    with TestClient(app) as client:
+        assert client.post("/api/v1/movies/online-history", json={"media_key": "", "title": ""}).status_code == 400
+        sv = client.post(
+            "/api/v1/movies/online-history",
+            json={
+                "media_key": "bgm:400602",
+                "title": "葬送的芙莉莲",
+                "original_title": "葬送のフリーレン",
+                "media_type": "anime",
+                "bangumi_id": "400602",
+                "engine": "kazumi",
+                "rule_name": "giriGiriLove",
+                "episode_index": 0,
+                "episode_number": 1,
+                "episode_key": "ep1",
+                "position_sec": 320.5,
+                "duration_sec": 1440.0,
+            },
+        )
+        assert sv.status_code == 200 and sv.json()["item"]["percent"] == 22.3
+
+        hist = client.get("/api/v1/movies/online-history").json()["items"]
+        assert len(hist) == 1
+        assert hist[0]["in_library"] is True and isinstance(hist[0]["local_movie_id"], int)
+        assert hist[0]["episode_progress"]["ep1"]["position_sec"] == 320.5
+
+        res = client.get("/api/v1/movies/resolve-local?title=葬送的芙莉莲").json()
+        assert res["found"] is True and res["movie"]["title"] == "葬送的芙莉莲"
+        assert client.get("/api/v1/movies/resolve-local?title=不存在的影片XYZ").json()["found"] is False
+
+        dl = client.delete("/api/v1/movies/online-history?media_key=bgm:400602")
+        assert dl.status_code == 200 and dl.json()["items"] == []
