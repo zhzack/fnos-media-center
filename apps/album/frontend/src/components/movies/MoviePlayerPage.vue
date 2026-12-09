@@ -52,6 +52,7 @@ const emit = defineEmits<{
   (e: 'update:historyExpanded', val: boolean): void;
   (e: 'update:historyCategory', val: string): void;
   (e: 'play-history-movie', movie: MovieItem): void;
+  (e: 'switch-local', localMovie: MovieItem): void;
 }>();
 
 const playerRef = ref<InstanceType<typeof ProVideoPlayer> | null>(null);
@@ -296,6 +297,7 @@ watch(
 defineExpose({
   seekTo: (sec: number) => playerRef.value?.seekTo(sec),
   play: () => playerRef.value?.play(),
+  getCurrentTime: () => playerRef.value?.getCurrentTime?.() || liveCurSec.value || 0,
   pokeControls: (hold?: boolean) => (playerRef.value as any)?.pokeControls?.(hold),
   hideControlsNow: () => (playerRef.value as any)?.hideControlsNow?.(),
   toggleTheater: () => {
@@ -323,10 +325,26 @@ defineExpose({
           {{ online.engine.value === 'kazumi' ? '📺 在线直链' : `⚡ 磁力秒播 · ${fmtOnlineBytes(online.torrSpeed.value)}/s` }}
         </span>
         <button
-          v-if="isOnline && online.torrResults.value.length"
+          v-if="isOnline && online.dlBridge.readyLocalMovie.value"
+          class="btn-sm primary"
+          title="本地已下载入库，点击无缝切换到本地原画并从当前秒数续播"
+          @click="emit('switch-local', online.dlBridge.readyLocalMovie.value!)"
+        >
+          ✅ 切本地原画
+        </button>
+        <span
+          v-else-if="isOnline && online.dlBridge.dlActive.value"
+          class="mpp-queue-badge"
+          style="border-color: #34d399; color: #34d399;"
+          :title="online.dlBridge.autoSwitchToLocal.value ? '下载入库后将自动无缝切换本地原画' : '已关闭自动切换，完成后可手动点切'"
+        >
+          {{ online.dlBridge.dlStatus.value === 'archiving' ? '📦 归档入库中...' : `⬇️ ${online.dlBridge.dlProgress.value}%${online.dlBridge.dlSpeedStr.value ? ' · ' + online.dlBridge.dlSpeedStr.value : ''}` }}
+        </span>
+        <button
+          v-else-if="isOnline && online.torrResults.value.length"
           class="btn-sm primary"
           :disabled="online.pushingQb.value"
-          title="把当前磁力源推送到 qBittorrent 永久下载到本地片库"
+          title="把当前磁力源推送到 qBittorrent 永久下载到本地片库（下完自动切本地）"
           @click="online.saveCurrentToQb()"
         >
           {{ online.pushingQb.value ? '⏳ 转存中...' : '📥 转存 qB' }}

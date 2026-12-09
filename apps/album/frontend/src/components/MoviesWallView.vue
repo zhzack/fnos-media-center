@@ -168,10 +168,14 @@ const lifecycle = catalog.setupWallLifecycle({
 
 watch(() => onlineCinema.pendingOpen.value, (pend) => {
   if (!pend || !onlineCinema.onlineMovie.value) return;
-  playback.openMovie(onlineCinema.onlineMovie.value, pend.autoPlay, 0);
+  playback.openMovie(onlineCinema.onlineMovie.value, pend.autoPlay, pend.epIdx, pend.seekSec);
   onlineCinema.pendingOpen.value = null;
 }, { immediate: true });
 watch(() => onlineCinema.onlineMovie.value, (m) => { if (m && activeMovie.value?.source_mode === 'online') activeMovie.value = m; });
+watch(() => onlineCinema.dlBridge.autoSwitchSeq.value, () => {
+  const loc = onlineCinema.dlBridge.readyLocalMovie.value;
+  if (loc && activeMovie.value?.source_mode === 'online') void playback.switchOnlineToLocal(loc);
+});
 async function handleCloseMovie() {
   const wasOnline = activeMovie.value?.source_mode === 'online';
   const ret = wasOnline ? onlineCinema.returnRoute.value : null;
@@ -374,6 +378,7 @@ onUnmounted(lifecycle.unmount);
       @remove-episode="(m, p, idx, del) => playback.handleRemoveEpisode(m, p, idx, del, scrape.applyUpdatedMovieToLists)"
       @open-merge="scrape.openMergeModal"
       @unmerge-movie="scrape.handleUnmergeMovie"
+      @switch-local="playback.switchOnlineToLocal"
     />
 
     <MoviePlayerPage
@@ -411,6 +416,7 @@ onUnmounted(lifecycle.unmount);
       @move-playlist-item="playback.movePlaylistItem"
       @remove-playlist-item="playback.removePlaylistItem"
       @play-history-movie="playback.playHistoryMovie"
+      @switch-local="playback.switchOnlineToLocal"
     />
 
     <MovieLibraryModal

@@ -3,6 +3,9 @@ import { movieApi } from '@/api/movieApi';
 import type MoviePlayerPage from '@/components/movies/MoviePlayerPage.vue';
 import type PhotoQueuePlayerModal from '@/domains/cinema/components/PhotoQueuePlayerModal.vue';
 import { categoryLabel, type PlayEntry } from '@/components/movies/movieUtils';
+import { formatDuration } from '@/composables/useFormat';
+import { useOnlineCinema } from './useOnlineCinema';
+import { matchLocalEpisodeIndex } from './useOnlineDownloadBridge';
 import type { MovieItem, PlaylistItem } from '@/types';
 
 const HIDDEN_HISTORY_KEY = 'spatial_album_hidden_history';
@@ -36,6 +39,7 @@ export interface PlaybackDeps {
 }
 
 export function useCinemaPlayback(deps: PlaybackDeps) {
+  const onlineCinema = useOnlineCinema();
   const initialSeekTime = ref(0);
   const curPlayerTime = ref(0);
   const curPlayerDur = ref(0);
@@ -191,9 +195,12 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
   async function persistProgress() {
     if (!deps.activeMovie.value || !deps.isPlaying.value) return;
     const m = deps.activeMovie.value;
-    if (m.source_mode === 'online' || m.movie_id <= 0) return;
     const cur = curPlayerTime.value || 0;
     const dur = curPlayerDur.value || 0;
+    if (m.source_mode === 'online' || m.movie_id <= 0) {
+      await onlineCinema.saveOnlineProgress(deps.activeEpIdx.value, cur, dur);
+      return;
+    }
     if (cur < 2 && dur <= 0) return;
     const vpath = m.videos?.[deps.activeEpIdx.value]?.path || '';
     try {
@@ -264,7 +271,42 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
     syncMoviesHash();
   });
 
-  function openMovie(m: MovieItem, autoplay = false, explicitEpIdx?: number) {
+  function openMovie(m: MovieItem, autoplay = false, explicitEpIdx?: number, explicitSeekSec?: number) {
+    if (m.source_mode === 'online') {
+      // If an online history item has since been archived into local library, open local & migrate progress!
+      const localMid = m.online_meta?.localMovieId;
+      if (localMid && localMid > 0 && m !== onlineCinema.onlineMovie.value) {
+        const savedSec = m.watch?.position_sec || m.online_meta?.resumeHint?.positionSec || 0;
+        const savedEp = m.online_meta?.resumeHint?.episodeNumber || 0;
+        void movieApi.getMovie(localMid).then((detail) => {
+          if (detail?.movie) {
+            const loc = detail.movie as MovieItem;
+            const epI = matchLocalEpisodeIndex(loc, savedEp, m.online_meta?.resumeHint?.episodeIndex || 0);
+            openMovie(loc, autoplay, epI, savedSec);
+            deps.showToast(`✅「${loc.title}」已在本地片库，已自动以本地原画续播`, 'ok', 3500);
+          }
+        }).catch(() => {});
+        return;
+      }
+      // If clicked from ContinueWatchingStrip (not yet the active onlineCinema session), boot online session with resumeHint!
+      if (m !== onlineCinema.onlineMovie.value) {
+        onlineCinema.openOnlineMedia(
+          {
+            title: m.title,
+            originalTitle: m.original_title || '',
+            year: m.year || '',
+            posterUrl: m.poster_url || '',
+            fanartUrl: m.fanart_url || m.poster_url || '',
+            mediaType: m.online_meta?.mediaType || 'movie',
+            bangumiId: m.online_meta?.bangumiId || '',
+            tmdbId: m.online_meta?.tmdbId,
+            resumeHint: m.online_meta?.resumeHint,
+          },
+          { autoPlay: autoplay }
+        );
+        return;
+      }
+    }
     if (!deps.activeMovie.value) {
       deps.browseScrollY.value = window.scrollY;
       deps.saveMoviesBrowseState();
@@ -278,9 +320,11 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
     let epIdx = 0;
     let resumePos = 0;
 
-    if (explicitEpIdx !== undefined && explicitEpIdx >= 0 && explicitEpIdx < videos.length) {
+    if (explicitEpIdx !== undefined && explicitEpIdx >= 0 && (explicitEpIdx < videos.length || m.source_mode === 'online')) {
       epIdx = explicitEpIdx;
-      if (foundIdx === epIdx && (m.watch?.position_sec || 0) > 5 && !m.watch?.completed) resumePos = m.watch.position_sec;
+      if (explicitSeekSec !== undefined && explicitSeekSec > 3) resumePos = explicitSeekSec;
+      else if (foundIdx === epIdx && (m.watch?.position_sec || 0) > 5 && !m.watch?.completed) resumePos = m.watch.position_sec;
+      else if (m.source_mode === 'online' && (m.watch?.position_sec || 0) > 5 && !m.watch?.completed) resumePos = m.watch.position_sec;
     } else if (foundIdx >= 0) {
       if (!m.watch?.completed && (m.watch?.position_sec || 0) > 5) {
         epIdx = foundIdx;
@@ -290,6 +334,8 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
       } else {
         epIdx = !m.watch?.completed ? foundIdx : 0;
       }
+    } else if (explicitSeekSec !== undefined && explicitSeekSec > 3) {
+      resumePos = explicitSeekSec;
     }
 
     deps.activeEpIdx.value = epIdx;
@@ -306,14 +352,56 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
   function playEpisode(idx: number) {
     deps.activeEpIdx.value = idx;
     const m = deps.activeMovie.value;
-    const vpath = m?.videos?.[idx]?.path;
-    const resumePos = m && vpath && m.watch?.video_path === vpath && m.watch.position_sec > 5 && !m.watch.completed ? m.watch.position_sec : 0;
+    const vid = m?.videos?.[idx];
+    const vpath = vid?.online_url || vid?.path || `ep:${idx}`;
+    const epProg = m?.episode_progress?.[vpath];
+    let resumePos = 0;
+    if (epProg && epProg.position_sec > 5 && !epProg.completed) {
+      resumePos = epProg.position_sec;
+    } else if (m && vpath && m.watch?.video_path === vpath && m.watch.position_sec > 5 && !m.watch.completed) {
+      resumePos = m.watch.position_sec;
+    } else if (m?.source_mode === 'online' && m.online_meta?.resumeHint?.episodeIndex === idx && (m.watch?.position_sec || 0) > 5 && !m.watch?.completed) {
+      resumePos = m.watch.position_sec;
+    }
     initialSeekTime.value = resumePos;
     curPlayerTime.value = resumePos;
     deps.isPlaying.value = true;
     showPlayerPlaylist.value = true;
     startProgressTicker();
     void nextTick(() => window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior }));
+  }
+
+  async function switchOnlineToLocal(localMovie: MovieItem) {
+    const curOnline = deps.activeMovie.value;
+    const wasPlaying = deps.isPlaying.value;
+    const curSec = Math.max(
+      0,
+      Number((playerPageRef.value as any)?.getCurrentTime?.() || curPlayerTime.value || curOnline?.watch?.position_sec || 0)
+    );
+    const curDur = Math.max(0, Number(curPlayerDur.value || curOnline?.watch?.duration_sec || 0));
+    const curEpNum = curOnline?.videos?.[deps.activeEpIdx.value]?.episode ?? curOnline?.online_meta?.resumeHint?.episodeNumber ?? null;
+    const matchedEpIdx = matchLocalEpisodeIndex(localMovie, curEpNum, deps.activeEpIdx.value);
+    const localEp = localMovie.videos?.[matchedEpIdx];
+
+    if (localEp?.path && curSec > 2) {
+      try {
+        await movieApi.saveWatchProgress(localMovie.movie_id, {
+          video_path: localEp.path,
+          position_sec: curSec,
+          duration_sec: curDur,
+        });
+      } catch {}
+    }
+    stopProgressTicker();
+    onlineCinema.cleanupSession();
+    openMovie(localMovie, wasPlaying, matchedEpIdx, curSec);
+    void deps.loadMovies(true);
+    void deps.loadHistory();
+    deps.showToast(
+      `🎉 本地已下载入库！已无缝切换本地原画${wasPlaying && curSec > 3 ? `并从 ${formatDuration(curSec)} 续播` : ''}`,
+      'ok',
+      4800
+    );
   }
 
   async function openMovieById(movieId: number) {
@@ -748,7 +836,7 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
     stageFullscreen, repeatMode, shuffleEnabled, playHistory, playerPageRef,
     photoPlayerRef, visibleHistory, hiddenHistoryMovies, historyCategories,
     currentKey, currentEntries, queuePositionLabel, repeatLabel,
-    stopProgressTicker, loadPlaylist, openMovie, playEpisode, openMovieById,
+    stopProgressTicker, loadPlaylist, openMovie, playEpisode, openMovieById, switchOnlineToLocal,
     showActorMovies, openActorPage, backFromActorPage, closeMovie,
     showMovieDetails, openSubPage, onPlayerTimeUpdate, onPlayerPause,
     onPlayerEnded, playNext, playPrev, addMovieToQueue, enqueueMovies,
@@ -769,6 +857,11 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
       deps.showToast(shuffleEnabled.value ? '🔀 随机播放已开启' : '🔀 随机播放已关闭', 'info');
     },
     hideHistory: (m: MovieItem) => {
+      if (m.source_mode === 'online' && m.online_meta?.mediaKey) {
+        void movieApi.deleteOnlineHistory(m.online_meta.mediaKey).then(() => deps.loadHistory()).catch(() => {});
+        deps.showToast('已删除该在线观看记录', 'ok');
+        return;
+      }
       if (!hiddenHistoryIds.value.includes(m.movie_id)) hiddenHistoryIds.value.push(m.movie_id);
       deps.showToast('已从历史记录移除，播放进度已保留', 'ok');
     },

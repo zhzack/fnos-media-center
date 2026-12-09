@@ -5,6 +5,7 @@ import { hubApi } from '@/api/hubApi';
 import { movieApi } from '@/api/movieApi';
 import { useToast } from '@/composables/useToast';
 import { rankTorrentResults } from '@/components/movies/torrentSmartPick';
+import { useOnlineDownloadBridge } from './useOnlineDownloadBridge';
 import type { MovieItem, MovieVideoFile } from '@/types';
 
 export interface OnlineEpItem { index: number; title: string; url: string }
@@ -29,6 +30,27 @@ export interface OnlineMediaSeed {
   initialMagnet?: string;
   initialTorrentUrl?: string;
   returnRoute?: { name: string; query?: Record<string, string> };
+  resumeHint?: {
+    engine?: 'kazumi' | 'torrent';
+    ruleName?: string;
+    sourceUrl?: string;
+    roadIdx?: number;
+    magnet?: string;
+    torrentUrl?: string;
+    infoHash?: string;
+    torrFileId?: number;
+    episodeIndex?: number;
+    episodeNumber?: number;
+    positionSec?: number;
+    durationSec?: number;
+  };
+}
+
+export function makeOnlineMediaKey(seed: { mediaType?: string; bangumiId?: string; tmdbId?: number; title: string }): string {
+  if (seed.bangumiId && /^\d+$/.test(seed.bangumiId)) return `bgm:${seed.bangumiId}`;
+  if (seed.tmdbId && seed.tmdbId > 0) return `tmdb:${seed.mediaType || 'movie'}:${seed.tmdbId}`;
+  const norm = (seed.title || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return `title:${seed.mediaType || 'movie'}:${norm}`;
 }
 
 export function fmtOnlineBytes(n: number): string {
@@ -40,7 +62,7 @@ export function fmtOnlineBytes(n: number): string {
 
 // Module-level shared session so /hub and /movies share live online state without duplicating views.
 const onlineMovie = ref<MovieItem | null>(null);
-const pendingOpen = ref<{ autoPlay: boolean; seq: number } | null>(null);
+const pendingOpen = ref<{ autoPlay: boolean; epIdx: number; seekSec: number; seq: number } | null>(null);
 const returnRoute = ref<{ name: string; query?: Record<string, string> } | null>(null);
 const engine = ref<'kazumi' | 'torrent'>('torrent');
 const searchQuery = ref('');
@@ -148,6 +170,7 @@ function applyTorrFilesToMovie(files: OnlineTorrFile[]) {
 
 export function useOnlineCinema() {
   const { showToast } = useToast();
+  const dlBridge = useOnlineDownloadBridge();
 
   async function loadRules() {
     try { rules.value = (await hubApi.hubOnlineRules()).rules || []; } catch {}
@@ -286,7 +309,7 @@ export function useOnlineCinema() {
     const orig = (m.original_title || '').trim();
     const yr = (m.year || '').trim();
 
-    const searchTorr = async () => {
+    const searchTorr = async (): Promise<any[]> => {
       const candidates: string[] = [];
       if (mType !== 'anime' && yr && !q.includes(yr)) candidates.push(`${q} ${yr}`);
       candidates.push(q);
@@ -325,6 +348,27 @@ export function useOnlineCinema() {
       if (tok !== sessionToken) return;
       kazumiResults.value = kList;
       torrResults.value = tList;
+
+      const hint = m.online_meta?.resumeHint;
+      if (hint?.engine === 'kazumi' && hint.ruleName && hint.sourceUrl) {
+        const matched = kList.find((x) => x.rule_name === hint.ruleName && x.source_url === hint.sourceUrl)
+          || { rule_name: hint.ruleName, title: m.title, source_url: hint.sourceUrl, mode: 'api' };
+        engine.value = 'kazumi';
+        const chOk = await selectKazumiShow(matched, tok);
+        if (chOk) {
+          const rIdx = Math.max(0, Math.min(hint.roadIdx || 0, Math.max(0, roads.value.length - 1)));
+          applyKazumiRoadVideos(rIdx);
+          const epI = Math.max(0, Math.min(hint.episodeIndex || 0, Math.max(0, (onlineMovie.value?.videos.length || 1) - 1)));
+          if (await resolveKazumiEpisode(epI)) return;
+        }
+      } else if (hint?.engine === 'torrent' && (hint.magnet || hint.torrentUrl)) {
+        engine.value = 'torrent';
+        const matched = tList.find((x) => (hint.infoHash && String(x.hash || '').toLowerCase() === hint.infoHash.toLowerCase()) || x.magnet === hint.magnet)
+          || { title: m.title, magnet: hint.magnet || '', torrent_url: hint.torrentUrl || '', hash: hint.infoHash || '', source: '续播源' };
+        if (!tList.includes(matched)) torrResults.value = [matched, ...tList];
+        await selectTorrent(matched, tok);
+        return;
+      }
 
       if (mType === 'anime' && kList.length) {
         engine.value = 'kazumi';
@@ -404,30 +448,119 @@ export function useOnlineCinema() {
     }
   }
 
+  async function hydrateOnlineHistory(mediaKey: string, tok: number) {
+    try {
+      const res = await movieApi.getOnlineHistory(60);
+      if (tok !== sessionToken || !onlineMovie.value) return;
+      const found = (res.items || []).find((x: any) => x.media_key === mediaKey);
+      if (!found) return;
+      const hint = {
+        engine: (found.engine === 'kazumi' ? 'kazumi' : 'torrent') as 'kazumi' | 'torrent',
+        ruleName: found.rule_name || '',
+        sourceUrl: found.source_url || '',
+        roadIdx: Number(found.road_idx || 0),
+        magnet: found.magnet || '',
+        torrentUrl: found.torrent_url || '',
+        infoHash: found.info_hash || '',
+        torrFileId: Number(found.torr_file_id || 0),
+        episodeIndex: Number(found.episode_index || 0),
+        episodeNumber: Number(found.episode_number || 0),
+        positionSec: Number(found.position_sec || 0),
+        durationSec: Number(found.duration_sec || 0),
+      };
+      onlineMovie.value = {
+        ...onlineMovie.value,
+        episode_progress: found.episode_progress || onlineMovie.value.episode_progress,
+        watch: {
+          video_path: found.episode_key || '',
+          position_sec: Number(found.position_sec || 0),
+          duration_sec: Number(found.duration_sec || 0),
+          percent: Number(found.percent || 0),
+          completed: Boolean(found.completed),
+          last_watched_at: found.last_watched_at || '',
+        },
+        online_meta: {
+          ...onlineMovie.value.online_meta!,
+          resumeHint: onlineMovie.value.online_meta?.resumeHint || hint,
+        },
+      };
+    } catch {}
+  }
+
+  async function saveOnlineProgress(epIdx: number, positionSec: number, durationSec: number, completed?: boolean) {
+    const m = onlineMovie.value;
+    if (!m || m.source_mode !== 'online') return;
+    if (positionSec < 2 && durationSec <= 0 && !completed) return;
+    const mediaKey = m.online_meta?.mediaKey || makeOnlineMediaKey({ mediaType: m.online_meta?.mediaType, bangumiId: m.online_meta?.bangumiId, tmdbId: m.online_meta?.tmdbId, title: m.title });
+    const vid = m.videos?.[epIdx];
+    const epKey = vid?.online_url || vid?.path || `ep:${epIdx}`;
+    const effDur = durationSec > 0 ? durationSec : (m.watch?.duration_sec || 0);
+    const isDone = completed !== undefined ? completed : (effDur > 0 && positionSec >= effDur * 0.92);
+    const pct = effDur > 0 ? Math.round(Math.min(100, (positionSec / effDur) * 1000) / 10) : (isDone ? 100 : 0);
+
+    const nextEpProg = { ...(m.episode_progress || {}), [epKey]: { position_sec: positionSec, duration_sec: effDur, percent: pct, completed: isDone } };
+    m.episode_progress = nextEpProg;
+    m.watch = { video_path: epKey, position_sec: positionSec, duration_sec: effDur, percent: pct, completed: isDone, last_watched_at: new Date().toISOString() };
+
+    try {
+      await movieApi.saveOnlineHistory({
+        media_key: mediaKey,
+        title: m.title,
+        original_title: m.original_title || '',
+        year: m.year || '',
+        media_type: m.online_meta?.mediaType || 'movie',
+        bangumi_id: m.online_meta?.bangumiId || '',
+        tmdb_id: m.online_meta?.tmdbId || 0,
+        poster_url: m.poster_url || '',
+        fanart_url: m.fanart_url || m.poster_url || '',
+        engine: engine.value,
+        rule_name: selectedShow.value?.rule_name || '',
+        source_url: selectedShow.value?.source_url || '',
+        road_idx: activeRoadIdx.value,
+        magnet: selectedTorrent.value?.magnet || '',
+        torrent_url: selectedTorrent.value?.torrent_url || '',
+        info_hash: torrHash.value || selectedTorrent.value?.hash || '',
+        torr_file_id: vid?.torr_file_id || 0,
+        episode_index: epIdx,
+        episode_number: vid?.episode || epIdx + 1,
+        episode_name: vid?.name || `第 ${epIdx + 1} 集`,
+        episode_key: epKey,
+        position_sec: positionSec,
+        duration_sec: effDur,
+        completed: isDone,
+      });
+    } catch {}
+  }
+
   function openOnlineMedia(seed: OnlineMediaSeed, options?: { autoPlay?: boolean; router?: Router }) {
     sessionToken += 1;
     const tok = sessionToken;
     dropTorrServer();
+    dlBridge.stopMonitoring();
     resolvedEpCache.value = {};
     activeResolved.value = null;
     kazumiError.value = '';
     torrError.value = '';
     returnRoute.value = seed.returnRoute || null;
     searchQuery.value = seed.title;
-    engine.value = seed.initialMagnet || seed.initialTorrentUrl || seed.mediaType !== 'anime' ? 'torrent' : 'kazumi';
+    const hint = seed.resumeHint;
+    engine.value = hint?.engine || (seed.initialMagnet || seed.initialTorrentUrl || seed.mediaType !== 'anime' ? 'torrent' : 'kazumi');
 
+    const mediaKey = makeOnlineMediaKey(seed);
     const cat = seed.mediaType === 'anime' ? 'anime' : seed.mediaType === 'tv' ? 'series' : 'movie';
     onlineMovie.value = {
-      movie_id: hashNegativeId(`${seed.mediaType}:${seed.bangumiId || seed.tmdbId || seed.title}`),
+      movie_id: hashNegativeId(mediaKey),
       source_mode: 'online',
       online_meta: {
         mediaType: seed.mediaType,
+        mediaKey,
         bangumiId: seed.bangumiId,
         tmdbId: seed.tmdbId,
         subscribed: Boolean(seed.subscribed),
         airDate: seed.airDate,
         airWeekday: seed.airWeekday,
         saveDir: seed.saveDir || '',
+        resumeHint: hint,
       },
       library_id: 'online',
       category: cat,
@@ -447,21 +580,40 @@ export function useOnlineCinema() {
       videos: [],
       episode_count: 0,
       file_size: 0,
-      watch: { video_path: '', position_sec: 0, duration_sec: 0, percent: 0, completed: false, last_watched_at: '' },
+      watch: {
+        video_path: '',
+        position_sec: hint?.positionSec || 0,
+        duration_sec: hint?.durationSec || 0,
+        percent: hint?.durationSec ? Math.round(((hint.positionSec || 0) / hint.durationSec) * 1000) / 10 : 0,
+        completed: false,
+        last_watched_at: '',
+      },
     };
 
     openSeq += 1;
-    pendingOpen.value = { autoPlay: Boolean(options?.autoPlay), seq: openSeq };
+    pendingOpen.value = { autoPlay: Boolean(options?.autoPlay), epIdx: hint?.episodeIndex || 0, seekSec: hint?.positionSec || 0, seq: openSeq };
 
     if (options?.router && options.router.currentRoute.value.name !== 'movies') {
       void options.router.push({ name: 'movies', query: { online: '1' } });
     }
 
     void enrichMetadata(seed, tok);
+    void hydrateOnlineHistory(mediaKey, tok);
+    dlBridge.startMonitoring({
+      title: seed.title,
+      originalTitle: seed.originalTitle || '',
+      mediaType: seed.mediaType,
+      infoHash: hint?.infoHash || '',
+      markStarted: false,
+    });
     if (seed.initialMagnet || seed.initialTorrentUrl) {
       const directItem = { title: seed.title, magnet: seed.initialMagnet || '', torrent_url: seed.initialTorrentUrl || '', source: '直通磁力' };
       torrResults.value = [directItem];
       void selectTorrent(directItem, tok);
+    } else if (hint?.engine === 'torrent' && (hint.magnet || hint.torrentUrl)) {
+      const resumeItem = { title: seed.title, magnet: hint.magnet || '', torrent_url: hint.torrentUrl || '', hash: hint.infoHash || '', source: '续播源' };
+      torrResults.value = [resumeItem];
+      void selectTorrent(resumeItem, tok);
     } else {
       void searchSources(seed.title, tok);
     }
@@ -517,7 +669,32 @@ export function useOnlineCinema() {
       const res = await hubApi.hubQbPush({ magnets: [link], savepath: dir || undefined, category: cat });
       if (!res.success) throw new Error(res.error || '推送失败');
       torrAutoDrop.value = false;
-      showToast(`📥 已推送「${onlineMovie.value?.title || it.title}」至 qBittorrent 永久下载`, 'ok', 3600);
+      const m = onlineMovie.value;
+      if (m) {
+        void movieApi.trackDownload({
+          title: m.title,
+          original_title: m.original_title || '',
+          poster_url: m.poster_url || '',
+          year: m.year || '',
+          media_type: mType,
+          category: mType === 'anime' ? 'anime' : mType === 'tv' ? 'series' : 'movie',
+          info_hash: String(it?.hash || torrHash.value || ''),
+          save_dir: dir,
+          client: 'qb',
+          status: 'downloading',
+          progress: 2,
+          size_total: it?.size || '',
+          speed_str: '已推入 qB',
+        }).catch(() => {});
+        dlBridge.startMonitoring({
+          title: m.title,
+          originalTitle: m.original_title || '',
+          mediaType: mType,
+          infoHash: String(it?.hash || torrHash.value || ''),
+          markStarted: true,
+        });
+      }
+      showToast(`📥 已推送「${m?.title || it.title}」至 qBittorrent，下载入库后将自动切回本地原画`, 'ok', 4000);
       return true;
     } catch (err: any) {
       showToast('推送 qBittorrent 失败: ' + err.message, 'error');
@@ -542,8 +719,9 @@ export function useOnlineCinema() {
         poll_now: true,
       });
       onlineMovie.value = { ...m, online_meta: { ...m.online_meta!, subscribed: true } };
+      dlBridge.startMonitoring({ title: m.title, originalTitle: m.original_title || '', mediaType: 'anime', markStarted: true });
       const pushed = res.poll?.pushed_count || 0;
-      showToast(`🌸 已订阅追番「${m.title}」（${source.toUpperCase()}）${pushed > 0 ? `并推送 ${pushed} 集` : ''}`, 'ok', 4000);
+      showToast(`🌸 已订阅追番「${m.title}」（${source.toUpperCase()}）${pushed > 0 ? `并推送 ${pushed} 集，入库后自动切本地` : ''}`, 'ok', 4200);
       return true;
     } catch (err: any) {
       showToast('订阅追番失败: ' + err.message, 'error');
@@ -556,6 +734,7 @@ export function useOnlineCinema() {
   function cleanupSession() {
     sessionToken += 1;
     dropTorrServer();
+    dlBridge.stopMonitoring();
     onlineMovie.value = null;
     pendingOpen.value = null;
     activeResolved.value = null;
@@ -568,6 +747,7 @@ export function useOnlineCinema() {
     onlineMovie, pendingOpen, returnRoute, engine, searchQuery, loadingMeta, loadingSources, isBusy,
     rules, kazumiResults, selectedShow, chaptersLoading, roads, activeRoadIdx, resolvingEp, kazumiError, activeResolved, fallbackPageUrl,
     torrResults, selectedTorrent, torrPreparing, torrError, torrHash, torrStat, torrActivePeers, torrTotalPeers, torrSpeed, torrLoaded, torrTotal, torrFiles, torrAutoDrop, pushingQb, subscribing,
-    openOnlineMedia, searchSources, switchEngine, selectKazumiShow, applyKazumiRoadVideos, resolveKazumiEpisode, selectTorrent, getStreamUrl, saveCurrentToQb, subscribeCurrentAnime, loadRules, cleanupSession,
+    dlBridge,
+    openOnlineMedia, searchSources, switchEngine, selectKazumiShow, applyKazumiRoadVideos, resolveKazumiEpisode, selectTorrent, getStreamUrl, saveCurrentToQb, subscribeCurrentAnime, saveOnlineProgress, loadRules, cleanupSession,
   };
 }

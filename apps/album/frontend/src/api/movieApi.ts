@@ -180,6 +180,23 @@ export const movieApi = {
       `/api/v1/movies/remote-detail?tmdb_id=${encodeURIComponent(String(tmdbId))}&media_type=${encodeURIComponent(mediaType)}`
     ),
 
+  getOnlineHistory: (limit: number = 60) =>
+    apiRequest<{ items: any[] }>(`/api/v1/movies/online-history?limit=${limit}`),
+
+  saveOnlineHistory: (payload: Record<string, any>) =>
+    postJson<{ ok: boolean; item: any }>('/api/v1/movies/online-history', payload),
+
+  deleteOnlineHistory: (mediaKey: string = '') =>
+    apiRequest<{ ok: boolean; items: any[] }>(
+      `/api/v1/movies/online-history${mediaKey ? `?media_key=${encodeURIComponent(mediaKey)}` : ''}`,
+      { method: 'DELETE' }
+    ),
+
+  resolveLocalMovie: (title: string, originalTitle: string = '') =>
+    apiRequest<{ found: boolean; movie: any | null }>(
+      `/api/v1/movies/resolve-local?title=${encodeURIComponent(title)}&original_title=${encodeURIComponent(originalTitle)}`
+    ),
+
   getSearchHistory: () =>
     apiRequest<{ items: SearchHistoryEntry[] }>('/api/v1/movies/search-history'),
 

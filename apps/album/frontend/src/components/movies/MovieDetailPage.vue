@@ -41,6 +41,7 @@ const emit = defineEmits<{
   (e: 'open-merge', movie: MovieItem): void;
   (e: 'unmerge-movie', movie: MovieItem): void;
   (e: 'update:autoPlayNext', val: boolean): void;
+  (e: 'switch-local', localMovie: MovieItem): void;
 }>();
 
 const { showToast } = useToast();
@@ -667,7 +668,7 @@ onBeforeUnmount(stopFanartTimer);
       </section>
 
       <!-- 🌐 在线片源与线路控制条（仅在线详情显示，复用下方选集与播放器） -->
-      <OnlineSourceStrip v-if="isOnline" :movie="movie" />
+      <OnlineSourceStrip v-if="isOnline" :movie="movie" @switch-local="emit('switch-local', $event)" />
 
       <!-- 选集 / 视频文件清单 -->
       <section v-if="movie.videos.length > 0" class="mdp-section">

@@ -9,8 +9,13 @@ const props = defineProps<{
   movie: MovieItem;
 }>();
 
+const emit = defineEmits<{
+  (e: 'switch-local', localMovie: MovieItem): void;
+}>();
+
 const { showToast } = useToast();
 const online = useOnlineCinema();
+const dl = online.dlBridge;
 
 const isAnime = computed(() => props.movie.online_meta?.mediaType === 'anime');
 const infobox = computed(() => props.movie.online_meta?.infobox || []);
@@ -141,6 +146,37 @@ async function deleteRule(r: any) {
       </div>
     </div>
 
+    <!-- 边下边看实时下载进度与自动切本地条 -->
+    <div v-if="dl.dlActive.value" class="oss-dl-bar">
+      <div class="oss-dl-head">
+        <span v-if="dl.dlStatus.value === 'ready'" style="color: #34d399; font-weight: 600;">
+          ✅ 本地已下载并归档入库！
+        </span>
+        <span v-else-if="dl.dlStatus.value === 'archiving'" style="color: var(--brand); font-weight: 600;">
+          📦 下载完成，正在重命名归档入库...
+        </span>
+        <span v-else style="color: var(--ui-text-bright); font-weight: 600;">
+          ⬇️ {{ dl.dlClient.value || 'qB' }} 下载中 {{ dl.dlProgress.value }}%
+          <template v-if="dl.dlSpeedStr.value"> · {{ dl.dlSpeedStr.value }}</template>
+          <template v-if="dl.dlEtaStr.value"> · 剩余 {{ dl.dlEtaStr.value }}</template>
+        </span>
+        <div style="display: flex; gap: 8px; align-items: center;">
+          <label v-if="dl.dlStatus.value !== 'ready'" class="chk-lbl" style="font-size: 11.5px;">
+            <input :checked="dl.autoSwitchToLocal.value" type="checkbox" @change="dl.setAutoSwitchToLocal(($event.target as HTMLInputElement).checked)" />
+            <span>下完自动切本地</span>
+          </label>
+          <button
+            v-if="dl.readyLocalMovie.value"
+            class="btn-sm primary"
+            @click="emit('switch-local', dl.readyLocalMovie.value!)"
+          >
+            🎬 立即切本地原画
+          </button>
+        </div>
+      </div>
+      <div class="oss-dl-track"><span :style="{ width: `${dl.dlProgress.value}%` }"></span></div>
+    </div>
+
     <!-- 规则管理折叠区 -->
     <div v-if="showRuleMgr && isAnime" class="oss-rule-mgr">
       <div style="display: flex; gap: 6px; flex-wrap: wrap;">
@@ -252,4 +288,11 @@ async function deleteRule(r: any) {
 .oss-status { font-size: 12px; color: var(--muted); }
 .oss-status.warn { color: #fca5a5; }
 .oss-status.ok { color: #34d399; }
+.oss-dl-bar {
+  display: flex; flex-direction: column; gap: 6px; padding: 8px 10px;
+  border-radius: 8px; background: rgba(14, 165, 233, 0.1); border: 1px solid rgba(56, 189, 248, 0.35);
+}
+.oss-dl-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 12px; }
+.oss-dl-track { height: 5px; border-radius: 999px; background: rgba(255,255,255,0.12); overflow: hidden; }
+.oss-dl-track > span { display: block; height: 100%; background: linear-gradient(90deg, #38bdf8, #34d399); transition: width 0.4s ease; }
 </style>

@@ -175,7 +175,12 @@ export function useCinemaCatalog(deps: CatalogDeps) {
       const list = res.movies || [];
       if (reset) {
         movies.value = list;
-        continueList.value = res.continue_watching || [];
+        const prevOnline = continueList.value.filter((x) => x.source_mode === 'online');
+        const localCw = (res.continue_watching || []) as MovieItem[];
+        const localIds = new Set(localCw.map((x) => x.movie_id));
+        continueList.value = [...localCw, ...prevOnline.filter((o) => !(o.online_meta?.localMovieId && localIds.has(o.online_meta.localMovieId)))].sort((a, b) =>
+          String(b.watch?.last_watched_at || '').localeCompare(String(a.watch?.last_watched_at || ''))
+        );
         genres.value = res.genres || [];
         years.value = res.years || [];
         countries.value = res.countries || [];
@@ -197,17 +202,90 @@ export function useCinemaCatalog(deps: CatalogDeps) {
     }
   }
 
+  function onlineHistoryToMovieItem(h: any): MovieItem {
+    let hash = 0;
+    const mk = String(h.media_key || h.title || '');
+    for (let i = 0; i < mk.length; i += 1) hash = (hash * 31 + mk.charCodeAt(i)) | 0;
+    const cat = h.media_type === 'anime' ? 'anime' : h.media_type === 'tv' ? 'series' : 'movie';
+    return {
+      movie_id: -Math.max(1000, Math.abs(hash) % 900000000),
+      source_mode: 'online',
+      online_meta: {
+        mediaType: (h.media_type === 'anime' || h.media_type === 'tv' ? h.media_type : 'movie'),
+        mediaKey: mk,
+        bangumiId: h.bangumi_id || '',
+        tmdbId: Number(h.tmdb_id || 0),
+        inLibrary: Boolean(h.in_library),
+        localMovieId: h.local_movie_id || null,
+        resumeHint: {
+          engine: h.engine === 'kazumi' ? 'kazumi' : 'torrent',
+          ruleName: h.rule_name || '',
+          sourceUrl: h.source_url || '',
+          roadIdx: Number(h.road_idx || 0),
+          magnet: h.magnet || '',
+          torrentUrl: h.torrent_url || '',
+          infoHash: h.info_hash || '',
+          torrFileId: Number(h.torr_file_id || 0),
+          episodeIndex: Number(h.episode_index || 0),
+          episodeNumber: Number(h.episode_number || 0),
+          positionSec: Number(h.position_sec || 0),
+          durationSec: Number(h.duration_sec || 0),
+        },
+      },
+      library_id: 'online',
+      category: cat,
+      folder_path: '',
+      title: String(h.title || ''),
+      original_title: String(h.original_title || ''),
+      year: String(h.year || ''),
+      rating: 0,
+      runtime_min: 0,
+      plot: '',
+      genres: [],
+      director: '',
+      actors: [],
+      has_nfo: true,
+      poster_url: String(h.poster_url || ''),
+      fanart_url: String(h.fanart_url || h.poster_url || ''),
+      videos: [],
+      episode_count: 0,
+      episode_progress: h.episode_progress || {},
+      file_size: 0,
+      watch: {
+        video_path: String(h.episode_name || h.episode_key || ''),
+        position_sec: Number(h.position_sec || 0),
+        duration_sec: Number(h.duration_sec || 0),
+        percent: Number(h.percent || 0),
+        completed: Boolean(h.completed),
+        last_watched_at: String(h.last_watched_at || ''),
+      },
+    };
+  }
+
+  function mergeHistoryLists(localList: MovieItem[], onlineRaw: any[]): MovieItem[] {
+    const localIds = new Set(localList.map((m) => m.movie_id));
+    const onlineItems = (onlineRaw || [])
+      .map(onlineHistoryToMovieItem)
+      .filter((om) => !(om.online_meta?.localMovieId && localIds.has(om.online_meta.localMovieId)));
+    return [...localList, ...onlineItems].sort((a, b) =>
+      String(b.watch?.last_watched_at || '').localeCompare(String(a.watch?.last_watched_at || ''))
+    );
+  }
+
   async function loadHistory() {
     try {
-      const res = await movieApi.getMovies({
-        library_id: 'all',
-        category: '',
-        scrape_status: 'all',
-        only_watched: 'true',
-        offset: '0',
-        limit: '120',
-      });
-      continueList.value = (res.movies || []) as MovieItem[];
+      const [res, onlineRes] = await Promise.all([
+        movieApi.getMovies({
+          library_id: 'all',
+          category: '',
+          scrape_status: 'all',
+          only_watched: 'true',
+          offset: '0',
+          limit: '120',
+        }),
+        movieApi.getOnlineHistory(40).catch(() => ({ items: [] })),
+      ]);
+      continueList.value = mergeHistoryLists((res.movies || []) as MovieItem[], onlineRes.items || []);
     } catch {}
   }
 

@@ -63,15 +63,19 @@ const emit = defineEmits<{
           class="cw-card"
           @click="emit('open-movie', m)"
         >
-          <img :src="m.fanart_url" loading="lazy" />
+          <img :src="m.fanart_url || m.poster_url" loading="lazy" />
+          <span v-if="m.source_mode === 'online'" class="cw-online-badge">
+            {{ m.online_meta?.inLibrary ? '✅ 已入库' : '🌐 在线' }}
+          </span>
           <div class="cw-overlay">
             <div class="cw-title">{{ m.title }}</div>
             <div class="cw-meta">
+              <template v-if="m.source_mode === 'online' && m.online_meta?.resumeHint?.episodeNumber">E{{ m.online_meta.resumeHint.episodeNumber }} · </template>
               {{ m.watch.completed ? '已看完' : `已看 ${formatDuration(m.watch.position_sec)} / ${formatDuration(m.watch.duration_sec)}` }}
             </div>
             <div class="cw-bar"><span :style="{ width: `${m.watch.percent}%` }"></span></div>
           </div>
-          <button class="cw-hide" title="从历史记录移除（保留播放进度）" @click.stop="emit('hide-history', m)">✕</button>
+          <button class="cw-hide" :title="m.source_mode === 'online' ? '删除该在线观看记录' : '从历史记录移除（保留播放进度）'" @click.stop="emit('hide-history', m)">✕</button>
         </div>
       </ScrollArea>
       <div v-else class="cw-empty">该分类暂无历史记录</div>
@@ -130,6 +134,10 @@ const emit = defineEmits<{
   color: var(--ui-accent-soft);
 }
 .cw-strip { display: flex; gap: 12px; padding-bottom: 6px; }
+.cw-online-badge {
+  position: absolute; top: 6px; left: 6px; padding: 1px 6px; border-radius: 5px;
+  background: rgba(14, 165, 233, 0.88); color: #fff; font-size: 10px; font-weight: 700; z-index: 2;
+}
 .cw-empty { font-size: 12px; color: var(--muted); padding: 14px 4px; }
 .cw-hidden {
   display: flex;

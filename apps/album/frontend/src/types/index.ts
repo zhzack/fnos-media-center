@@ -304,6 +304,7 @@ export interface CollectionMissingResult {
 
 export interface OnlineMediaMeta {
   mediaType: 'anime' | 'movie' | 'tv';
+  mediaKey?: string;
   bangumiId?: string;
   tmdbId?: number;
   subscribed?: boolean;
@@ -313,6 +314,22 @@ export interface OnlineMediaMeta {
   bgmUrl?: string;
   infobox?: Array<{ key: string; value: string }>;
   saveDir?: string;
+  inLibrary?: boolean;
+  localMovieId?: number | null;
+  resumeHint?: {
+    engine?: 'kazumi' | 'torrent';
+    ruleName?: string;
+    sourceUrl?: string;
+    roadIdx?: number;
+    magnet?: string;
+    torrentUrl?: string;
+    infoHash?: string;
+    torrFileId?: number;
+    episodeIndex?: number;
+    episodeNumber?: number;
+    positionSec?: number;
+    durationSec?: number;
+  };
 }
 
 export interface MovieItem {
