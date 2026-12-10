@@ -239,6 +239,17 @@ def get_or_build_live_mp4(mov_path: Path, cache_dir: Path) -> tuple[Path, str]:
     return mov_path, ("video/quicktime" if ext == ".mov" else "video/mp4")
 
 
+_FALLBACK_VIDEO_MIMES = {
+    ".mkv": "video/x-matroska",
+    ".avi": "video/x-msvideo",
+    ".ts": "video/mp2t",
+    ".mts": "video/mp2t",
+    ".m2ts": "video/mp2t",
+    ".flv": "video/x-flv",
+    ".wmv": "video/x-ms-wmv",
+}
+
+
 def get_or_build_video_stream(src_path: Path, cache_dir: Path) -> tuple[Path, str]:
     """Return browser-playable video path and MIME type, transcoding small non-MP4 clips if needed."""
     if not src_path.is_file():
@@ -248,17 +259,19 @@ def get_or_build_video_stream(src_path: Path, cache_dir: Path) -> tuple[Path, st
         return src_path, WEB_NATIVE_VIDEO_MIMES[ext]
     if src_path.stat().st_size <= 150 * 1024 * 1024:
         return get_or_build_live_mp4(src_path, cache_dir)
-    return src_path, "application/octet-stream"
+    return src_path, _FALLBACK_VIDEO_MIMES.get(ext, "application/octet-stream")
 
 
 def _stream_ffmpeg_remux_cmd(cmd: list[str]):
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=65536)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=65536)
+    sent_bytes = 0
     try:
         assert proc.stdout is not None
         while True:
             chunk = proc.stdout.read(65536)
             if not chunk:
                 break
+            sent_bytes += len(chunk)
             yield chunk
     finally:
         if proc.poll() is None:
@@ -267,6 +280,13 @@ def _stream_ffmpeg_remux_cmd(cmd: list[str]):
                 proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 proc.kill()
+        if sent_bytes == 0 and proc.stderr is not None:
+            try:
+                err_txt = proc.stderr.read().decode("utf-8", errors="replace").strip()
+                if err_txt:
+                    logger.warning("ffmpeg live remux produced 0 bytes (rc=%s): %s", proc.returncode, err_txt[:300])
+            except Exception:
+                pass
 
 
 def _build_remux_cmd(
@@ -276,6 +296,7 @@ def _build_remux_cmd(
     start_sec: float = 0.0,
     transcode_video: bool = False,
     network_reconnect: bool = False,
+    source_vcodec: str = "",
 ) -> list[str]:
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
@@ -287,9 +308,14 @@ def _build_remux_cmd(
         cmd.extend(["-ss", f"{start_sec:.2f}"])
     cmd.extend(["-i", source_input, "-map", "0:v:0", "-map", f"0:a:{max(0, int(audio_index))}?"])
     if transcode_video:
-        cmd.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"])
+        cmd.extend([
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-pix_fmt", "yuv420p",
+        ])
     else:
         cmd.extend(["-c:v", "copy"])
+        if str(source_vcodec or "").lower() in ("hevc", "h265"):
+            cmd.extend(["-tag:v", "hvc1"])
     cmd.extend([
         "-c:a", "aac",
         "-ac", "2",
@@ -307,11 +333,18 @@ def iter_live_remux_mp4(
     audio_index: int = 0,
     start_sec: float = 0.0,
     transcode_video: bool = False,
+    source_vcodec: str = "",
 ):
     """Stream on-the-fly fragmented MP4 with selected audio track transcoded to AAC."""
     if not src_path.is_file():
         raise FileNotFoundError(f"Video not found: {src_path}")
-    cmd = _build_remux_cmd(str(src_path), audio_index=audio_index, start_sec=start_sec, transcode_video=transcode_video)
+    cmd = _build_remux_cmd(
+        str(src_path),
+        audio_index=audio_index,
+        start_sec=start_sec,
+        transcode_video=transcode_video,
+        source_vcodec=source_vcodec,
+    )
     return _stream_ffmpeg_remux_cmd(cmd)
 
 

@@ -104,6 +104,13 @@ def register_cinema_media_routes(
             raise HTTPException(status_code=404, detail="分集不存在")
         src = Path(videos[index]["path"])
         if remux or audio > 0 or transcode_video or start > 0.5:
+            src_vcodec = ""
+            if not transcode_video:
+                try:
+                    mi = movie_store.get_movie_mediainfo(movie_id, episode_index=index)
+                    src_vcodec = str(((mi or {}).get("video") or {}).get("codec") or "")
+                except Exception:
+                    src_vcodec = ""
             try:
                 return StreamingResponse(
                     iter_live_remux_mp4(
@@ -111,6 +118,7 @@ def register_cinema_media_routes(
                         audio_index=audio,
                         start_sec=start,
                         transcode_video=transcode_video,
+                        source_vcodec=src_vcodec,
                     ),
                     media_type="video/mp4",
                     headers={"Cache-Control": "no-store"},

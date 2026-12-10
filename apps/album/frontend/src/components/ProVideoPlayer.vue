@@ -465,6 +465,7 @@ function onLoadedMetadata() {
     currentTime.value = props.initialTime;
   }
   refreshVideoInfo();
+  if (v.readyState >= 1 && v.videoWidth === 0 && v.videoHeight === 0) emit('media-error', 3, '仅解码出音频无视频画面');
   refreshAudioTracks();
   updateBuffered();
   syncTextTrack();

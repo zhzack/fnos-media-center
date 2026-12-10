@@ -34,6 +34,29 @@ from spatial_album.cinema.parsing import (
 
 logger = logging.getLogger("spatial_album.movies")
 
+_INCOMPLETE_MARKERS = (".aria2", ".!qb", ".part", ".crdownload")
+_SPARSE_ZERO_CHECK_MIN_BYTES = 10 * 1024 * 1024
+
+
+def _is_incomplete_video(vp: Path) -> bool:
+    """Detect unfinished download placeholders (`.aria2`/`.!qB` sidecar or >=10MB all-zero header)."""
+    s = str(vp)
+    for suf in _INCOMPLETE_MARKERS:
+        if os.path.isfile(s + suf) or os.path.isfile(str(vp.parent) + suf):
+            return True
+    try:
+        sz = vp.stat().st_size
+        if sz <= 0:
+            return True
+        if sz >= _SPARSE_ZERO_CHECK_MIN_BYTES:
+            with vp.open("rb") as fh:
+                head = fh.read(64)
+            if not head or head == b"\x00" * len(head):
+                return True
+    except OSError:
+        return True
+    return False
+
 def rescan_movies(store: Any, library_id: str | None = None, progress_cb: Any = None) -> dict[str, Any]:
     """Scan movie libraries, aggregate TV seasons/episodes, index technical specs, and sync DB."""
     t0 = time.monotonic()
@@ -106,7 +129,13 @@ def rescan_movies(store: Any, library_id: str | None = None, progress_cb: Any = 
             )
 
             vids = sorted(
-                [f for f in filenames if not f.startswith(".") and Path(f).suffix.lower() in VIDEO_EXTS],
+                [
+                    f
+                    for f in filenames
+                    if not f.startswith(".")
+                    and Path(f).suffix.lower() in VIDEO_EXTS
+                    and not _is_incomplete_video(dpath / f)
+                ],
                 key=_natural_key,
             )
 
@@ -195,7 +224,13 @@ def rescan_movies(store: Any, library_id: str | None = None, progress_cb: Any = 
                         s_dirs[:] = [sd for sd in s_dirs if sd.lower() not in _IGNORED_DIRS_LOW and not sd.startswith(".")]
                         cur_s = 0 if (Path(s_root) != sdir and _parse_season_dir(Path(s_root).name) == 0) else sub_season
                         for vf_name in sorted(
-                            [f for f in s_files if not f.startswith(".") and Path(f).suffix.lower() in VIDEO_EXTS],
+                            [
+                                f
+                                for f in s_files
+                                if not f.startswith(".")
+                                and Path(f).suffix.lower() in VIDEO_EXTS
+                                and not _is_incomplete_video(Path(s_root) / f)
+                            ],
                             key=_natural_key,
                         ):
                             vp = Path(s_root) / vf_name

@@ -243,3 +243,37 @@ def test_online_watch_history_and_resolve_local(tmp_path: Path):
 
         dl = client.delete("/api/v1/movies/online-history?media_key=bgm:400602")
         assert dl.status_code == 200 and dl.json()["items"] == []
+
+
+def test_mkv_mime_hvc1_remux_and_incomplete_scanner_guard(tmp_path: Path, monkeypatch):
+    from media_asset import video as ma_video
+    from spatial_album.cinema import scanner
+
+    monkeypatch.setattr(ma_video.shutil, "which", lambda name: "/usr/bin/ffmpeg" if name == "ffmpeg" else None)
+
+    cmd_hevc = ma_video._build_remux_cmd("/tmp/a.mkv", transcode_video=False, source_vcodec="hevc")
+    assert "-tag:v" in cmd_hevc and "hvc1" in cmd_hevc
+    cmd_h264 = ma_video._build_remux_cmd("/tmp/a.mkv", transcode_video=False, source_vcodec="h264")
+    assert "-tag:v" not in cmd_h264
+    cmd_x264 = ma_video._build_remux_cmd("/tmp/a.mkv", transcode_video=True)
+    assert "ultrafast" in cmd_x264 and "scale=trunc(iw/2)*2:trunc(ih/2)*2" in cmd_x264
+
+    # Large MKV (>150MB) must return video/x-matroska, never application/octet-stream
+    big_mkv = tmp_path / "big.mkv"
+    with big_mkv.open("wb") as fh:
+        fh.write(b"\x1a\x45\xdf\xa3")
+        fh.truncate(160 * 1024 * 1024)
+    _, mtype = ma_video.get_or_build_video_stream(big_mkv, tmp_path / "cache")
+    assert mtype == "video/x-matroska"
+
+    # Scanner guard: .aria2 sidecar and >=10MB all-zero sparse file must be flagged incomplete
+    dl_mkv = tmp_path / "movie.mkv"
+    dl_mkv.write_bytes(b"\x1a\x45\xdf\xa3" + b"1" * 100)
+    assert scanner._is_incomplete_video(dl_mkv) is False
+    (tmp_path / "movie.mkv.aria2").write_bytes(b"ctrl")
+    assert scanner._is_incomplete_video(dl_mkv) is True
+
+    sparse = tmp_path / "sparse.mkv"
+    with sparse.open("wb") as fh:
+        fh.truncate(12 * 1024 * 1024)
+    assert scanner._is_incomplete_video(sparse) is True

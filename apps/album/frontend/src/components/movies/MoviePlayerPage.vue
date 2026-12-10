@@ -67,7 +67,9 @@ const remuxMode = ref(false);
 const selectedAudioIdx = ref(0);
 const transcodeVideo = ref(false);
 const remuxStartSec = ref(0);
-const autoFallbackTried = ref(false);
+const audioRemuxTried = ref(false);
+const videoTranscodeTried = ref(false);
+const corruptFileError = ref('');
 
 const skipIntroSec = ref<number>(props.movie.skip_intro_sec ?? 85);
 const liveCurSec = ref(0);
@@ -169,11 +171,27 @@ function switchStreamMode(nextRemux: boolean, nextAudio = selectedAudioIdx.value
 }
 
 function onPlayerMediaError(code: number) {
-  if (!transcodeVideo.value && !autoFallbackTried.value && (code === 3 || code === 4)) {
-    autoFallbackTried.value = true;
+  if (corruptFileError.value) return;
+  if (!transcodeVideo.value && !videoTranscodeTried.value && (code === 3 || code === 4)) {
+    videoTranscodeTried.value = true;
     switchStreamMode(true, selectedAudioIdx.value, true);
-    showToast('浏览器无法直接解码当前编码，已自动切换全兼容 H.264 转码播放', 'warn', 3200);
+    showToast('浏览器无法直接解码当前画面/编码，已自动切换全兼容 H.264 转码播放', 'warn', 3200);
   }
+}
+
+function openOnlineFallback() {
+  online.openOnlineMedia(
+    {
+      title: props.movie.title,
+      originalTitle: props.movie.original_title || '',
+      year: props.movie.year || '',
+      rating: props.movie.rating || 0,
+      plot: props.movie.plot || '',
+      posterUrl: props.movie.poster_url || '',
+      mediaType: props.movie.category === 'anime' ? 'anime' : props.movie.category === 'series' ? 'tv' : 'movie',
+    },
+    { autoPlay: true }
+  );
 }
 
 function handleSkipIntro() {
@@ -242,19 +260,34 @@ async function fetchMediaInfo(movieId: number, epIdx: number) {
     const res = await movieApi.getMovieMediaInfo(movieId, epIdx);
     if (props.movie.movie_id === movieId && props.activeEpIdx === epIdx) {
       mediaInfo.value = res.mediainfo || null;
-      const v = mediaInfo.value?.video;
-      const isHevc10 = Boolean(v && /hevc|h265/i.test(v.codec || '') && ((v.bit_depth || 8) >= 10 || /main\s*10/i.test(v.profile || '') || /10/i.test(v.pix_fmt || '')));
-      const a = (mediaInfo.value?.audio_tracks || [])[selectedAudioIdx.value] || mediaInfo.value?.audio;
-      if (!remuxMode.value && !autoFallbackTried.value) {
-        if (isHevc10 && !canPlayHevc10Native()) {
-          autoFallbackTried.value = true;
-          switchStreamMode(true, selectedAudioIdx.value, true);
-          showToast('检测到 10-bit HEVC 视频，已自动切换全兼容 H.264 转码', 'info', 2800);
-        } else if (a?.needs_remux) {
-          autoFallbackTried.value = true;
-          switchStreamMode(true, selectedAudioIdx.value, false);
-          showToast(`检测到 ${a.codec || '多声道'} 音轨，已自动切换 AAC 音频直通转码`, 'info', 2600);
-        }
+      const mi = mediaInfo.value;
+      if (mi && mi.exists && !mi.video && (!mi.duration_sec || mi.duration_sec <= 0)) {
+        corruptFileError.value = `文件「${mi.file_name || currentEp.value?.name || ''}」已损坏或尚未下载完成（无法解析任何音视频流，可能为未下完的 BT/Aria2 占位文件）`;
+        return;
+      }
+      const v = mi?.video;
+      const vCodec = String(v?.codec || '');
+      const isMkv = String(mi?.container || '').toUpperCase() === 'MKV' || /\.mkv$/i.test(currentEp.value?.path || '');
+      const isHevc = /hevc|h265/i.test(vCodec);
+      const isHevc10 = Boolean(isHevc && ((v?.bit_depth || 8) >= 10 || /main\s*10/i.test(v?.profile || '') || /10/i.test(v?.pix_fmt || '')));
+      const isDv = /dv|dolby/i.test(String(v?.dynamic_range || ''));
+      const isUnsafeVideo = isDv || (isHevc10 && (isMkv || !canPlayHevc10Native())) || /vc1|mpeg2|mpeg4|wmv/i.test(vCodec);
+      const a = (mi?.audio_tracks || [])[selectedAudioIdx.value] || mi?.audio;
+
+      if (!transcodeVideo.value && !videoTranscodeTried.value && isUnsafeVideo) {
+        videoTranscodeTried.value = true;
+        switchStreamMode(true, selectedAudioIdx.value, true);
+        showToast('检测到 10-bit HEVC / 特殊视频编码，已自动切换全兼容 H.264 转码', 'info', 2800);
+      } else if (!remuxMode.value && !audioRemuxTried.value && (a?.needs_remux || (isMkv && isHevc))) {
+        audioRemuxTried.value = true;
+        switchStreamMode(true, selectedAudioIdx.value, false);
+        showToast(
+          a?.needs_remux
+            ? `检测到 ${a.codec || '多声道'} 音轨，已自动切换 AAC 兼容封装`
+            : '检测到 MKV+HEVC 封装，已自动切换 MP4 兼容流',
+          'info',
+          2600
+        );
       }
     }
   } catch {
@@ -271,7 +304,9 @@ watch(
     selectedAudioIdx.value = 0;
     transcodeVideo.value = false;
     remuxStartSec.value = 0;
-    autoFallbackTried.value = false;
+    audioRemuxTried.value = false;
+    videoTranscodeTried.value = false;
+    corruptFileError.value = '';
     outroDismissed.value = false;
     liveCurSec.value = 0;
     liveDurSec.value = 0;
@@ -514,8 +549,16 @@ defineExpose({
       }"
     >
       <div class="mpp-video-box">
+        <div v-if="!isOnline && corruptFileError" class="mpp-online-overlay">
+          <div style="color: #fca5a5; font-weight: 600; max-width: 560px;">⚠️ {{ corruptFileError }}</div>
+          <div style="font-size: 12px; color: var(--muted);">可在详情页「更多操作」中删除残缺文件并重新下载，或直接改用在线播放：</div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;">
+            <button class="btn-sm primary" @click="openOnlineFallback">🌐 改用在线播放 / 重新寻源</button>
+            <button class="btn-sm" @click="emit('back-detail')">← 返回详情页管理文件</button>
+          </div>
+        </div>
         <div
-          v-if="isOnline && (!streamSrc || online.isBusy.value)"
+          v-else-if="isOnline && (!streamSrc || online.isBusy.value)"
           class="mpp-online-overlay"
         >
           <template v-if="online.isBusy.value || (online.engine.value === 'torrent' && online.torrHash.value && !online.torrError.value)">
