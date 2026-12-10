@@ -305,6 +305,9 @@ def _build_remux_cmd(
     if network_reconnect:
         cmd.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
     if start_sec > 0.5:
+        if not transcode_video:
+            # Keep audio re-encode aligned with the copied video keyframe (avoid 2-8s A/V gap/desync)
+            cmd.append("-noaccurate_seek")
         cmd.extend(["-ss", f"{start_sec:.2f}"])
     cmd.extend(["-i", source_input, "-map", "0:v:0", "-map", f"0:a:{max(0, int(audio_index))}?"])
     if transcode_video:
@@ -320,6 +323,7 @@ def _build_remux_cmd(
         "-c:a", "aac",
         "-ac", "2",
         "-b:a", "192k",
+        "-avoid_negative_ts", "make_zero",
         "-movflags", "frag_keyframe+empty_moov+default_base_moof",
         "-f", "mp4",
         "pipe:1",
