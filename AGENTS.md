@@ -49,7 +49,7 @@
 ## 3. 验证（改完必跑，别凭感觉）
 
 ```bash
-# 后端：234 passed / 1 xfailed 是装齐 torch+plyfile、前端产物已构建时的本机基线（2026-12-08 实测）
+# 后端：248 passed / 1 xfailed 是装齐 torch+plyfile、前端产物已构建时的本机基线（2026-12-13 实测，含 HLS 缓存 14 条）
 # 缺 torch 或没构建 UI 会显示为 skipped，先确认是不是环境问题再怀疑代码
 py -3.12 -m venv ../_venv-s3l          # 建在仓库外，避免污染工作区
 ../_venv-s3l/Scripts/pip install -e ".[imaging,ply,api,dev]" \
@@ -81,7 +81,7 @@ python scripts/deploy_studio3d.py --check
 
 | 状态 | 含义 |
 |---|---|
-| `skipped`（0～5 条） | 4 条需要 `torch`：高斯预览 2 条 + `test_rdna4_gemm_patch.py` 整模块 1 条（函数内/模块级 `importorskip`），运镜导出 1 条（`requires_render`，本机有 torch+plyfile 即可，**Mac 不再影响**——`SPATIAL_LAB_MAC_HOST=nonexistent.invalid` 实测仍是 234 passed）；还有 1 条 UI 服务用例，**没有前端构建产物时跳过**（先 `npm run build` 就会跑）。本机全齐时 **0 skipped** |
+| `skipped`（0～5 条） | 4 条需要 `torch`：高斯预览 2 条 + `test_rdna4_gemm_patch.py` 整模块 1 条（函数内/模块级 `importorskip`），运镜导出 1 条（`requires_render`，本机有 torch+plyfile 即可，**Mac 不再影响**——`SPATIAL_LAB_MAC_HOST=nonexistent.invalid` 实测仍是 248 passed）；还有 1 条 UI 服务用例，**没有前端构建产物时跳过**（先 `npm run build` 就会跑）。本机全齐时 **0 skipped** |
 | `xfailed`（1 条） | `test_magic_byte_mismatch_decoding_and_zero_byte_guard`：0 字节文件该不该入库，实现与测试断言冲突，**待产品决策**，见 `docs/13` |
 | `warnings`（1 条） | `starlette.testclient` 的 httpx 弃用提示，上游问题 |
 
@@ -90,12 +90,12 @@ CI 具体数字以 `.github/workflows/ci.yml` 输出为准。
 
 | 构建产物 | torch+plyfile | 结果 |
 |---|---|---|
-| 有 | 有 | `234 passed / 1 xfailed`（本机全环境，实测） |
-| 有 | 无 | `230 passed / 4 skipped / 1 xfailed`（**CI 走这条**，CI 先构建再跑测试） |
-| 无 | 有 | `233 passed / 1 skipped / 1 xfailed` |
-| 无 | 无 | `229 passed / 5 skipped / 1 xfailed` |
+| 有 | 有 | `248 passed / 1 xfailed`（本机全环境，实测） |
+| 有 | 无 | `244 passed / 4 skipped / 1 xfailed`（**CI 走这条**，CI 先构建再跑测试） |
+| 无 | 有 | `247 passed / 1 skipped / 1 xfailed` |
+| 无 | 无 | `243 passed / 5 skipped / 1 xfailed` |
 
-`SPATIAL_LAB_MAC_HOST=nonexistent.invalid pytest -q` 实测仍是 234 passed——Mac 可达性已不是 skip 条件。
+`SPATIAL_LAB_MAC_HOST=nonexistent.invalid pytest -q` 实测仍是 248 passed——Mac 可达性已不是 skip 条件。
 
 CI 在 `.github/workflows/ci.yml`，三个作业：pytest（py3.11 + 3.12，含 schema 归属检查）、前端构建、文档链接与换行符。
 

@@ -9,6 +9,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
 
 from media_asset import get_or_build_video_stream, iter_live_remux_mp4
+from spatial_album.cinema.routes_hls import register_hls_routes
 from media_clients.tmdb import TmdbClient
 from spatial_album.cinema.schemas import (
     BatchScrapeReq,
@@ -132,6 +133,8 @@ def register_cinema_media_routes(
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return stream_file_with_range(vpath, mtype, request)
+
+    register_hls_routes(app, store=store, movie_store=movie_store, get_visible_movie=get_visible_movie)
 
     @app.get("/api/v1/movies/{movie_id}/playlist.m3u")
     def download_movie_m3u(movie_id: int, request: Request, index: int = Query(default=0, ge=0)) -> Response:

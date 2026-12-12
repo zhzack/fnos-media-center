@@ -8,6 +8,7 @@ import ProVideoPlayer from '../ProVideoPlayer.vue';
 import PlaylistSidePane from './PlaylistSidePane.vue';
 import { withPosterBust } from './movieUtils';
 import { fmtOnlineBytes, useOnlineCinema } from '../../domains/cinema/composables/useOnlineCinema';
+import { useHlsCache } from '../../domains/cinema/composables/useHlsCache';
 
 const { showToast } = useToast();
 const online = useOnlineCinema();
@@ -94,10 +95,26 @@ const onlineStream = computed(() =>
   isOnline.value ? online.getStreamUrl(props.activeEpIdx, { remux: remuxMode.value, transcodeVideo: transcodeVideo.value }) : { url: '', streamType: 'mp4' as const }
 );
 
+const needsStreamTransform = computed(
+  () => !isOnline.value && (remuxMode.value || selectedAudioIdx.value > 0 || transcodeVideo.value)
+);
+const { hlsState, hlsPlaylistUrl, hlsProgressNote, hlsResumeSec, decodePref, isHls, setDecodePref, startHlsCache, resetHls } = useHlsCache({
+  movieId: () => props.movie.movie_id,
+  episodeIndex: () => props.activeEpIdx,
+  audio: () => selectedAudioIdx.value,
+  needsTransform: needsStreamTransform,
+  currentSec: () => liveCurSec.value || playerRef.value?.getCurrentTime?.() || 0,
+  onReady: () => showToast('流畅缓存已就绪，拖动进度条现在会更快', 'ok', 2200),
+  onFailed: (msg) => showToast(msg, 'warn', 2600),
+});
+// HLS owns src only when ready; seeks are then native (no remux-seek rebuild).
+const playerRemuxMode = computed(() => needsStreamTransform.value && !isHls.value);
+
 const streamSrc = computed(() => {
   if (isOnline.value) return onlineStream.value.url;
+  if (isHls.value) return hlsPlaylistUrl.value;
   const params = new URLSearchParams({ index: String(props.activeEpIdx) });
-  if (remuxMode.value || selectedAudioIdx.value > 0 || transcodeVideo.value) {
+  if (needsStreamTransform.value) {
     params.set('remux', '1');
     if (selectedAudioIdx.value > 0) params.set('audio', String(selectedAudioIdx.value));
     if (transcodeVideo.value) params.set('transcode_video', '1');
@@ -161,13 +178,17 @@ function switchStreamMode(nextRemux: boolean, nextAudio = selectedAudioIdx.value
   selectedAudioIdx.value = nextAudio;
   transcodeVideo.value = nextTranscode;
   showAudioMenu.value = false;
-  showToast(
-    remuxMode.value
-      ? `已切换兼容流式转码（音轨 #${nextAudio + 1}${nextTranscode ? ' + H.264 视频' : ' · 视频无损直通'}）`
-      : '已切回直接播放模式',
-    'info',
-    2600
-  );
+  if (needsStreamTransform.value) {
+    startHlsCache(nextTranscode ? 'transcode' : 'passthrough');
+    showToast(
+      `已切换兼容模式（音轨 #${nextAudio + 1}${nextTranscode ? ' + H.264 视频' : ' · 视频无损直通'}），后台生成流畅缓存中…`,
+      'info',
+      2800
+    );
+  } else {
+    resetHls();
+    showToast('已切回直接播放模式', 'info', 2600);
+  }
 }
 
 function onPlayerMediaError(code: number) {
@@ -238,6 +259,9 @@ function openExternalPlayer(kind: 'potplayer' | 'iina' | 'mpv' | 'infuse' | 'cop
 }
 
 function onRemuxSeek(targetSec: number) {
+  // HLS mode seeks are handled natively by hls.js; only the live-remux
+  // fallback (no cached manifest yet) rebuilds the src via remuxStartSec.
+  if (isHls.value) return;
   remuxStartSec.value = Math.max(0, Math.floor(targetSec));
   liveCurSec.value = remuxStartSec.value;
 }
@@ -274,10 +298,19 @@ async function fetchMediaInfo(movieId: number, epIdx: number) {
       const isUnsafeVideo = isDv || (isHevc10 && (isMkv || !canPlayHevc10Native())) || /vc1|mpeg2|mpeg4|wmv/i.test(vCodec);
       const a = (mi?.audio_tracks || [])[selectedAudioIdx.value] || mi?.audio;
 
-      if (!transcodeVideo.value && !videoTranscodeTried.value && isUnsafeVideo) {
+      // Respect the persistent decode preference when it overrides auto.
+      const pref = decodePref.value;
+      const forceCompatible = pref === 'compatible';
+      const preferPassthrough = pref === 'passthrough';
+
+      if (!forceCompatible && !preferPassthrough && !transcodeVideo.value && !videoTranscodeTried.value && isUnsafeVideo) {
         videoTranscodeTried.value = true;
         switchStreamMode(true, selectedAudioIdx.value, true);
         showToast('检测到 10-bit HEVC / 特殊视频编码，已自动切换全兼容 H.264 转码', 'info', 2800);
+      } else if (forceCompatible && !transcodeVideo.value && !videoTranscodeTried.value && (isUnsafeVideo || isHevc)) {
+        videoTranscodeTried.value = true;
+        switchStreamMode(true, selectedAudioIdx.value, true);
+        showToast('按你的「兼容优先」偏好，已使用 H.264 转码', 'info', 2400);
       } else if (!remuxMode.value && !audioRemuxTried.value && (a?.needs_remux || (isMkv && isHevc))) {
         audioRemuxTried.value = true;
         switchStreamMode(true, selectedAudioIdx.value, false);
@@ -300,6 +333,7 @@ async function fetchMediaInfo(movieId: number, epIdx: number) {
 watch(
   () => [props.movie.movie_id, props.activeEpIdx, online.engine.value, online.activeRoadIdx.value] as const,
   ([mid, ep]) => {
+    resetHls();
     remuxMode.value = false;
     selectedAudioIdx.value = 0;
     transcodeVideo.value = false;
@@ -397,7 +431,14 @@ defineExpose({
             {{ remuxMode ? `🔊 转码音轨 #${selectedAudioIdx + 1}` : (needsAudioRemuxHint ? '⚠️ 开启音频兼容' : '🔊 音轨/解码') }}
           </button>
           <div v-if="showAudioMenu" class="mpp-dropdown">
-            <div class="mpp-dd-title">播放模式（解决 MKV 无声 / 卡顿）</div>
+            <div class="mpp-dd-title">解码偏好（记住选择，自动应用到新视频）</div>
+            <div class="mpp-pref-row">
+              <button class="mpp-pref-btn" :class="{ active: decodePref === 'auto' }" @click="setDecodePref('auto')">自动</button>
+              <button class="mpp-pref-btn" :class="{ active: decodePref === 'passthrough' }" @click="setDecodePref('passthrough')">直通优先</button>
+              <button class="mpp-pref-btn" :class="{ active: decodePref === 'compatible' }" @click="setDecodePref('compatible')">兼容优先</button>
+            </div>
+            <div class="mpp-dd-divider"></div>
+            <div class="mpp-dd-title">当前视频播放模式</div>
             <button
               class="mpp-dd-item"
               :class="{ active: !remuxMode }"
@@ -486,7 +527,8 @@ defineExpose({
     <!-- 右上角半透明「播放信息 / 媒体源信息」悬浮卡片 -->
     <div v-if="showMediaInfo" class="mpp-info-popover">
       <div class="mpp-info-head">
-        <span>播放类型：{{ transcodeVideo ? '全兼容转码 (H.264 + AAC)' : remuxMode ? '音频转码 (视频直通)' : '直接播放' }}</span>
+        <span>播放类型：{{ isHls ? (transcodeVideo ? 'HLS 缓存 (H.264 720p)' : 'HLS 缓存 (视频直通)') : (transcodeVideo ? '实时全兼容转码 (H.264)' : remuxMode ? '实时音频转码 (视频直通)' : '直接播放') }}</span>
+        <div v-if="hlsProgressNote && hlsState !== 'ready'" class="mpp-hls-note">{{ hlsProgressNote }}</div>
         <button class="mpp-info-close" @click="showMediaInfo = false">✕</button>
       </div>
 
@@ -584,11 +626,11 @@ defineExpose({
           v-else
           ref="playerRef"
           :src="streamSrc"
-          :stream-type="onlineStream.streamType"
+          :stream-type="isHls ? 'hls' : onlineStream.streamType"
           media-kind="movie"
           :media-id="movie.movie_id"
           :episode-index="activeEpIdx"
-          :initial-time="remuxMode ? 0 : initialSeekTime"
+          :initial-time="isHls ? hlsResumeSec : (remuxMode ? 0 : initialSeekTime)"
           :poster="isOnline ? (movie.fanart_url || movie.poster_url) : withPosterBust(movie.fanart_url || movie.poster_url, movie.movie_id, posterBump)"
           :title="movie.title"
           :autoplay="true"
@@ -596,8 +638,8 @@ defineExpose({
           :playlist-open="stageFullscreen && showPlayerPlaylist"
           :show-theater-button="true"
           :theater-mode="theaterMode"
-          :remux-mode="remuxMode"
-          :remux-offset-sec="remuxStartSec"
+          :remux-mode="playerRemuxMode"
+          :remux-offset-sec="playerRemuxMode ? remuxStartSec : 0"
           :known-duration-sec="mediaInfo?.duration_sec || 0"
           @remux-seek="onRemuxSeek"
           @media-error="onPlayerMediaError"
@@ -921,6 +963,15 @@ defineExpose({
 .mpp-warn-btn {
   border-color: var(--warning) !important; background: var(--warning-surface) !important; color: var(--warning) !important;
 }
+.mpp-hls-note {
+  font-size: 11px; color: var(--fg-muted); margin-top: 6px; line-height: 1.5;
+}
+.mpp-pref-row { display: flex; gap: 4px; padding: 2px 8px 6px; }
+.mpp-pref-btn {
+  flex: 1; font-size: 11px; padding: 5px 4px; cursor: pointer; border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm); background: var(--bg-raised); color: var(--fg-muted);
+}
+.mpp-pref-btn.active { border-color: var(--accent); color: var(--accent); background: var(--accent-surface); }
 .mpp-dropdown {
   position: absolute; top: calc(100% + 8px); right: 0; min-width: 260px; padding: 8px;
   border-radius: var(--radius-md); background: var(--bg-raised); border: 1px solid var(--border-default);

@@ -51,6 +51,26 @@ export const movieApi = {
       `/api/v1/movies/${movieId}/mediainfo?episode_index=${episodeIndex}`
     ),
 
+  getHlsStatus: (
+    movieId: number,
+    opts: { index?: number; audio?: number; profile?: 'passthrough' | 'transcode'; force?: boolean } = {}
+  ) =>
+    apiRequest<{
+      key: string;
+      state: 'building' | 'ready' | 'failed';
+      error?: string | null;
+      elapsed_sec?: number | null;
+      playlist_url: string;
+      ready: boolean;
+    }>(
+      `/api/v1/movies/${movieId}/hls/status?${new URLSearchParams({
+        index: String(opts.index ?? 0),
+        audio: String(opts.audio ?? 0),
+        profile: opts.profile ?? 'passthrough',
+        force: String(Boolean(opts.force)),
+      })}`
+    ),
+
   getIgnoredMovies: () => apiRequest<{ paths: string[] }>('/api/v1/movies/ignored'),
 
   restoreIgnoredMovie: (path: string = '') =>
