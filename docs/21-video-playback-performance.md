@@ -170,6 +170,12 @@ usermod -aG render b1ue
 - `pytest`：248 passed / 1 xfailed（新增 HLS 缓存 6 条 + 路由契约 5 条 + 门禁相关）。
 - 前端 `vue-tsc -b && vite build` 通过；文件体积门禁与模块边界门禁均通过。
 - NAS 实测（30s 样本）：直通 HLS 1.21s、转码 HLS 7.36s，分片 `EXT-X-TARGETDURATION` 8s、分片可 ffprobe 解析。
+- **线上 1.8.3 实测**（movie 41《赛博朋克：边缘行者》HEVC-10bit，24 分钟）：
+  - passthrough：45.31s 完成，落盘 612 MB；manifest `EXT-X-TARGETDURATION:15`，分片 Range 请求返回 206 ✅
+  - transcode：261.14s（约 4.3 分钟）完成，落盘 233 MB；`EXT-X-TARGETDURATION:8` 均匀分片 ✅
+  - 二次命中 status 调用 0.18s 瞬时返回 `ready` 且 elapsed 保留——**确认不再起 ffmpeg** ✅
+  - 直连 `?index=0` 仍返回 206 Range，未受新路由影响 ✅
+  - 按默认 8 GB 上限，约可缓存 13 部直通片或 34 部转码片，LRU 自动淘汰最旧的（保留最近 4 个）
 
 ### 5. 仍未做
 
