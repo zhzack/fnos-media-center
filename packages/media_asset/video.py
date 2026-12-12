@@ -13,6 +13,7 @@ from typing import Any
 import uuid
 
 from media_asset.constants import WEB_NATIVE_VIDEO_MIMES
+from media_asset.hwaccel import HwConfig, decode_args, encode_args, resolve_hwaccel
 
 logger = logging.getLogger("media_asset.video")
 
@@ -262,9 +263,10 @@ def get_or_build_video_stream(src_path: Path, cache_dir: Path) -> tuple[Path, st
     return src_path, _FALLBACK_VIDEO_MIMES.get(ext, "application/octet-stream")
 
 
-def _stream_ffmpeg_remux_cmd(cmd: list[str]):
+def _pump_ffmpeg_remux(cmd: list[str]) -> tuple[int, str]:
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=65536)
     sent_bytes = 0
+    err_txt = ""
     try:
         assert proc.stdout is not None
         while True:
@@ -283,10 +285,20 @@ def _stream_ffmpeg_remux_cmd(cmd: list[str]):
         if sent_bytes == 0 and proc.stderr is not None:
             try:
                 err_txt = proc.stderr.read().decode("utf-8", errors="replace").strip()
-                if err_txt:
-                    logger.warning("ffmpeg live remux produced 0 bytes (rc=%s): %s", proc.returncode, err_txt[:300])
             except Exception:
-                pass
+                err_txt = ""
+            if err_txt:
+                logger.warning("ffmpeg live remux produced 0 bytes (rc=%s): %s", proc.returncode, err_txt[:300])
+    return sent_bytes, err_txt
+
+
+def _stream_ffmpeg_remux_cmd(cmd: list[str], fallback_cmd: list[str] | None = None):
+    sent, err = yield from _pump_ffmpeg_remux(cmd)
+    # Only retry when nothing was emitted: restarting mid-stream would reset the
+    # browser buffer. A failed hardware probe at 0 bytes is safe to fall back.
+    if sent == 0 and fallback_cmd and any(k in err.lower() for k in ("vaapi", "qsv", "hwaccel", "hw_device")):
+        logger.warning("Hardware live remux failed, retrying libx264")
+        yield from _pump_ffmpeg_remux(fallback_cmd)
 
 
 def _build_remux_cmd(
@@ -297,10 +309,12 @@ def _build_remux_cmd(
     transcode_video: bool = False,
     network_reconnect: bool = False,
     source_vcodec: str = "",
+    hw: HwConfig | None = None,
 ) -> list[str]:
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise RuntimeError("服务器未安装 ffmpeg，无法启用实时转封装")
+    cfg = hw if hw is not None else resolve_hwaccel()
     cmd = [ffmpeg, "-hide_banner", "-v", "error"]
     if network_reconnect:
         cmd.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
@@ -311,10 +325,14 @@ def _build_remux_cmd(
         cmd.extend(["-ss", f"{start_sec:.2f}"])
     cmd.extend(["-i", source_input, "-map", "0:v:0", "-map", f"0:a:{max(0, int(audio_index))}?"])
     if transcode_video:
-        cmd.extend([
-            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-pix_fmt", "yuv420p",
-        ])
+        cmd.extend(decode_args(cfg))
+        if cfg.enabled:
+            cmd.extend(encode_args(cfg))
+        else:
+            cmd.extend([
+                "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-pix_fmt", "yuv420p",
+            ])
     else:
         cmd.extend(["-c:v", "copy"])
         if str(source_vcodec or "").lower() in ("hevc", "h265"):
@@ -342,14 +360,11 @@ def iter_live_remux_mp4(
     """Stream on-the-fly fragmented MP4 with selected audio track transcoded to AAC."""
     if not src_path.is_file():
         raise FileNotFoundError(f"Video not found: {src_path}")
-    cmd = _build_remux_cmd(
-        str(src_path),
-        audio_index=audio_index,
-        start_sec=start_sec,
-        transcode_video=transcode_video,
-        source_vcodec=source_vcodec,
-    )
-    return _stream_ffmpeg_remux_cmd(cmd)
+    cfg = resolve_hwaccel() if transcode_video else HwConfig()
+    opts = dict(audio_index=audio_index, start_sec=start_sec, transcode_video=transcode_video, source_vcodec=source_vcodec)
+    cmd = _build_remux_cmd(str(src_path), hw=cfg, **opts)
+    fallback = _build_remux_cmd(str(src_path), hw=HwConfig(), **opts) if cfg.enabled and transcode_video else None
+    return _stream_ffmpeg_remux_cmd(cmd, fallback)
 
 
 def iter_live_remux_url(
@@ -363,11 +378,8 @@ def iter_live_remux_url(
     clean_url = str(stream_url or "").strip()
     if not clean_url.startswith(("http://", "https://")):
         raise ValueError("仅支持 HTTP/HTTPS 媒体流地址")
-    cmd = _build_remux_cmd(
-        clean_url,
-        audio_index=audio_index,
-        start_sec=start_sec,
-        transcode_video=transcode_video,
-        network_reconnect=True,
-    )
-    return _stream_ffmpeg_remux_cmd(cmd)
+    cfg = resolve_hwaccel() if transcode_video else HwConfig()
+    opts = dict(audio_index=audio_index, start_sec=start_sec, transcode_video=transcode_video, network_reconnect=True)
+    cmd = _build_remux_cmd(clean_url, hw=cfg, **opts)
+    fallback = _build_remux_cmd(clean_url, hw=HwConfig(), **opts) if cfg.enabled and transcode_video else None
+    return _stream_ffmpeg_remux_cmd(cmd, fallback)

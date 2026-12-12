@@ -4,9 +4,9 @@ import { movieApi } from '../../../api/movieApi';
 export type HlsState = 'off' | 'building' | 'ready' | 'failed';
 export type DecodePref = 'auto' | 'passthrough' | 'compatible';
 
-const DECODE_PREF_KEY = 'spatial_album_decode_pref';
+export const DECODE_PREF_KEY = 'spatial_album_decode_pref';
 
-function readDecodePref(): DecodePref {
+export function readDecodePref(): DecodePref {
   try {
     const v = localStorage.getItem(DECODE_PREF_KEY);
     return v === 'passthrough' || v === 'compatible' || v === 'auto' ? v : 'auto';
@@ -115,7 +115,9 @@ export function useHlsCache(opts: {
     hlsPlaylistUrl.value = '';
     hlsProgressNote.value = '后台生成流畅缓存中…';
     const token = hlsPollToken;
-    hlsPollTimer = setTimeout(() => void pollHlsStatus(profile, token), 1200);
+    // Check immediately: a pre-warmed cache must turn into HLS src on the first
+    // status call instead of spending 1.2s on the live-remux (re-encode) path.
+    void pollHlsStatus(profile, token);
   }
 
   onBeforeUnmount(stopHlsPolling);

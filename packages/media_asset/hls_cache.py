@@ -26,6 +26,8 @@ import threading
 import time
 from typing import Any, Iterator
 
+from media_asset.hwaccel import HwConfig, decode_args, encode_args, resolve_hwaccel
+
 logger = logging.getLogger("media_asset.hls_cache")
 
 STATE_BUILDING = "building"
@@ -76,28 +78,37 @@ def build_hls_cmd(
     source_vcodec: str = "",
     start_sec: float = 0.0,
     universal: bool = False,
+    hw: HwConfig | None = None,
 ) -> list[str]:
     """Build the ffmpeg command that emits an HLS playlist + mpegts fragments."""
     # Do not require ffmpeg to be installed just to *build* the command: CI and
     # unit tests construct commands without a local ffmpeg. The real check
     # happens when the background job runs (missing binary -> failed status).
     ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
-    cmd = [ffmpeg, "-hide_banner", "-v", "error", "-y"]
+    cfg = hw if hw is not None else resolve_hwaccel()
+    prof = _norm_profile(profile)
+    # Video copy must not run through a hardware decoder (ffmpeg cannot copy
+    # vaapi/qsv surfaces), so decode flags only apply to the transcode path.
+    hw_decode = decode_args(cfg) if cfg.enabled and (prof == "transcode" or universal) else []
+    cmd = [ffmpeg, "-hide_banner", "-v", "error", "-y", *hw_decode]
     if start_sec > 0.5:
         # Accurate seek before input: HLS cache is a full-file artifact built in
         # the background, so a slow pre-input seek is acceptable and keeps A/V sync.
         cmd.extend(["-ss", f"{start_sec:.2f}"])
     cmd.extend(["-i", str(src_path), "-map", "0:v:0", "-map", f"0:a:{max(0, int(audio_index))}?"])
 
-    prof = _norm_profile(profile)
     if prof == "transcode" or universal:
-        # 720p forces a uniform 8s fragment grid (-g 60 @ 30fps / 6s target)
-        # and is ~4x realtime on the 4-core NAS, vs 0.29x at native 1080p 10bit.
-        cmd.extend([
-            "-vf", "scale='trunc(min(1280,iw)/2)*2':'trunc(min(720,ih)/2)*2'",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
-            "-g", "60", "-keyint_min", "60", "-sc_threshold", "0",
-        ])
+        # 720p forces a uniform 8s fragment grid (-g 60 @ 30fps / 6s target).
+        # Hardware path uses the already-probed VAAPI/QSV encoder; software
+        # stays as the fallback (and is what CI / unprivileged accounts use).
+        if cfg.enabled:
+            cmd.extend(encode_args(cfg, max_width=1280, max_height=720))
+        else:
+            cmd.extend([
+                "-vf", "scale='trunc(min(1280,iw)/2)*2':'trunc(min(720,ih)/2)*2'",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+                "-g", "60", "-keyint_min", "60", "-sc_threshold", "0",
+            ])
     else:
         cmd.extend(["-c:v", "copy"])
         if str(source_vcodec or "").lower() in ("hevc", "h265", "av1"):
@@ -141,6 +152,12 @@ def _playlist_valid(out_dir: Path) -> bool:
     return bool(segments) and all((out_dir / seg).is_file() and (out_dir / seg).stat().st_size > 0 for seg in segments)
 
 
+def _clear_fragments(out_dir: Path) -> None:
+    for stale in out_dir.glob(f"{SEGMENT_PREFIX}*{SEGMENT_SUFFIX}"):
+        stale.unlink(missing_ok=True)
+    (out_dir / PLAYLIST_FILENAME).unlink(missing_ok=True)
+
+
 def _run_build(
     key: str,
     out_dir: Path,
@@ -148,6 +165,7 @@ def _run_build(
     *,
     src_mtime_ns: int,
     src_size: int,
+    fallback_cmd: list[str] | None = None,
 ) -> None:
     started = time.time()
     status: dict[str, Any] = {
@@ -158,16 +176,39 @@ def _run_build(
         "size": src_size,
     }
     _write_status(out_dir, status)
-    try:
+
+    def run_one(one_cmd: list[str]) -> None:
         with _BUILD_SEM:
-            proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            proc = subprocess.run(one_cmd, capture_output=True, text=True, check=False)
         if proc.returncode != 0 or not _playlist_valid(out_dir):
             err = (proc.stderr or "").strip()[-500:]
             raise RuntimeError(f"ffmpeg HLS 生成失败 (rc={proc.returncode}): {err}")
-        status.update(state=STATE_READY, finished_at=time.time(), elapsed_sec=round(time.time() - started, 2))
+
+    def mark_ready(engine: str) -> None:
+        status.update(
+            state=STATE_READY,
+            finished_at=time.time(),
+            elapsed_sec=round(time.time() - started, 2),
+            hwaccel=engine,
+        )
         _write_status(out_dir, status)
-        logger.info("HLS cache ready: %s (%.1fs)", out_dir, status["elapsed_sec"])
+        logger.info("HLS cache ready: %s (%s, %.1fs)", out_dir, engine, status["elapsed_sec"])
+
+    try:
+        run_one(cmd)
+        mark_ready("hardware" if fallback_cmd else "software")
     except Exception as exc:  # noqa: BLE001 - background job must never raise to caller
+        if fallback_cmd:
+            # Hardware probed OK but the real file still failed (e.g. codec not
+            # supported by the iGPU). Clean partial fragments and retry software.
+            logger.warning("Hardware HLS build failed, retrying libx264: %s", exc)
+            _clear_fragments(out_dir)
+            try:
+                run_one(fallback_cmd)
+                mark_ready("software-fallback")
+                return
+            except Exception as retry_exc:  # noqa: BLE001
+                exc = retry_exc
         status.update(state=STATE_FAILED, finished_at=time.time(), error=str(exc)[:500])
         _write_status(out_dir, status)
         logger.warning("HLS cache failed: %s: %s", out_dir, exc)
@@ -217,22 +258,29 @@ def ensure_hls_cache(
         _BUILDS[key] = event
 
     # Clear partial fragments from a previous failed/forced attempt.
-    for stale in out_dir.glob(f"{SEGMENT_PREFIX}*{SEGMENT_SUFFIX}"):
-        stale.unlink(missing_ok=True)
-    (out_dir / PLAYLIST_FILENAME).unlink(missing_ok=True)
+    _clear_fragments(out_dir)
 
-    cmd = build_hls_cmd(
-        src_path,
-        out_dir,
+    hw_cfg = resolve_hwaccel() if _norm_profile(profile) == "transcode" else HwConfig()
+    build_kwargs = dict(
         audio_index=audio_index,
         profile=profile,
         source_vcodec=source_vcodec,
         start_sec=start_sec,
     )
+    cmd = build_hls_cmd(src_path, out_dir, hw=hw_cfg, **build_kwargs)
+    fallback_cmd = (
+        build_hls_cmd(src_path, out_dir, hw=HwConfig(), **build_kwargs)
+        if hw_cfg.enabled
+        else None
+    )
     worker = threading.Thread(
         target=_run_build,
         args=(key, out_dir, cmd),
-        kwargs={"src_mtime_ns": st.st_mtime_ns, "src_size": st.st_size},
+        kwargs={
+            "src_mtime_ns": st.st_mtime_ns,
+            "src_size": st.st_size,
+            "fallback_cmd": fallback_cmd,
+        },
         name=f"hls-cache-{key[:8]}",
         daemon=True,
     )

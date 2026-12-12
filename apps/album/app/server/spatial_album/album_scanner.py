@@ -14,11 +14,31 @@ from typing import Any, Callable
 
 from media_core.dates import format_date_label, format_month_label, normalize_photo_date
 from spatial_album.album_mounts import IGNORED_DIR_NAMES
-from spatial_album.thumbs import IMAGE_EXTS, LIVE_VIDEO_EXTS, RAW_EXTS, VIDEO_EXTS, probe_image_exif_summary, probe_video_summary
+from spatial_album.thumbs import (
+    IMAGE_EXTS,
+    LIVE_VIDEO_EXTS,
+    RAW_EXTS,
+    VIDEO_EXTS,
+    _sniff_image_kind,
+    probe_image_exif_summary,
+    probe_video_summary,
+)
 
 logger = logging.getLogger("spatial_album.scanner")
 
 ALL_MEDIA_EXTS = IMAGE_EXTS | RAW_EXTS | VIDEO_EXTS
+
+
+def _unreadable_media(p: Path, ext: str) -> bool:
+    """Whether a still image's container header is unrecognizable.
+
+    Only 32 bytes are read (no decode), so this is cheap enough per scan. RAW
+    and video formats use their own probes and are not in the magic-byte table,
+    so they must never be filtered here.
+    """
+    if ext in RAW_EXTS or ext in VIDEO_EXTS or ext in LIVE_VIDEO_EXTS:
+        return False
+    return _sniff_image_kind(p) in {"empty", "unknown"}
 
 
 def _utc_now_iso() -> str:
@@ -157,6 +177,9 @@ def rescan_libraries(
 
     # Perform slow filesystem walk & optional EXIF probing OUTSIDE store._lock so API queries stay responsive!
     seen_paths: set[str] = set()
+    # Paths present on disk but unusable (0-byte / unrecognizable container).
+    # They must not be inserted, and stale rows for them must be pruned.
+    invalid_paths: set[str] = set()
     to_insert: list[tuple[Any, ...]] = []
     to_update: list[tuple[Any, ...]] = []
     now = _utc_now_iso()
@@ -217,7 +240,8 @@ def rescan_libraries(
                     st = p.stat()
                 except OSError:
                     continue
-                if st.st_size <= 0:
+                if st.st_size <= 0 or _unreadable_media(p, ext):
+                    invalid_paths.add(fpath_str)
                     continue
                 prev = existing_rows.get(fpath_str)
                 if fpath_str in pending_ro_paths:
@@ -288,10 +312,15 @@ def rescan_libraries(
                     )
 
     active_lib_ids = {lib["library_id"] for lib in libs}
+    # Files gone from disk OR still present but unreadable (0-byte / broken header).
+    # Pruning only deletes the DB row, never the file, so fixing the file later
+    # re-inserts it on the next scan (mtime/size change also refreshes metadata).
     to_prune = [
         (r["photo_id"],)
         for fpath_str, r in existing_rows.items()
-        if r["trashed"] == 0 and r["library_id"] in active_lib_ids and fpath_str not in seen_paths
+        if r["trashed"] == 0
+        and r["library_id"] in active_lib_ids
+        and (fpath_str not in seen_paths or fpath_str in invalid_paths)
     ]
 
     with store._lock, store._connect() as conn:

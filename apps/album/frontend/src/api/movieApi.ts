@@ -60,6 +60,7 @@ export const movieApi = {
       state: 'building' | 'ready' | 'failed';
       error?: string | null;
       elapsed_sec?: number | null;
+      hwaccel?: 'hardware' | 'software' | 'software-fallback' | null;
       playlist_url: string;
       ready: boolean;
     }>(

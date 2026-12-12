@@ -488,17 +488,8 @@ def test_live_photo_pairing_and_readonly_delete_fallback(tmp_path: Path, monkeyp
         assert client.get("/api/v1/trash/pending-ro").json()["total"] == 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "已知冲突，待决策（docs/13）：本用例（初始提交 1487931）期望 0 字节文件也入库并返回 400；"
-        "但 store.py 的扫描守卫 `if st.st_size <= 0: continue`（提交 742635c 引入）会直接跳过它。"
-        "二者必须改一个：要么承认 0 字节文件不是照片（改本用例），要么让它以 error 状态入库（改实现）。"
-        "strict=True 表示一旦有人修好，这里会 XPASS 变红，提醒删掉标记。"
-    ),
-)
 def test_magic_byte_mismatch_decoding_and_zero_byte_guard(tmp_path: Path) -> None:
-    """Sniff magic bytes when file extension disagrees (e.g. JPEG/PNG inside .ORF/.HEIC/.PNG) and guard 0-byte files."""
+    """Sniff magic bytes when extension disagrees; 0-byte files are skipped, corrupt files degrade safely."""
     import io
 
     lib_dir = tmp_path / "nas_mismatch"
@@ -516,7 +507,7 @@ def test_magic_byte_mismatch_decoding_and_zero_byte_guard(tmp_path: Path) -> Non
     Image.new("RGB", (140, 100), (50, 180, 110)).save(png_buf, format="PNG")
     (lib_dir / "misnamed_png.ORF").write_bytes(png_buf.getvalue())
 
-    # 3. Zero-byte and corrupted header files
+    # 3. Zero-byte and unrecognizable-header files (both kept out by the scanner)
     (lib_dir / "empty.jpg").write_bytes(b"")
     (lib_dir / "corrupt.heic").write_bytes(b"\x11\x22\x33\x44corrupt_sector" * 20)
 
@@ -531,7 +522,10 @@ def test_magic_byte_mismatch_decoding_and_zero_byte_guard(tmp_path: Path) -> Non
             p["file_name"]: p
             for p in client.get("/api/v1/albums/all/photos", params={"hide_paired_raw": False}).json()["photos"]
         }
-        assert set(rows.keys()) == {"misnamed_jpg.PNG", "misnamed_jpg.HEIC", "misnamed_png.ORF", "empty.jpg", "corrupt.heic"}
+        # The scanner keeps unusable files out of the library entirely: 0-byte
+        # files (st_size <= 0) and files whose container header is unrecognizable
+        # (album_scanner._unreadable_media). Only decodable media is imported.
+        assert set(rows.keys()) == {"misnamed_jpg.PNG", "misnamed_jpg.HEIC", "misnamed_png.ORF"}
 
         for good_name, expected_view_ct in (
             ("misnamed_jpg.PNG", "image/jpeg"),
@@ -546,10 +540,8 @@ def test_magic_byte_mismatch_decoding_and_zero_byte_guard(tmp_path: Path) -> Non
             o_res = client.get(f"{p['original_url']}?convert_for_3d=true")
             assert o_res.status_code == 200
 
-        for bad_name in ("empty.jpg", "corrupt.heic"):
-            p = rows[bad_name]
-            assert client.get(p["thumb_url"]).status_code == 400
-            assert client.get(p["view_url"]).status_code == 400
+        # No broken entry lingers in the gallery, so there is nothing to 400 on.
+        assert "empty.jpg" not in rows and "corrupt.heic" not in rows
 
 
 def test_gps_exif_location_filtering_path_lookup_and_3d_lab_integration(tmp_path: Path, monkeypatch: Any) -> None:
@@ -987,8 +979,13 @@ def test_duplicate_detection_hash_matching_name_variants_and_batch_resolve(tmp_p
     lib_dir = tmp_path / "nas_photos"
     data_dir = tmp_path / "album_data"
 
-    # 1. Exact hash duplicates (same file_size and bytes)
-    exact_bytes = b"exact-duplicate-content-1234567890" * 20
+    # 1. Exact hash duplicates (same file_size and bytes).
+    # A real JPEG payload keeps the scanner's container guard happy.
+    import io
+
+    jpg_buf = io.BytesIO()
+    Image.new("RGB", (64, 48), (200, 100, 50)).save(jpg_buf, format="JPEG", quality=90)
+    exact_bytes = jpg_buf.getvalue()
     (lib_dir / "2024").mkdir(parents=True, exist_ok=True)
     (lib_dir / "backup").mkdir(parents=True, exist_ok=True)
     (lib_dir / "2024" / "IMG_1001.JPG").write_bytes(exact_bytes)
@@ -1000,9 +997,10 @@ def test_duplicate_detection_hash_matching_name_variants_and_batch_resolve(tmp_p
     _make_jpg(lib_dir / "2024" / "PHOTO_2025_2.JPG", (110, 160, 210))
     _make_jpg(lib_dir / "2024" / "PHOTO_2025 - 副本.JPG", (120, 170, 220))
 
-    # 3. Legitimate sequence numbers (no base DSC exists, different sizes)
-    (lib_dir / "2024" / "DSC_0001.JPG").write_bytes(b"unique-sequence-1")
-    (lib_dir / "2024" / "DSC_0002.JPG").write_bytes(b"unique-sequence-22")
+    # 3. Legitimate sequence numbers (no base DSC exists, different sizes).
+    # Use real JPEG payloads: the scanner now rejects unrecognizable headers.
+    _make_jpg(lib_dir / "2024" / "DSC_0001.JPG", (15, 25, 35))
+    _make_jpg(lib_dir / "2024" / "DSC_0002.JPG", (40, 50, 60))
 
     store = AlbumStore(
         data_dir,

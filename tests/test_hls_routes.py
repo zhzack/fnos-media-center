@@ -45,7 +45,7 @@ def _build_client(tmp_path: Path, monkeypatch, *, with_ready_cache: bool = False
         if with_ready_cache:
             (out / "seg_000000.ts").write_bytes(b"\x47" * 188)
             (out / "index.m3u8").write_text("#EXTM3U\n#EXT-X-ENDLIST\n#EXTINF:6.0,\nseg_000000.ts\n", encoding="utf-8")
-            status = {"state": hc.STATE_READY, "elapsed_sec": 1.5, "finished_at": 1.0}
+            status = {"state": hc.STATE_READY, "elapsed_sec": 1.5, "finished_at": 1.0, "hwaccel": "hardware"}
             hc._write_status(out, status)
         else:
             status = {"state": hc.STATE_BUILDING}
@@ -86,6 +86,14 @@ def test_hls_status_ready_reports_elapsed(tmp_path: Path, monkeypatch) -> None:
     d = r.json()
     assert d["state"] == "ready" and d["ready"] is True
     assert d["elapsed_sec"] == 1.5
+    assert d["hwaccel"] == "hardware"
+
+
+def test_hls_status_prewarm_never_forces_rebuild(tmp_path: Path, monkeypatch) -> None:
+    client, captured = _build_client(tmp_path, monkeypatch, with_ready_cache=True)
+    r = client.get("/api/v1/movies/7/hls/status", params={"profile": "passthrough"})
+    assert r.json()["ready"] is True
+    assert captured["kw"]["force"] is False  # prewarm and first play share the same cache
 
 
 def test_hls_status_rejects_bad_profile_and_index(tmp_path: Path, monkeypatch) -> None:

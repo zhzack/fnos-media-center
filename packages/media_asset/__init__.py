@@ -40,6 +40,7 @@ from media_asset.hls_cache import (
     prune_hls_cache,
     read_status,
 )
+from media_asset.hwaccel import HwConfig, resolve_hwaccel
 
 __all__ = [
     "BROWSER_INCOMPATIBLE_AUDIO_CODECS",
@@ -64,6 +65,8 @@ __all__ = [
     "probe_video_summary",
     "run_ffprobe_json",
     "sniff_image_kind",
+    "HwConfig",
+    "resolve_hwaccel",
     "STATE_BUILDING",
     "STATE_FAILED",
     "STATE_READY",

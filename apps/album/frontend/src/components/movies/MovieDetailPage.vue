@@ -6,6 +6,7 @@ import { formatBytes, formatDuration } from '../../composables/useFormat';
 import type { EpisodeMetaItem, MovieItem, MovieMediaInfo } from '../../types';
 import { categoryLabel, withPosterBust } from './movieUtils';
 import OnlineSourceStrip from './OnlineSourceStrip.vue';
+import { prewarmHls } from '../../domains/cinema/composables/useHlsPrewarm';
 
 const props = defineProps<{
   movie: MovieItem;
@@ -211,6 +212,8 @@ async function loadMovieDetails(m: MovieItem, epIdx: number) {
   }
   if (infoRes.status === 'fulfilled' && infoRes.value) {
     mediaInfo.value = infoRes.value.mediainfo || null;
+    // Warm the exact cache the player will request; never force a rebuild.
+    void prewarmHls(m.movie_id, epIdx, mediaInfo.value);
   }
 }
 

@@ -222,3 +222,39 @@ def test_rescan_libraries_golden_snapshot(tmp_path: Path) -> None:
     ]
     solo_row = next(r for r in snap3 if r["file_name"] == "SOLO_001.ARW")
     assert solo_row["file_size"] == 16
+
+
+def test_unreadable_media_is_kept_out_and_pruned_when_it_reappears_broken(tmp_path: Path) -> None:
+    """Broken/partial downloads must not pollute the gallery, but healing a file re-imports it."""
+    lib_dir = tmp_path / "broken_root"
+    data_dir = tmp_path / "album_data"
+    _make_jpg(lib_dir / "good.jpg")
+    broken = lib_dir / "partial.heic"
+    broken.write_bytes(b"\x11\x22\x33\x44corrupt_sector" * 20)
+    (lib_dir / "empty.jpg").write_bytes(b"")
+    # RAW and video use their own probes; an arbitrary header is not filtered here.
+    (lib_dir / "solo.ARW").write_bytes(b"arw-solo")
+    (lib_dir / "clip.mp4").write_bytes(b"fake-mp4-video")
+
+    store = AlbumStore(
+        data_dir,
+        default_roots=[{"library_id": "main", "label": "破损图库", "root_path": str(lib_dir)}],
+    )
+    r1 = store.rescan_libraries(import_trim_metadata=False, probe_exif_for_new=False)
+    assert r1["added"] == 3
+    names1 = {r["file_name"] for r in _snapshot_photos(store, lib_dir)}
+    assert names1 == {"good.jpg", "solo.ARW", "clip.mp4"}
+
+    # Healing the broken file: next scan must insert it back.
+    good = lib_dir / "good.jpg"
+    broken.write_bytes(good.read_bytes())
+    r2 = store.rescan_libraries(import_trim_metadata=False, probe_exif_for_new=False)
+    assert r2["added"] == 1
+    assert "partial.heic" in {r["file_name"] for r in _snapshot_photos(store, lib_dir)}
+
+    # Breaking it again: the stale DB row is pruned (file on disk is untouched).
+    broken.write_bytes(b"\x11\x22\x33\x44corrupt_sector" * 20)
+    r3 = store.rescan_libraries(import_trim_metadata=False, probe_exif_for_new=False)
+    assert r3["pruned"] == 1
+    assert broken.is_file()  # only the DB row is removed, never the source file
+    assert "partial.heic" not in {r["file_name"] for r in _snapshot_photos(store, lib_dir)}

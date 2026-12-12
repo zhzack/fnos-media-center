@@ -115,6 +115,7 @@ def register_hls_routes(
             "state": status.get("state"),
             "error": status.get("error"),
             "elapsed_sec": status.get("elapsed_sec"),
+            "hwaccel": status.get("hwaccel"),
             "playlist_url": f"{base}/{PLAYLIST_FILENAME}",
             "ready": status.get("state") == STATE_READY,
         }

@@ -6,6 +6,7 @@ import { categoryLabel, type PlayEntry } from '@/components/movies/movieUtils';
 import { formatDuration } from '@/composables/useFormat';
 import { useOnlineCinema } from './useOnlineCinema';
 import { matchLocalEpisodeIndex } from './useOnlineDownloadBridge';
+import { prewarmHlsForMovie } from './useHlsPrewarm';
 import type { MovieItem, PlaylistItem } from '@/types';
 
 const HIDDEN_HISTORY_KEY = 'spatial_album_hidden_history';
@@ -339,6 +340,9 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
     }
 
     deps.activeEpIdx.value = epIdx;
+    // Start the HLS build while the user is still on the detail page, so the
+    // first play reuses the warm cache instead of spawning a live ffmpeg job.
+    void prewarmHlsForMovie(m, epIdx);
     initialSeekTime.value = resumePos;
     curPlayerTime.value = resumePos;
     curPlayerDur.value = m.watch?.duration_sec || 0;
@@ -351,6 +355,7 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
 
   function playEpisode(idx: number) {
     deps.activeEpIdx.value = idx;
+    if (deps.activeMovie.value) void prewarmHlsForMovie(deps.activeMovie.value, idx);
     const m = deps.activeMovie.value;
     const vid = m?.videos?.[idx];
     const vpath = vid?.online_url || vid?.path || `ep:${idx}`;

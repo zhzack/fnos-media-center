@@ -63,6 +63,7 @@ python apps/album/scripts/deploy.py --bump none    # 不改版本号，只重新
 - 模块清单由 `SERVER_PY` 白名单升级为递归枚举（`local_modules()` / `local_shared_packages()`）+ 单一 `.tar.gz` 传输（`build_payload_archive()`），彻底支持子包拆分与共享包自动发现。旧行为最坏的情况不是报错，而是**新增模块或子包漏传时上传显示成功、远端仍是旧文件**。
 - 仓库根由 `APP_DIR.parents[1]` 改为 `lab_root()` 向上查找 `pyproject.toml` + `AGENTS.md`。`parents[N]` 把目录层数当契约，包一挪就静默指错——M7a 把 `fnos-apps/spatial_album` 搬到 `apps/album` 时层数恰好没变（都是 2 层），属于运气，不是设计。
 - `index.html` 响应带 `Cache-Control: no-store`（`app.py`）。否则部署换了 hash、删了旧 chunk，浏览器仍拿旧页面去请求已删除的 bundle。
+- 硬件加速（可选）：`packages/media_asset/hwaccel.py` 会在运行时探测 VAAPI/QSV，未授权时自动回退 libx264，部署本身无需特殊处理。要让 HD 630 真正参与转码，需在 NAS 上以 root 执行一次 `sudo usermod -aG render b1ue`，然后重启 8810 让进程拿到新组；`b1ue` 的 sudo 需要密码，`deploy.py` 不代做这一步。
 
 ## 3. 3D 工作台 8765：`deploy_studio3d.py`
 

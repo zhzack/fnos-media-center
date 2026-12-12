@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PKG_DIR = REPO_ROOT / "packages"
@@ -107,6 +108,63 @@ def test_ensure_cache_reuses_ready_and_returns_building(tmp_path: Path, monkeypa
     _, status2 = hc.ensure_hls_cache(vid, root)
     assert status2["state"] == hc.STATE_BUILDING
     assert len(calls) == 0  # thread mocked, cmd built but not executed
+
+
+def test_prewarm_joins_inflight_build_instead_of_rebuilding(tmp_path: Path, monkeypatch) -> None:
+    """Two prewarm triggers (detail page + player) start exactly one ffmpeg job."""
+    vid = _touch(tmp_path / "a.mkv")
+    root = tmp_path / "cache"
+    started: list[dict[str, Any]] = []
+
+    class FakeThread:
+        def __init__(self, **kwargs: Any) -> None:
+            started.append(kwargs)
+
+        def start(self) -> None:
+            return None
+
+    monkeypatch.setattr(hc.threading, "Thread", FakeThread)
+    first = hc.ensure_hls_cache(vid, root, profile="transcode")
+    second = hc.ensure_hls_cache(vid, root, profile="transcode")
+    assert first[0] == second[0]
+    assert first[1]["state"] == second[1]["state"] == hc.STATE_BUILDING
+    assert len(started) == 1
+    # Keep the module-level in-flight map clean for later tests.
+    hc._BUILDS.pop(started[0]["args"][0], None)
+
+
+def test_hardware_build_failure_falls_back_to_software(tmp_path: Path, monkeypatch) -> None:
+    """A probed encoder can still fail on a real file; software must finish the cache."""
+    vid = _touch(tmp_path / "a.mkv")
+    root = tmp_path / "cache"
+    cfg = hc.HwConfig(mode="vaapi", device="/dev/dri/renderD128")
+    monkeypatch.setattr(hc, "resolve_hwaccel", lambda: cfg)
+
+    class SyncThread:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
+        def start(self) -> None:
+            self.kwargs["target"](*self.kwargs["args"], **self.kwargs["kwargs"])
+
+    monkeypatch.setattr(hc.threading, "Thread", SyncThread)
+
+    def fake_run(cmd, **kw):
+        if "h264_vaapi" in cmd:
+            return type("P", (), {"returncode": 1, "stderr": "driver rejected 10bit"})()
+        out = Path(cmd[-1]).parent
+        (out / "seg_000000.ts").write_bytes(b"\x47" * 188)
+        (out / "index.m3u8").write_text(
+            "#EXTM3U\n#EXT-X-ENDLIST\n#EXTINF:6.0,\nseg_000000.ts\n", encoding="utf-8"
+        )
+        return type("P", (), {"returncode": 0, "stderr": ""})()
+
+    monkeypatch.setattr(hc.subprocess, "run", fake_run)
+    out_dir, _ = hc.ensure_hls_cache(vid, root, profile="transcode")
+    status = hc.read_status(out_dir) or {}
+    assert status["state"] == hc.STATE_READY
+    assert status["hwaccel"] == "software-fallback"
+    assert hc._playlist_valid(out_dir)
 
 
 def test_prune_keeps_recent_and_respects_budget(tmp_path: Path) -> None:
