@@ -10,6 +10,8 @@ import shutil
 import sqlite3
 from typing import Any
 
+from spatial_album.platform.db import open_sqlite
+
 from .apply import move_file, sync_db_paths
 from .model import Plan, utc_now_iso
 from .naming import parse_jav
@@ -44,7 +46,7 @@ def backup_database(db_path: str | Path | None, backup_dir: str | Path) -> dict[
     while dst_path.exists():
         dst_path = out_dir / f"album_app_{stamp}_{idx}.db"
         idx += 1
-    src_conn = sqlite3.connect(str(src_path), timeout=30)
+    src_conn = open_sqlite(src_path, timeout=30.0)
     dst_conn = sqlite3.connect(str(dst_path))
     try:
         with dst_conn:
@@ -342,9 +344,8 @@ def health_check_library(
     p = Path(str(db_path or ""))
     if not p.is_file():
         return {"mismatched_nfo": [], "duplicate_groups": [], "missing_poster": [], "total_checked": 0}
-    conn = sqlite3.connect(str(p), timeout=20)
+    conn = open_sqlite(p, timeout=20.0)
     try:
-        conn.row_factory = sqlite3.Row
         lib_cats = {
             str(r["library_id"]): str(r["category"] or "").lower()
             for r in conn.execute("SELECT library_id, category FROM movie_libraries")
@@ -460,9 +461,8 @@ def quarantine_movie_card(
     p = Path(str(db_path or ""))
     if not p.is_file():
         raise FileNotFoundError("数据库不存在")
-    conn = sqlite3.connect(str(p), timeout=20)
+    conn = open_sqlite(p, timeout=20.0)
     try:
-        conn.row_factory = sqlite3.Row
         row = conn.execute(
             "SELECT movie_id, library_id, title, folder_path, primary_video_path, category_override FROM movies WHERE movie_id=?",
             (movie_id,),
@@ -521,10 +521,8 @@ def quarantine_movie_card(
             encoding="utf-8",
         )
 
-    conn = sqlite3.connect(str(p), timeout=20)
+    conn = open_sqlite(p, timeout=20.0)
     try:
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA busy_timeout = 15000")
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         with conn:
             if "watch_history" in tables:

@@ -19,6 +19,7 @@ import uuid
 from typing import Any
 
 from spatial_album import migrations
+from spatial_album.platform.db import open_sqlite
 
 SSH_DIR = Path("/root/.ssh")
 SSH_PRIV_KEY = SSH_DIR / "id_ed25519"
@@ -83,10 +84,7 @@ class NodeManager:
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=30.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        return conn
+        return open_sqlite(self.db_path, timeout=30.0)
 
     def _init_schema(self) -> None:
         with self._lock, self._connect() as conn:

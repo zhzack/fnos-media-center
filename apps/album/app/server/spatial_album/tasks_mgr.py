@@ -13,6 +13,7 @@ from typing import Any, Callable
 import uuid
 
 from spatial_album import migrations
+from spatial_album.platform.db import open_sqlite
 
 logger = logging.getLogger("spatial_album.tasks")
 
@@ -104,9 +105,7 @@ class TaskManager:
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=30)
-        conn.row_factory = sqlite3.Row
-        return conn
+        return open_sqlite(self.db_path, timeout=30.0, check_same_thread=False)
 
     def _init_schema(self) -> None:
         now = _utc_now()

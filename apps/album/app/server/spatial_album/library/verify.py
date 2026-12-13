@@ -7,6 +7,8 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
+from spatial_album.platform.db import open_sqlite
+
 from .model import CONTROL_SUFFIXES, VIDEO_EXTS
 from .naming import parse_jav, video_target_name
 from .scan import collect, is_ad_like
@@ -79,9 +81,8 @@ def repair_watch_paths(db_path: str | Path | None, library_id: str = "") -> dict
     out: dict[str, Any] = {"checked": 0, "repaired": 0, "unresolved": []}
     if not Path(str(db_path or "")).is_file():
         return out
-    conn = sqlite3.connect(str(db_path), timeout=20)
+    conn = open_sqlite(db_path, timeout=20.0)
     try:
-        conn.row_factory = sqlite3.Row
         sql = (
             "SELECT w.movie_id, w.video_path, m.primary_video_path, m.video_files_json, m.library_id "
             "FROM watch_history w JOIN movies m ON m.movie_id = w.movie_id"
@@ -136,9 +137,8 @@ def verify_library(db_path: str | Path | None, library_id: str, root: Path | str
     }
     if not Path(str(db_path or "")).is_file():
         return result
-    conn = sqlite3.connect(str(db_path), timeout=20)
+    conn = open_sqlite(db_path, timeout=20.0)
     try:
-        conn.row_factory = sqlite3.Row
         rows = conn.execute(
             "SELECT movie_id, title, folder_path, primary_video_path FROM movies WHERE library_id=?",
             (library_id,),

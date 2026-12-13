@@ -14,13 +14,12 @@ from typing import Annotated, Any
 
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from spatial_album.extra_routes import register_media_center_routes, stream_file_with_range
-from spatial_album.platform import install_observability
+from spatial_album.platform import install_observability, install_security
 from spatial_album.scraper_and_subs import configure_scraper
 from spatial_album.store import AlbumStore
 from spatial_album.tasks_mgr import TaskManager
@@ -206,16 +205,11 @@ def create_album_app(
 
     app = FastAPI(
         title="飞牛空间相册 API (Spatial Album)",
-        version="1.8.45",
+        version="1.8.46",
         description="独立飞牛 NAS 相册 App：支持默认隐藏同名 RAW、批量管理/回收站、时间线懒加载浏览、以及 3D 模型与视频产物统一读写 API。",
         lifespan=lifespan,
     )
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    install_security(app)
     install_observability(app)
     app.state.store = store
     task_mgr = TaskManager(store.db_path)
@@ -233,7 +227,7 @@ def create_album_app(
         return {
             "status": "ok",
             "app": "spatial_album",
-            "version": "1.8.45",
+            "version": "1.8.46",
             "data_dir": str(store.data_dir),
             "stats": store.get_stats(),
         }

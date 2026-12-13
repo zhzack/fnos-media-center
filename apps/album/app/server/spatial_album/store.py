@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from spatial_album import album_artifacts, album_duplicates, album_mounts, album_queries, album_scanner, album_transfer, album_trash, migrations
+from spatial_album.platform.db import open_sqlite
 from spatial_album.album_duplicates import (
     _format_size_bytes,
     _photo_keep_priority,
@@ -64,11 +65,7 @@ class AlbumStore:
             self._seed_default_libraries(default_roots)
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), timeout=30.0, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute("PRAGMA foreign_keys=ON;")
-        return conn
+        return open_sqlite(self.db_path, timeout=30.0, check_same_thread=False)
 
     def _init_db(self) -> None:
         """建表与存量补齐统一走 `migrations`，本类不再持有 DDL。

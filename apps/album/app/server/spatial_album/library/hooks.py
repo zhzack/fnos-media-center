@@ -11,6 +11,8 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
+from spatial_album.platform.db import open_sqlite
+
 from .naming import parse_jav
 from .series_planner import normalize_show_key
 
@@ -32,9 +34,8 @@ def jav_code_index(movie_store: Any) -> dict[str, str]:
         return {}
     out: dict[str, str] = {}
     placeholders = ",".join("?" for _ in libs)
-    conn = sqlite3.connect(str(db_path), timeout=15)
+    conn = open_sqlite(db_path, timeout=15.0)
     try:
-        conn.row_factory = sqlite3.Row
         for row in conn.execute(
             f"SELECT library_id, title, folder_path FROM movies WHERE library_id IN ({placeholders})",
             libs,
@@ -68,9 +69,8 @@ def existing_series_index(movie_store: Any) -> dict[str, Path]:
     except Exception:  # noqa: BLE001
         return {}
     out: dict[str, Path] = {}
-    conn = sqlite3.connect(str(db_path), timeout=15)
+    conn = open_sqlite(db_path, timeout=15.0)
     try:
-        conn.row_factory = sqlite3.Row
         for row in conn.execute(
             "SELECT library_id, category_override, title, original_title, folder_path FROM movies"
         ):

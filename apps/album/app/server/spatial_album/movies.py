@@ -10,6 +10,7 @@ from typing import Any
 import uuid
 
 from spatial_album import migrations
+from spatial_album.platform.db import open_sqlite
 from spatial_album.cinema import (
     actors_and_discover,
     catalog_mutations,
@@ -92,11 +93,7 @@ class MovieStore:
         self._acquire_port = port
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=30.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA foreign_keys=ON")
-        return conn
+        return open_sqlite(self.db_path, timeout=30.0)
 
     def _init_schema(self) -> None:
         with self._lock, self._connect() as conn:

@@ -13,6 +13,8 @@ import sqlite3
 import sys
 from typing import Any
 
+from spatial_album.platform.db import open_sqlite
+
 from .apply import apply_plan
 from .model import Plan, data_dir_default, load_config, plans_dir
 from .planner import plan_inbox, plan_jav_reconcile
@@ -26,9 +28,8 @@ def _db_path(explicit: str) -> Path:
 def _libraries(db_path: Path) -> list[dict[str, Any]]:
     if not db_path.is_file():
         return []
-    conn = sqlite3.connect(str(db_path), timeout=20)
+    conn = open_sqlite(db_path, timeout=20.0)
     try:
-        conn.row_factory = sqlite3.Row
         return [dict(row) for row in conn.execute("SELECT library_id, label, root_path, category FROM movie_libraries")]
     finally:
         conn.close()
