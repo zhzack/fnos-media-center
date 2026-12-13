@@ -181,20 +181,40 @@ def register_library_routes(
         if not plan_id:
             raise HTTPException(status_code=400, detail="缺少 plan_id；先调用 /plan 生成计划")
         plan = _load_plan(data_dir, plan_id)
+        _guard_lib(plan.library_id)
         cfg = load_config(data_dir)
-        report = apply_plan(
-            plan,
-            db_path=getattr(movie_store, "db_path", None),
-            backup_dir=cfg.get("backup_dir"),
-            quarantine_dir=cfg.get("quarantine_dir"),
-            prune_under=plan.root if plan.mode == "reconcile" else None,
-            rescan_fn=_make_rescan(plan, movie_store),
-            scrape_fn=build_scrape_fn(store) if plan.mode == "inbox" else None,
-        )
-        stamp_key = "last_reconcile_at" if plan.mode == "reconcile" else "last_inbox_run_at"
-        saved = save_config(data_dir, {**cfg, stamp_key: report.get("finished_at")})
-        report["config"] = saved
-        return report
+
+        def _execute(progress_cb=None) -> dict[str, Any]:
+            rep = apply_plan(
+                plan,
+                db_path=getattr(movie_store, "db_path", None),
+                backup_dir=cfg.get("backup_dir"),
+                quarantine_dir=cfg.get("quarantine_dir"),
+                prune_under=plan.root if plan.mode == "reconcile" else None,
+                rescan_fn=_make_rescan(plan, movie_store),
+                scrape_fn=build_scrape_fn(store) if plan.mode == "inbox" else None,
+                progress_cb=progress_cb,
+            )
+            stamp_key = "last_reconcile_at" if plan.mode == "reconcile" else "last_inbox_run_at"
+            saved = save_config(data_dir, {**cfg, stamp_key: rep.get("finished_at")})
+            rep["config"] = saved
+            return rep
+
+        task_mgr = getattr(app.state, "task_mgr", None)
+        if bool(payload.get("async_mode")) and task_mgr is not None:
+            task = task_mgr.submit(
+                kind="library_apply",
+                title=f"目录整理执行 ({plan.plan_id})",
+                fn=lambda ctx: _execute(
+                    progress_cb=lambda done, tot, step: ctx.update(processed=done, total=tot, step=step)
+                ),
+                total=len(plan.actions),
+                initial_step="准备执行整理计划…",
+                stage="apply",
+                idempotency_key=f"library_apply:{plan.plan_id}",
+            )
+            return {"async": True, "task": task}
+        return _execute()
 
     @app.post("/api/v1/library/verify")
     def library_verify(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
@@ -219,7 +239,20 @@ def register_library_routes(
         if not library_id:
             raise HTTPException(status_code=400, detail="缺少 library_id")
         _guard_lib(library_id)
-        return scrape_missing(movie_store, library_id, limit=int(payload.get("limit") or 40))
+        limit = int(payload.get("limit") or 40)
+        task_mgr = getattr(app.state, "task_mgr", None)
+        if bool(payload.get("async_mode")) and task_mgr is not None:
+            task = task_mgr.submit(
+                kind="library_scrape",
+                title=f"媒体库补刮削 ({library_id})",
+                fn=lambda ctx: scrape_missing(movie_store, library_id, limit=limit),
+                total=limit,
+                initial_step="正在检索缺失海报与 NFO…",
+                stage="scrape",
+                idempotency_key=f"library_scrape:{library_id}",
+            )
+            return {"async": True, "task": task}
+        return scrape_missing(movie_store, library_id, limit=limit)
 
     @app.post("/api/v1/library/health")
     def library_health(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:

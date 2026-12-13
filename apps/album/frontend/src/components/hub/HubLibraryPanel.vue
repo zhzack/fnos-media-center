@@ -10,6 +10,7 @@ const props = defineProps<{ hideJav?: boolean }>();
 const { showToast } = useToast();
 
 const busy = ref('');
+const taskNote = ref('');
 const libraries = ref<any[]>([]);
 const selected = ref('');
 const audit = ref<any | null>(null);
@@ -109,11 +110,30 @@ async function runPlan(mode: 'reconcile' | 'inbox') {
   }
 }
 
+async function pollTask(taskId: string): Promise<any> {
+  for (let i = 0; i < 600; i += 1) {
+    const { task } = await api.getTask(taskId);
+    const stepText = task?.current_step || task?.step;
+    if (stepText) {
+      const prog = task.total > 0 ? ` (${task.processed || 0}/${task.total})` : '';
+      taskNote.value = `${stepText}${prog}`;
+    }
+    if (task?.status === 'done' || task?.status === 'succeeded') return task.result || {};
+    if (task?.status === 'error' || task?.status === 'failed' || task?.status === 'cancelled') {
+      throw new Error(task.error_msg || `后台任务状态：${task.status}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 900));
+  }
+  throw new Error('后台任务轮询超时，请在系统任务中心查看进度');
+}
+
 async function runApply() {
   if (!plan.value?.plan_id) return;
   busy.value = 'apply';
+  taskNote.value = '正在提交后台整理任务…';
   try {
-    applyReport.value = await api.libraryApply(plan.value.plan_id);
+    const res = await api.libraryApply(plan.value.plan_id, true);
+    applyReport.value = res?.async && res.task?.task_id ? await pollTask(res.task.task_id) : res;
     const r = applyReport.value;
     showToast(`执行完成：移动 ${r.moved} · 改名 ${r.renamed} · 隔离 ${r.quarantined} · 失败 ${r.failed?.length || 0}`, 'ok');
     plan.value = null;
@@ -123,6 +143,7 @@ async function runApply() {
     showToast('执行失败: ' + err.message, 'error');
   } finally {
     busy.value = '';
+    taskNote.value = '';
   }
 }
 
@@ -143,13 +164,16 @@ async function runVerify() {
 async function runScrape() {
   if (!selected.value) return;
   busy.value = 'scrape';
+  taskNote.value = '正在提交后台补刮削任务…';
   try {
-    scrapeReport.value = await api.libraryScrape(selected.value, 40);
+    const res = await api.libraryScrape(selected.value, 40, true);
+    scrapeReport.value = res?.async && res.task?.task_id ? await pollTask(res.task.task_id) : res;
     showToast(`补图完成：成功 ${scrapeReport.value.ok} · 失败 ${scrapeReport.value.failed?.length || 0}`, 'ok');
   } catch (err: any) {
     showToast('刮削失败: ' + err.message, 'error');
   } finally {
     busy.value = '';
+    taskNote.value = '';
   }
 }
 
@@ -226,7 +250,7 @@ onMounted(loadStatus);
         <button class="btn-sm" :disabled="!!busy" @click="runHealth(false)">🩺 本库体检</button>
         <button class="btn-sm" :disabled="!!busy" @click="runHealth(true)">🩺 全库体检</button>
       </div>
-      <div v-if="busy" class="meta">⏳ 正在执行：{{ busy }} …</div>
+      <div v-if="busy" class="meta">⏳ 正在执行：{{ taskNote || busy }} …</div>
     </div>
 
     <div v-if="audit" class="row-card" style="flex-direction: column; align-items: stretch; gap: 6px;">

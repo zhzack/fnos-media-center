@@ -70,6 +70,8 @@ export const systemApi = {
 
   getTasks: () => apiRequest<{ running_count: number; items: any[] }>('/api/v1/tasks'),
 
+  getTask: (taskId: string) => apiRequest<{ task: any }>(`/api/v1/tasks/${encodeURIComponent(taskId)}`),
+
   cancelTask: (taskId: string) =>
     apiRequest(`/api/v1/tasks/${encodeURIComponent(taskId)}/cancel`, { method: 'POST' }),
 

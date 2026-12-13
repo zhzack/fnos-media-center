@@ -16,12 +16,13 @@ export const libraryApi = {
   libraryPlan: (mode: 'reconcile' | 'inbox', libraryId: string) =>
     postJson<any>('/api/v1/library/plan', { mode, library_id: libraryId }),
 
-  libraryApply: (planId: string) => postJson<any>('/api/v1/library/apply', { plan_id: planId }),
+  libraryApply: (planId: string, asyncMode = false) =>
+    postJson<any>('/api/v1/library/apply', { plan_id: planId, async_mode: asyncMode }),
 
   libraryVerify: (libraryId: string) => postJson<any>('/api/v1/library/verify', { library_id: libraryId }),
 
-  libraryScrape: (libraryId: string, limit = 40) =>
-    postJson<any>('/api/v1/library/scrape', { library_id: libraryId, limit }),
+  libraryScrape: (libraryId: string, limit = 40, asyncMode = false) =>
+    postJson<any>('/api/v1/library/scrape', { library_id: libraryId, limit, async_mode: asyncMode }),
 
   libraryHealth: (libraryId = '') =>
     postJson<any>('/api/v1/library/health', { library_id: libraryId }),

@@ -9,6 +9,8 @@ import shutil
 import sqlite3
 import uuid
 
+from spatial_album.platform.db import open_sqlite
+
 from .model import Plan, utc_now_iso
 from .scan import prune_empty_dirs
 
@@ -99,11 +101,8 @@ def sync_db_paths(
     if not db_path or not Path(db_path).is_file() or (not path_map and not qset):
         return stats
     remap = _build_remap(path_map)
-    conn = sqlite3.connect(str(db_path), timeout=25)
+    conn = open_sqlite(db_path, timeout=25.0)
     try:
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA busy_timeout = 15000")
-        conn.row_factory = sqlite3.Row
         rows = conn.execute(
             "SELECT movie_id, folder_path, primary_video_path, nfo_path, poster_path, fanart_path, video_files_json FROM movies"
         ).fetchall()
@@ -193,6 +192,7 @@ def apply_plan(
     prune_under: str | Path | None = None,
     rescan_fn=None,
     scrape_fn=None,
+    progress_cb=None,
 ) -> dict:
     """按计划执行。每个动作独立成败，失败不影响其余动作。"""
     report: dict = {
@@ -222,7 +222,10 @@ def apply_plan(
 
     path_map: dict[str, str] = {}
     quarantined_srcs: set[str] = set()
-    for action in plan.actions:
+    total_actions = len(plan.actions)
+    for idx, action in enumerate(plan.actions, start=1):
+        if callable(progress_cb):
+            progress_cb(idx, total_actions, f"{action.op}: {Path(action.src).name}")
         if action.op in ("hold", "skip"):
             report["skipped"] += 1
             continue

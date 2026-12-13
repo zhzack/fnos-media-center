@@ -446,3 +446,84 @@ def test_hide_jav_and_watch_history_cleanup_on_card_quarantine(tmp_path: Path):
     assert conn.execute("SELECT COUNT(*) FROM watch_history WHERE movie_id=11").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM playlist_items WHERE movie_id=11").fetchone()[0] == 0
     conn.close()
+
+
+def test_open_sqlite_pragmas_and_security_middleware_and_async_apply(tmp_path: Path, monkeypatch):
+    """P1：验证统一 SQLite 工厂 PRAGMA、CORS/跨站写拦截、可选 API Token 与 library/apply 异步任务。"""
+    from fastapi.testclient import TestClient
+    from spatial_album.app import create_album_app
+    from spatial_album.platform.db import open_sqlite
+    from spatial_album.platform.security import is_origin_allowed
+    from spatial_album.store import AlbumStore
+
+    # 1. 统一 SQLite 连接工厂 PRAGMA
+    probe_db = tmp_path / "probe.db"
+    conn = open_sqlite(probe_db)
+    try:
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        assert str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
+        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] >= 15000
+    finally:
+        conn.close()
+
+    # 2. Origin 白名单判定
+    assert is_origin_allowed("http://192.168.68.146:8899")
+    assert is_origin_allowed("http://localhost:5173")
+    assert is_origin_allowed("http://100.88.1.2:8810")
+    assert not is_origin_allowed("https://evil.example.com")
+
+    # 3. 跨站写拦截 + 可选 Token + async_mode 走 TaskManager
+    app = create_album_app(AlbumStore(tmp_path / "data"))
+    client = TestClient(app)
+
+    # 恶意外部 Origin 发起 POST 应被 403 拦截
+    r_bad = client.post(
+        "/api/v1/library/quarantine/purge",
+        json={"purge_all": True},
+        headers={"Origin": "https://evil.example.com"},
+    )
+    assert r_bad.status_code == 403
+
+    # 合法局域网 Origin 正常放行
+    r_ok = client.post(
+        "/api/v1/library/quarantine/purge",
+        json={"rel_paths": []},
+        headers={"Origin": "http://192.168.68.146:8899"},
+    )
+    assert r_ok.status_code == 200
+
+    # 启用 SPATIAL_ALBUM_API_TOKEN 后，无令牌 401、带正确 Bearer 令牌 200
+    monkeypatch.setenv("SPATIAL_ALBUM_API_TOKEN", "secret-lan-token")
+    assert client.post("/api/v1/library/quarantine/purge", json={"rel_paths": []}).status_code == 401
+    assert (
+        client.post(
+            "/api/v1/library/quarantine/purge",
+            json={"rel_paths": []},
+            headers={"Authorization": "Bearer secret-lan-token"},
+        ).status_code
+        == 200
+    )
+    monkeypatch.delenv("SPATIAL_ALBUM_API_TOKEN", raising=False)
+
+    # 4. library/apply async_mode=True 提交 TaskManager 并可轮询至 done
+    lib_root = tmp_path / "cinema"
+    _touch(lib_root / "Inception.2010.mkv", 4096)
+    p_res = client.post("/api/v1/library/plan", json={"mode": "reconcile", "root": str(lib_root)})
+    assert p_res.status_code == 200
+    plan_id = p_res.json()["plan_id"]
+
+    a_res = client.post("/api/v1/library/apply", json={"plan_id": plan_id, "async_mode": True})
+    assert a_res.status_code == 200
+    body = a_res.json()
+    assert body["async"] is True
+    task_id = body["task"]["task_id"]
+
+    final_task = None
+    for _ in range(40):
+        tr = client.get(f"/api/v1/tasks/{task_id}")
+        assert tr.status_code == 200
+        final_task = tr.json()["task"]
+        if final_task["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert final_task is not None and final_task["status"] == "done"
