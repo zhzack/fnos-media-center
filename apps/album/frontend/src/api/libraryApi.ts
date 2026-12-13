@@ -22,4 +22,22 @@ export const libraryApi = {
 
   libraryScrape: (libraryId: string, limit = 40) =>
     postJson<any>('/api/v1/library/scrape', { library_id: libraryId, limit }),
+
+  libraryHealth: (libraryId = '') =>
+    postJson<any>('/api/v1/library/health', { library_id: libraryId }),
+
+  libraryBackup: () => postJson<any>('/api/v1/library/backup', {}),
+
+  libraryRollback: (planId: string) => postJson<any>('/api/v1/library/rollback', { plan_id: planId }),
+
+  libraryQuarantineList: () => apiRequest<any>('/api/v1/library/quarantine'),
+
+  libraryQuarantineRestore: (relPath: string, targetPath = '') =>
+    postJson<any>('/api/v1/library/quarantine/restore', { rel_path: relPath, target_path: targetPath }),
+
+  libraryQuarantinePurge: (relPaths: string[] = [], purgeAll = false) =>
+    postJson<any>('/api/v1/library/quarantine/purge', { rel_paths: relPaths, purge_all: purgeAll }),
+
+  libraryQuarantineCard: (movieId: number) =>
+    postJson<any>('/api/v1/library/quarantine-card', { movie_id: movieId }),
 };

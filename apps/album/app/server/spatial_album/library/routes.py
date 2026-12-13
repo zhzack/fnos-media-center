@@ -10,7 +10,19 @@ from fastapi import Body, FastAPI, HTTPException
 
 from .apply import apply_plan
 from .hooks import build_scrape_fn, build_search_fn, existing_series_index, jav_code_index
+from .maintenance import (
+    backup_database,
+    health_check_library,
+    list_backups,
+    list_quarantine,
+    list_recent_plans,
+    purge_quarantine,
+    quarantine_movie_card,
+    restore_quarantine,
+    rollback_plan,
+)
 from .model import Plan, load_config, plans_dir, save_config
+from .movie_planner import plan_media_reconcile
 from .planner import plan_inbox, plan_jav_reconcile
 from .scrape import scrape_missing
 from .verify import audit_library, repair_watch_paths, verify_library
@@ -64,6 +76,8 @@ def register_library_routes(app: FastAPI, store: Any, movie_store: Any) -> None:
             "config": cfg,
             "libraries": _libraries(movie_store),
             "quarantine_bytes": _dir_bytes(cfg.get("quarantine_dir")),
+            "backups": list_backups(cfg.get("backup_dir") or (data_dir / "library_backup")),
+            "recent_plans": list_recent_plans(cfg.get("backup_dir") or (data_dir / "library_backup")),
         }
 
     @app.put("/api/v1/library/config")
@@ -103,7 +117,14 @@ def register_library_routes(app: FastAPI, store: Any, movie_store: Any) -> None:
             root = _root_of(movie_store, library_id) or str(payload.get("root") or "")
             if not root:
                 raise HTTPException(status_code=400, detail="缺少 library_id 或 root")
-            plan = plan_jav_reconcile(root, library_id=library_id, cfg=cfg)
+            lib_cat = next(
+                (str(lib.get("category") or "").lower() for lib in libraries if str(lib.get("library_id")) == library_id),
+                "jav",
+            )
+            if lib_cat == "jav":
+                plan = plan_jav_reconcile(root, library_id=library_id, cfg=cfg)
+            else:
+                plan = plan_media_reconcile(root, library_id=library_id, category=lib_cat, cfg=cfg)
         _store_plan(data_dir, plan)
         return plan.to_dict()
 
@@ -153,6 +174,104 @@ def register_library_routes(app: FastAPI, store: Any, movie_store: Any) -> None:
         if not library_id:
             raise HTTPException(status_code=400, detail="缺少 library_id")
         return scrape_missing(movie_store, library_id, limit=int(payload.get("limit") or 40))
+
+    @app.post("/api/v1/library/health")
+    def library_health(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+        library_id = str((payload or {}).get("library_id") or "") or None
+        return health_check_library(getattr(movie_store, "db_path", None), library_id=library_id)
+
+    @app.post("/api/v1/library/backup")
+    def library_backup() -> dict[str, Any]:
+        cfg = load_config(data_dir)
+        bdir = cfg.get("backup_dir") or str(data_dir / "library_backup")
+        try:
+            item = backup_database(getattr(movie_store, "db_path", None), bdir)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"backup": item, "backups": list_backups(bdir)}
+
+    @app.post("/api/v1/library/rollback")
+    def library_rollback(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+        plan_id = str((payload or {}).get("plan_id") or "").strip()
+        if not plan_id:
+            raise HTTPException(status_code=400, detail="缺少 plan_id")
+        cfg = load_config(data_dir)
+        bdir = cfg.get("backup_dir") or str(data_dir / "library_backup")
+        qdir = cfg.get("quarantine_dir") or str(data_dir / "library_quarantine")
+        try:
+            res = rollback_plan(
+                plan_id,
+                backup_dir=bdir,
+                quarantine_dir=qdir,
+                db_path=getattr(movie_store, "db_path", None),
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return res
+
+    @app.get("/api/v1/library/quarantine")
+    def library_quarantine_list() -> dict[str, Any]:
+        cfg = load_config(data_dir)
+        qdir = cfg.get("quarantine_dir") or str(data_dir / "library_quarantine")
+        bdir = cfg.get("backup_dir") or str(data_dir / "library_backup")
+        return list_quarantine(qdir, backup_dir=bdir)
+
+    @app.post("/api/v1/library/quarantine/restore")
+    def library_quarantine_restore(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+        payload = payload or {}
+        rel_path = str(payload.get("rel_path") or "").strip()
+        if not rel_path:
+            raise HTTPException(status_code=400, detail="缺少 rel_path")
+        cfg = load_config(data_dir)
+        qdir = cfg.get("quarantine_dir") or str(data_dir / "library_quarantine")
+        bdir = cfg.get("backup_dir") or str(data_dir / "library_backup")
+        try:
+            res = restore_quarantine(
+                qdir,
+                rel_path,
+                backup_dir=bdir,
+                db_path=getattr(movie_store, "db_path", None),
+                target_path=str(payload.get("target_path") or "").strip(),
+            )
+        except (FileNotFoundError, FileExistsError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        try:
+            movie_store.rescan(None)
+        except Exception:  # noqa: BLE001
+            pass
+        return res
+
+    @app.post("/api/v1/library/quarantine/purge")
+    def library_quarantine_purge(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+        payload = payload or {}
+        cfg = load_config(data_dir)
+        qdir = cfg.get("quarantine_dir") or str(data_dir / "library_quarantine")
+        try:
+            return purge_quarantine(
+                qdir,
+                rel_paths=payload.get("rel_paths") or [],
+                purge_all=bool(payload.get("purge_all")),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/v1/library/quarantine-card")
+    def library_quarantine_card(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+        movie_id = int((payload or {}).get("movie_id") or 0)
+        if movie_id <= 0:
+            raise HTTPException(status_code=400, detail="缺少有效 movie_id")
+        cfg = load_config(data_dir)
+        qdir = cfg.get("quarantine_dir") or str(data_dir / "library_quarantine")
+        bdir = cfg.get("backup_dir") or str(data_dir / "library_backup")
+        try:
+            return quarantine_movie_card(
+                getattr(movie_store, "db_path", None),
+                movie_id,
+                quarantine_dir=qdir,
+                backup_dir=bdir,
+            )
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _dir_bytes(path: Any) -> int:

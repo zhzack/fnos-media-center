@@ -2,6 +2,8 @@
 import { computed, onMounted, ref } from 'vue';
 import { api } from '../../api/client';
 import { useToast } from '../../composables/useToast';
+import HubLibraryHealthCard from './HubLibraryHealthCard.vue';
+import HubLibrarySafetyCard from './HubLibrarySafetyCard.vue';
 
 const props = defineProps<{ hideJav?: boolean }>();
 
@@ -15,8 +17,21 @@ const plan = ref<any | null>(null);
 const applyReport = ref<any | null>(null);
 const verifyReport = ref<any | null>(null);
 const scrapeReport = ref<any | null>(null);
+const healthReport = ref<any | null>(null);
+const quarantineBytes = ref(0);
+const backups = ref<any[]>([]);
+const recentPlans = ref<any[]>([]);
 
-const cfg = ref<any>({ enabled: false, interval_seconds: 300, settle_seconds: 180, inboxes: [] });
+const cfg = ref<any>({
+  enabled: false,
+  interval_seconds: 300,
+  settle_seconds: 180,
+  inboxes: [],
+  default_jav_library_id: '',
+  default_movie_library_id: '',
+  default_series_library_id: '',
+  default_anime_library_id: '',
+});
 const inboxText = ref('');
 
 const visibleLibraries = computed(() =>
@@ -46,7 +61,10 @@ async function loadStatus() {
   try {
     const res = await api.libraryStatus();
     libraries.value = res.libraries || [];
-    cfg.value = res.config || cfg.value;
+    cfg.value = { ...cfg.value, ...(res.config || {}) };
+    quarantineBytes.value = Number(res.quarantine_bytes || 0);
+    backups.value = res.backups || [];
+    recentPlans.value = res.recent_plans || [];
     inboxText.value = (cfg.value.inboxes || [])
       .map((i: any) => `${i.path}|${i.library_id || ''}|${i.rule || 'auto'}`)
       .join('\n');
@@ -100,6 +118,7 @@ async function runApply() {
     showToast(`执行完成：移动 ${r.moved} · 改名 ${r.renamed} · 隔离 ${r.quarantined} · 失败 ${r.failed?.length || 0}`, 'ok');
     plan.value = null;
     audit.value = null;
+    await loadStatus();
   } catch (err: any) {
     showToast('执行失败: ' + err.message, 'error');
   } finally {
@@ -129,6 +148,22 @@ async function runScrape() {
     showToast(`补图完成：成功 ${scrapeReport.value.ok} · 失败 ${scrapeReport.value.failed?.length || 0}`, 'ok');
   } catch (err: any) {
     showToast('刮削失败: ' + err.message, 'error');
+  } finally {
+    busy.value = '';
+  }
+}
+
+async function runHealth(allLibraries = false) {
+  busy.value = 'health';
+  try {
+    healthReport.value = await api.libraryHealth(allLibraries ? '' : selected.value);
+    const r = healthReport.value;
+    showToast(
+      `体检完成：错配 NFO ${r.mismatched_nfo?.length || 0} · 重复组 ${r.duplicate_groups?.length || 0} · 缺海报 ${r.missing_poster_count || 0}`,
+      'ok',
+    );
+  } catch (err: any) {
+    showToast('体检失败: ' + err.message, 'error');
   } finally {
     busy.value = '';
   }
@@ -188,6 +223,8 @@ onMounted(loadStatus);
         <button class="primary btn-sm" :disabled="!!busy || !plan" @click="runApply">🚀 执行计划</button>
         <button class="btn-sm" :disabled="!!busy" @click="runVerify">✅ 校验一致性</button>
         <button class="btn-sm" :disabled="!!busy" @click="runScrape">🎨 补海报/NFO</button>
+        <button class="btn-sm" :disabled="!!busy" @click="runHealth(false)">🩺 本库体检</button>
+        <button class="btn-sm" :disabled="!!busy" @click="runHealth(true)">🩺 全库体检</button>
       </div>
       <div v-if="busy" class="meta">⏳ 正在执行：{{ busy }} …</div>
     </div>
@@ -266,11 +303,63 @@ onMounted(loadStatus);
       <pre v-if="scrapeReport.failed?.length" style="margin: 0; max-height: 160px; overflow: auto; font-size: 11px;">{{ scrapeReport.failed.map((f: any) => `${f.query}: ${f.reason}`).join('\n') }}</pre>
     </div>
 
+    <HubLibraryHealthCard
+      :report="healthReport"
+      :busy="busy"
+      @refresh="runHealth(false)"
+      @quarantined="loadStatus"
+    />
+
+    <HubLibrarySafetyCard
+      :quarantine-bytes="quarantineBytes"
+      :backups="backups"
+      :recent-plans="recentPlans"
+      @refresh="loadStatus"
+    />
+
     <div class="row-card" style="flex-direction: column; align-items: stretch; gap: 8px;">
       <strong style="font-size: 13px; color: var(--ui-text-strong);">📥 收件箱（自动整理）</strong>
       <div class="meta">
         每行一条：<code>目录|目标库ID|规则</code>，规则取 <code>auto</code>（番号/电影/剧集番剧）、<code>jav</code>、<code>movie</code>、<code>series</code> 或 <code>anime</code>。
         自动任务只移动"已静置"的文件，且只往库里追加，不改既有条目。
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px;">
+        <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px;">
+          默认电影库
+          <select v-model="cfg.default_movie_library_id">
+            <option value="">（自动按分类匹配）</option>
+            <option v-for="lib in visibleLibraries" :key="lib.library_id" :value="lib.library_id">
+              {{ lib.label }}（{{ lib.category }}）
+            </option>
+          </select>
+        </label>
+        <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px;">
+          默认剧集库
+          <select v-model="cfg.default_series_library_id">
+            <option value="">（自动按分类匹配）</option>
+            <option v-for="lib in visibleLibraries" :key="lib.library_id" :value="lib.library_id">
+              {{ lib.label }}（{{ lib.category }}）
+            </option>
+          </select>
+        </label>
+        <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px;">
+          默认番剧库
+          <select v-model="cfg.default_anime_library_id">
+            <option value="">（自动按分类匹配）</option>
+            <option v-for="lib in visibleLibraries" :key="lib.library_id" :value="lib.library_id">
+              {{ lib.label }}（{{ lib.category }}）
+            </option>
+          </select>
+        </label>
+        <label v-if="!props.hideJav" style="display: flex; flex-direction: column; gap: 4px; font-size: 12px;">
+          默认番号库
+          <select v-model="cfg.default_jav_library_id">
+            <option value="">（未指定）</option>
+            <option v-for="lib in visibleLibraries" :key="lib.library_id" :value="lib.library_id">
+              {{ lib.label }}（{{ lib.category }}）
+            </option>
+          </select>
+        </label>
       </div>
       <textarea
         v-model="inboxText"

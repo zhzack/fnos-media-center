@@ -15,6 +15,16 @@ if str(ALBUM_SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(ALBUM_SERVER_DIR))
 
 from spatial_album.library.apply import apply_plan, sync_db_paths  # noqa: E402
+from spatial_album.library.maintenance import (  # noqa: E402
+    backup_database,
+    health_check_library,
+    list_quarantine,
+    purge_quarantine,
+    quarantine_movie_card,
+    restore_quarantine,
+    rollback_plan,
+)
+from spatial_album.library.movie_planner import plan_media_reconcile  # noqa: E402
 from spatial_album.library.naming import parse_jav, video_target_name  # noqa: E402
 from spatial_album.library.planner import plan_inbox, plan_jav_reconcile  # noqa: E402
 from spatial_album.library.series_planner import normalize_show_key, parse_episode  # noqa: E402
@@ -247,3 +257,98 @@ def test_plan_inbox_new_anime_and_series_search_cache_and_apply(tmp_path: Path):
     assert scraped_folders == [anime_root / "葬送的芙莉莲 (2023)"]
     assert (anime_root / "葬送的芙莉莲 (2023)" / "Season 01" / "葬送的芙莉莲 - S01E01.mkv").is_file()
     assert (anime_root / "葬送的芙莉莲 (2023)" / "Season 01" / "葬送的芙莉莲 - S01E02.mkv").is_file()
+
+
+def test_plan_media_reconcile_handles_loose_movies_aria2_and_site_prefix(tmp_path: Path):
+    root = tmp_path / "movies"
+    _touch(root / "Inception.2010.1080p.mkv", 4096)
+    _touch(root / "Inception.2010.1080p.srt", 120)
+    _touch(root / "half.mkv", 4096)
+    _touch(root / "half.mkv.aria2", 32)
+    _touch(root / "Matrix (1999)" / "[4ksj.com]Matrix.1999.mkv", 4096)
+
+    plan = plan_media_reconcile(root, library_id="mov_cinema", category="movie")
+    by_src = {Path(a.src).name: a for a in plan.actions}
+    assert by_src["half.mkv"].op == "quarantine"
+    assert by_src["half.mkv.aria2"].op == "quarantine"
+    assert by_src["Inception.2010.1080p.mkv"].op == "move"
+    assert Path(by_src["Inception.2010.1080p.mkv"].dst) == root / "Inception (2010)" / "Inception.2010.1080p.mkv"
+    assert by_src["Inception.2010.1080p.srt"].op == "move"
+    assert by_src["[4ksj.com]Matrix.1999.mkv"].op == "rename"
+    assert Path(by_src["[4ksj.com]Matrix.1999.mkv"].dst).name == "Matrix.1999.mkv"
+
+    report = apply_plan(plan, backup_dir=tmp_path / "bak", quarantine_dir=tmp_path / "q", prune_under=root)
+    assert not report["failed"]
+    assert plan_media_reconcile(root, library_id="mov_cinema", category="movie").actions == []
+
+    # 按 plan_id 回滚应恢复原位
+    rb = rollback_plan(plan.plan_id, backup_dir=tmp_path / "bak", quarantine_dir=tmp_path / "q")
+    assert rb["reverted"] >= 4
+    assert (root / "Inception.2010.1080p.mkv").is_file()
+    assert (root / "Matrix (1999)" / "[4ksj.com]Matrix.1999.mkv").is_file()
+
+
+def test_health_check_backup_and_quarantine_card_restore_purge(tmp_path: Path):
+    db = tmp_path / "album_app.db"
+    lib_root = tmp_path / "cinema"
+    f1 = lib_root / "少数派报告"
+    f2 = lib_root / "异国日记_MKV"
+    f3 = lib_root / "异国日记_MP4"
+    _touch(f1 / "少数派报告.mkv", 2048)
+    _touch(f2 / "ep01.mkv", 3072)
+    _touch(f3 / "ep01.mp4", 2048)
+    _touch(f3 / "poster.jpg", 500)
+
+    conn = sqlite3.connect(db)
+    conn.executescript(
+        """
+        CREATE TABLE movie_libraries (library_id TEXT PRIMARY KEY, root_path TEXT, category TEXT);
+        CREATE TABLE movies (
+            movie_id INTEGER PRIMARY KEY, library_id TEXT, title TEXT, original_title TEXT, year TEXT,
+            folder_path TEXT, primary_video_path TEXT, poster_path TEXT, fanart_path TEXT, nfo_path TEXT,
+            file_size INTEGER, resolution_tier TEXT, video_files_json TEXT, category_override TEXT, updated_at TEXT
+        );
+        CREATE TABLE watch_history (movie_id INTEGER, video_path TEXT, position_sec REAL);
+        """
+    )
+    conn.execute("INSERT INTO movie_libraries VALUES ('mov_cinema', ?, 'movie')", (str(lib_root),))
+    conn.execute(
+        "INSERT INTO movies VALUES (1, 'mov_cinema', '围棋少年', '围棋少年', '', ?, ?, '', '', ?, 2048, '1080p', '[]', '', '')",
+        (str(f1), str(f1 / "少数派报告.mkv"), str(f1 / "movie.nfo")),
+    )
+    conn.execute(
+        "INSERT INTO movies VALUES (2, 'mov_cinema', '异国日记', 'Ikoku Nikki', '', ?, ?, '', '', '', 3072, '1080p', '[]', 'anime', '')",
+        (str(f2), str(f2 / "ep01.mkv")),
+    )
+    conn.execute(
+        "INSERT INTO movies VALUES (3, 'mov_cinema', '异国日记', 'Ikoku Nikki', '', ?, ?, ?, '', '', 2048, '1080p', '[]', 'anime', '')",
+        (str(f3), str(f3 / "ep01.mp4"), str(f3 / "poster.jpg")),
+    )
+    conn.commit()
+    conn.close()
+
+    # 1. WAL 热备份
+    bak = backup_database(db, tmp_path / "bak")
+    assert Path(bak["path"]).is_file() and bak["size"] > 0
+
+    # 2. 体检：检出 1 个错配 NFO + 1 组重复卡片 + 2 个缺海报
+    report = health_check_library(db, "mov_cinema")
+    assert len(report["mismatched_nfo"]) == 1
+    assert report["mismatched_nfo"][0]["movie_id"] == 1
+    assert len(report["duplicate_groups"]) == 1
+    assert report["duplicate_groups"][0]["count"] == 2
+    assert report["missing_poster_count"] == 2
+
+    # 3. 隔离重复卡片 → 隔离区列出 → 还原 → 再隔离并清空
+    qres = quarantine_movie_card(db, 2, quarantine_dir=tmp_path / "q", backup_dir=tmp_path / "bak")
+    assert not f2.exists() and Path(qres["to"]).is_dir()
+    qlist = list_quarantine(tmp_path / "q", backup_dir=tmp_path / "bak")
+    assert qlist["count"] == 1
+    assert qlist["items"][0]["original_path"] == str(f2)
+
+    rres = restore_quarantine(tmp_path / "q", qlist["items"][0]["rel_path"], backup_dir=tmp_path / "bak", db_path=db)
+    assert Path(rres["restored"]) == f2 and f2.is_dir()
+
+    _touch(tmp_path / "q" / "20261214" / "junk.txt", 128)
+    pres = purge_quarantine(tmp_path / "q", purge_all=True)
+    assert pres["deleted"] >= 1 and pres["freed_bytes"] >= 128
