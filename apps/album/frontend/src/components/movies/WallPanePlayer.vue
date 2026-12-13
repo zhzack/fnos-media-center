@@ -29,6 +29,7 @@ const curSec = ref(0);
 const durSec = ref(props.slot.durationSec || 0);
 const note = ref('');
 const resumeSec = ref(0);
+const remuxStartSec = ref(0);
 const liveFallback = ref(false);
 // One of a limited number of live-transcode permits; without one the pane waits
 // for the disk cache instead of spawning another ffmpeg.
@@ -52,6 +53,7 @@ const { hlsPlaylistUrl, hlsProgressNote, isHls, startHlsCache, resetHls, hlsStat
     // that was never started, and writing 0 there would wipe the position we
     // just loaded from history.
     if (curSec.value > 1) resumeSec.value = Math.max(0, curSec.value - 1);
+    remuxStartSec.value = 0;
   },
   onFailed: (msg) => {
     note.value = msg;
@@ -68,6 +70,8 @@ const waitingForCache = computed(
     !liveToken.value
 );
 
+const isLiveRemux = computed(() => needsTransform.value && !isHls.value && !waitingForCache.value);
+
 const src = computed(() => {
   if (!metaLoaded.value) return '';
   if (isHls.value) return hlsPlaylistUrl.value;
@@ -76,6 +80,7 @@ const src = computed(() => {
   if (needsTransform.value) {
     params.set('remux', '1');
     if (profile.value === 'transcode') params.set('transcode_video', '1');
+    if (remuxStartSec.value > 2) params.set('start', String(Math.floor(remuxStartSec.value)));
   }
   return `/api/v1/movies/${props.slot.movieId}/stream?${params.toString()}`;
 });
@@ -122,6 +127,11 @@ async function loadMeta() {
     // `initial-time` is only read once, on mount.
     resumeSec.value = resume;
     mediaInfo.value = res.mediainfo || null;
+    const miDur = Number(mediaInfo.value?.duration_sec || 0);
+    if (miDur > 0) durSec.value = miDur;
+    if (needsTransform.value && !isHls.value && resume > 2) {
+      remuxStartSec.value = Math.floor(resume);
+    }
     // Feed the real aspect ratio to the layout scorer: it decides whether panes
     // sit side by side or stack.
     const w = mediaInfo.value?.video?.width || mediaInfo.value?.width || 0;
@@ -147,7 +157,14 @@ function onPause(current: number, duration: number) {
 }
 
 function toggleQuality() {
+  resumeSec.value = curSec.value;
+  remuxStartSec.value = curSec.value > 2 ? Math.floor(curSec.value) : 0;
   quality.value = quality.value === 'smooth' ? 'auto' : 'smooth';
+}
+
+function onRemuxSeek(targetSec: number) {
+  remuxStartSec.value = Math.max(0, Math.floor(targetSec));
+  curSec.value = remuxStartSec.value;
 }
 
 let tokenTimer: ReturnType<typeof setInterval> | null = null;
@@ -205,7 +222,10 @@ onBeforeUnmount(() => {
       media-kind="movie"
       :media-id="slot.movieId"
       :episode-index="slot.epIdx"
-      :initial-time="resumeSec"
+      :initial-time="isLiveRemux ? 0 : resumeSec"
+      :remux-mode="isLiveRemux"
+      :remux-offset-sec="isLiveRemux ? remuxStartSec : 0"
+      :known-duration-sec="durSec"
       :poster="slot.poster || undefined"
       :autoplay="true"
       :keyboard-muted="!active"
@@ -216,6 +236,7 @@ onBeforeUnmount(() => {
       fullscreen-target-id="player-split-stage"
       @timeupdate="onTime"
       @pause="onPause"
+      @remux-seek="onRemuxSeek"
       @request-solo="toggleSolo(slot.id)"
     />
 
