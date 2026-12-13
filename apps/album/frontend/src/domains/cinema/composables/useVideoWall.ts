@@ -1,5 +1,6 @@
 import { computed, ref } from 'vue';
 import type { MovieItem } from '../../../types';
+import { useToast } from '../../../composables/useToast';
 
 /** One tile on the video wall. Snapshot fields are persisted so a reload can
  *  restore the grid without re-querying the catalog for every slot. */
@@ -19,6 +20,10 @@ export interface WallSlot {
 
 export const MAX_WALL_TILES = 4;
 const STORAGE_KEY = 'spatial_album_video_wall_v1';
+const SPLIT_KEY = 'spatial_album_video_wall_split_v1';
+/** How far a dragged divider may push a row/column, so no tile collapses. */
+const MIN_RATIO = 0.2;
+const MAX_RATIO = 0.8;
 
 function readStored(): WallSlot[] {
   try {
@@ -50,6 +55,43 @@ const notice = ref('');
 
 function persist() {
   writeStored(slots.value.map((s) => ({ ...s })));
+}
+
+function clampRatio(value: number): number {
+  if (!Number.isFinite(value)) return 0.5;
+  return Math.min(MAX_RATIO, Math.max(MIN_RATIO, value));
+}
+
+function readSplit(): { col: number; row: number } {
+  try {
+    const raw = localStorage.getItem(SPLIT_KEY);
+    if (!raw) return { col: 0.5, row: 0.5 };
+    const parsed = JSON.parse(raw) as { col?: number; row?: number };
+    return { col: clampRatio(Number(parsed.col ?? 0.5)), row: clampRatio(Number(parsed.row ?? 0.5)) };
+  } catch {
+    return { col: 0.5, row: 0.5 };
+  }
+}
+
+const initialSplit = readSplit();
+/** Column / row split of the 2×2 grid, driven by the draggable dividers. */
+const splitCol = ref(initialSplit.col);
+const splitRow = ref(initialSplit.row);
+
+function setSplit(axis: 'col' | 'row', ratio: number) {
+  const value = clampRatio(ratio);
+  if (axis === 'col') splitCol.value = value;
+  else splitRow.value = value;
+  try {
+    localStorage.setItem(SPLIT_KEY, JSON.stringify({ col: splitCol.value, row: splitRow.value }));
+  } catch {
+    /* the split still applies for this session */
+  }
+}
+
+function resetSplit() {
+  setSplit('col', 0.5);
+  setSplit('row', 0.5);
 }
 
 function nextId(): string {
@@ -119,6 +161,26 @@ function activate(id: string) {
   activeId.value = id;
 }
 
+/**
+ * Add a title from anywhere in the app (catalog card, detail page) and report
+ * the outcome inline: the caller stays on the catalog page, so a toast is the
+ * only feedback it can give.
+ */
+export function addMovieToWall(movie: MovieItem, epIdx = 0): boolean {
+  const before = slots.value.length;
+  const slot = addSlot(movie, epIdx);
+  const { showToast } = useToast();
+  if (!slot) {
+    showToast(notice.value || '加入多屏失败', 'warn');
+    return false;
+  }
+  showToast(
+    slots.value.length > before ? `已加入多屏播放：${slot.title}` : `这一集已在多屏里：${slot.title}`,
+    slots.value.length > before ? 'ok' : 'info'
+  );
+  return true;
+}
+
 /** Move a tile to another grid position (drag & drop on the wall). */
 function moveSlot(from: number, to: number) {
   const list = slots.value;
@@ -133,11 +195,11 @@ function moveSlot(from: number, to: number) {
 const canAdd = computed(() => slots.value.length < MAX_WALL_TILES);
 const tileCount = computed(() => slots.value.length);
 
-/** How many tiles may run a live transcode at once. The NAS has 4 cores and a
- *  live remux+transcode is ~1 core each; beyond this the whole wall stutters,
- *  so extra tiles wait for the disk cache instead. Direct-play and passthrough
- *  tiles are not limited (they are Range reads / stream copy). */
-export const MAX_LIVE_TRANSCODES = 2;
+/** How many tiles may run a live transcode at once. Each live remux+transcode
+ *  used ~1 core while software-encoded; VAAPI encoding dropped it to ~0.9 core
+ *  for the whole wall, so all four tiles can stream at once on the 4-core NAS.
+ *  Direct-play and passthrough tiles are never limited (Range reads / copy). */
+export const MAX_LIVE_TRANSCODES = 4;
 let liveTranscodes = 0;
 
 export function acquireLiveTranscode(): boolean {
@@ -161,6 +223,10 @@ export function useVideoWall() {
     notice,
     canAdd,
     tileCount,
+    splitCol,
+    splitRow,
+    setSplit,
+    resetSplit,
     addSlot,
     removeSlot,
     clearSlots,

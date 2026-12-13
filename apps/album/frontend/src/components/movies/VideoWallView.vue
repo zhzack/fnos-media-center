@@ -1,13 +1,34 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { movieApi } from '../../api/movieApi';
 import type { MovieItem } from '../../types';
 import VideoWallTile from './VideoWallTile.vue';
 import WallPicker from './WallPicker.vue';
+import WallSplitter from './WallSplitter.vue';
+import WallEpPicker from './WallEpPicker.vue';
+import WallFullscreenHud from './WallFullscreenHud.vue';
 import { MAX_WALL_TILES, useVideoWall } from '../../domains/cinema/composables/useVideoWall';
+import { useWallReorder } from '../../domains/cinema/composables/useWallReorder';
 
-const { slots, activeId, notice, canAdd, addSlot, removeSlot, clearSlots, activate, setEpisode, moveSlot } =
-  useVideoWall();
+const {
+  slots,
+  activeId,
+  notice,
+  canAdd,
+  addSlot,
+  removeSlot,
+  clearSlots,
+  activate,
+  setEpisode,
+  moveSlot,
+  splitCol,
+  splitRow,
+  setSplit,
+  resetSplit,
+} = useVideoWall();
+
+const wallRootRef = ref<HTMLElement | null>(null);
+const isWallFullscreen = ref(false);
 
 const pickerOpen = ref(false);
 const query = ref('');
@@ -16,53 +37,55 @@ const loading = ref(false);
 const recent = ref<MovieItem[]>([]);
 const epPickerFor = ref<string>('');
 
-/** Drag & drop reorder: the grid order is persisted, players are keyed by slot
- *  id so moving a tile never remounts (and never interrupts) its video. */
-const dragFrom = ref(-1);
-const dropTo = ref(-1);
+/** Drag & drop reorder: players are keyed by slot id, so moving a tile never
+ *  remounts (and never interrupts) its video. */
+const { dragFrom, dropTo, onDragStart, onDragOver, onDragLeave, onDrop, onDragEnd, nudgeSlot } =
+  useWallReorder({ count: () => slots.value.length, move: moveSlot });
 
-function onDragStart(ev: DragEvent, idx: number) {
-  dragFrom.value = idx;
-  if (ev.dataTransfer) {
-    ev.dataTransfer.effectAllowed = 'move';
-    ev.dataTransfer.setData('text/plain', String(idx));
+const gridClass = computed(() => `g${Math.max(1, Math.min(MAX_WALL_TILES, slots.value.length || 1))}`);
+
+/** The two dividers write straight into the grid template, so dragging one
+ *  resizes rows/columns without remounting (and interrupting) any player. */
+const gridStyle = computed<Record<string, string>>(() => ({
+  '--col-a': `${splitCol.value}fr`,
+  '--col-b': `${1 - splitCol.value}fr`,
+  '--row-a': `${splitRow.value}fr`,
+  '--row-b': `${1 - splitRow.value}fr`,
+}));
+
+async function toggleWallFullscreen() {
+  const el = wallRootRef.value;
+  const wallIsFull = document.fullscreenElement === el;
+  // Leave any existing fullscreen first: browsers refuse a second request and a
+  // tile may already be fullscreen (the wall then takes over from it).
+  if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
+  if (wallIsFull || !el) return;
+  try {
+    await el.requestFullscreen();
+  } catch {
+    /* browser refused: the wall stays in page layout */
   }
 }
 
-function onDragOver(idx: number) {
-  if (dragFrom.value < 0) return;
-  dropTo.value = idx;
+function onFullscreenChange() {
+  // A single tile can also go fullscreen; only the wall element counts here.
+  isWallFullscreen.value = document.fullscreenElement === wallRootRef.value;
 }
 
-function onDragLeave(idx: number) {
-  if (dropTo.value === idx) dropTo.value = -1;
+/** Digits switch which tile owns the keyboard (Space / arrows / F / M). */
+function onWallKey(ev: KeyboardEvent) {
+  const el = ev.target as HTMLElement | null;
+  if (el && ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return;
+  if (ev.key === 'Escape' && pickerOpen.value) {
+    pickerOpen.value = false;
+    return;
+  }
+  if (ev.key < '1' || ev.key > '4') return;
+  const slot = slots.value[Number(ev.key) - 1];
+  if (!slot) return;
+  ev.preventDefault();
+  activate(slot.id);
 }
-
-function onDrop(idx: number) {
-  if (dragFrom.value >= 0) moveSlot(dragFrom.value, idx);
-  dragFrom.value = -1;
-  dropTo.value = -1;
-}
-
-function onDragEnd() {
-  dragFrom.value = -1;
-  dropTo.value = -1;
-  lastDragEndAt = Date.now();
-}
-
-let lastDragEndAt = 0;
-
-/** Touch fallback: HTML5 drag never fires on touch screens, so a tap on the grip
- *  moves the tile one position forward. */
-function nudgeSlot(idx: number) {
-  if (Date.now() - lastDragEndAt < 250) return; // the click that follows a drag
-  // Mouse users drag; only touch pointers fall back to tap-to-move, so a stray
-  // click on the grip never reorders the wall by accident.
-  if (!window.matchMedia('(pointer: coarse)').matches) return;
-  if (slots.value.length > 1) moveSlot(idx, (idx + 1) % slots.value.length);
-}
-
-const gridClass = computed(() => `g${Math.max(1, Math.min(MAX_WALL_TILES, slots.value.length || 1))}`);
 
 async function loadRecent() {
   try {
@@ -131,18 +154,31 @@ const displayed = computed(() => (query.value.trim() ? results.value : recent.va
 onMounted(() => {
   // Warm the "recently watched" list so the picker opens instantly.
   void loadRecent();
+  document.addEventListener('fullscreenchange', onFullscreenChange);
+  window.addEventListener('keydown', onWallKey);
+});
+
+onBeforeUnmount(() => {
+  document.removeEventListener('fullscreenchange', onFullscreenChange);
+  window.removeEventListener('keydown', onWallKey);
 });
 </script>
 
 <template>
-  <section class="wall-view">
+  <section ref="wallRootRef" class="wall-view" :class="{ 'is-fs': isWallFullscreen }">
     <header class="wall-head">
       <div class="wall-head-main">
         <h2>多屏播放</h2>
-        <p>同屏最多 {{ MAX_WALL_TILES }} 路，各自独立进度、音量与画质；双击画面全屏，拖动左侧 ⠿ 调整位置</p>
+        <p>
+          同屏最多 {{ MAX_WALL_TILES }} 路；双击画面全屏该格，拖动格间分隔线调比例，⠿ 换位置，
+          数字键 1~{{ MAX_WALL_TILES }} 切焦点
+        </p>
       </div>
       <div class="wall-head-actions">
         <span class="wall-count">{{ slots.length }}/{{ MAX_WALL_TILES }}</span>
+        <button v-if="slots.length" type="button" class="wall-btn ghost" title="整墙全屏，Esc 退出" @click="toggleWallFullscreen">
+          ⛶ 全屏
+        </button>
         <button type="button" class="wall-btn" @click="openPicker">+ 添加影片</button>
         <button v-if="slots.length" type="button" class="wall-btn ghost" @click="clearSlots">清空</button>
       </div>
@@ -153,10 +189,10 @@ onMounted(() => {
     <div v-if="!slots.length" class="wall-empty">
       <p>还没有画面</p>
       <button type="button" class="wall-btn" @click="openPicker">选择要同时播放的影片</button>
-      <small>提示：需要转码的片会先在后端生成缓存，就绪后自动开播；已有缓存的片秒开。</small>
+      <small>也可以直接在影视墙的片卡上点「⊞」加入；需要转码的片会先在后端生成缓存，就绪后自动开播。</small>
     </div>
 
-    <div v-else class="wall-grid" :class="gridClass">
+    <div v-else class="wall-grid" :class="gridClass" :style="gridStyle">
       <div
         v-for="(slot, i) in slots"
         :key="slot.id"
@@ -191,19 +227,35 @@ onMounted(() => {
         >
           切集
         </button>
-        <div v-if="epPickerFor === slot.id" class="wall-ep-pop">
-          <button
-            v-for="(ep, idx) in slot.episodes"
-            :key="idx"
-            type="button"
-            :class="{ on: idx === slot.epIdx }"
-            @click="pickEpisode(slot.id, idx, ep)"
-          >
-            {{ ep.name || `第 ${idx + 1} 集` }}
-          </button>
-        </div>
+        <WallEpPicker
+          v-if="epPickerFor === slot.id"
+          :episodes="slot.episodes"
+          :current="slot.epIdx"
+          @pick="(idx, ep) => pickEpisode(slot.id, idx, ep)"
+        />
       </div>
+
+      <WallSplitter
+        v-if="slots.length >= 2"
+        axis="col"
+        :ratio="splitCol"
+        @drag="setSplit('col', $event)"
+        @reset="resetSplit"
+      />
+      <WallSplitter
+        v-if="slots.length >= 3"
+        axis="row"
+        :ratio="splitRow"
+        @drag="setSplit('row', $event)"
+        @reset="resetSplit"
+      />
     </div>
+
+    <WallFullscreenHud
+      v-if="isWallFullscreen"
+      @reset-split="resetSplit"
+      @exit="toggleWallFullscreen"
+    />
 
     <WallPicker
       v-if="pickerOpen"
@@ -221,14 +273,34 @@ onMounted(() => {
 
 <style scoped>
 .wall-view {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  /* The page container is content-sized, so a wall of videos must anchor its
-     height to the viewport or the grid collapses to per-video intrinsic sizes. */
-  height: calc(100dvh - var(--topbar-h, 56px) - 120px);
-  min-height: 380px;
-  padding: 16px 18px 18px;
+  gap: 10px;
+  /* Escape the page padding (16px 20px 88px) so the wall fills the viewport
+     instead of sitting inside a wide frame. */
+  height: calc(100dvh - var(--topbar-h, 56px) - 2px);
+  min-height: 320px;
+  margin: calc(-1 * var(--sp-4, 16px)) calc(-1 * var(--sp-5, 20px)) calc(-88px);
+  padding: 8px 10px 10px;
+}
+@media (max-width: 767px) {
+  .wall-view {
+    height: calc(100dvh - var(--topbar-h, 56px) - 56px);
+    margin: calc(-1 * var(--sp-4, 16px)) calc(-1 * var(--sp-4, 16px)) calc(-84px);
+  }
+}
+.wall-view.is-fs {
+  gap: 0;
+  height: 100dvh;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  background: #000;
+}
+.wall-view.is-fs .wall-head,
+.wall-view.is-fs .wall-notice {
+  display: none;
 }
 .wall-head {
   display: flex;
@@ -301,23 +373,31 @@ onMounted(() => {
   text-align: center;
 }
 .wall-grid {
+  position: relative;
   display: grid;
   flex: 1 1 0;
-  gap: 8px;
+  gap: 4px;
   min-height: 0;
+}
+.wall-view.is-fs .wall-grid {
+  gap: 2px;
+}
+.wall-view.is-fs :deep(.wall-tile) {
+  border: 0;
+  border-radius: 0;
 }
 .wall-grid.g1 {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
 }
 .wall-grid.g2 {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: var(--col-a) var(--col-b);
   grid-template-rows: minmax(0, 1fr);
 }
 .wall-grid.g3,
 .wall-grid.g4 {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-rows: repeat(2, minmax(0, 1fr));
+  grid-template-columns: var(--col-a) var(--col-b);
+  grid-template-rows: var(--row-a) var(--row-b);
 }
 .wall-grid.g3 .wall-cell:nth-child(3) {
   grid-column: span 2;
@@ -380,34 +460,17 @@ onMounted(() => {
   background: rgba(0, 0, 0, 0.55);
   border: 0;
   border-radius: 6px;
+  transition: opacity 0.18s;
 }
-.wall-ep-pop {
-  position: absolute;
-  top: 58px;
-  right: 8px;
-  z-index: 5;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  max-height: 200px;
-  padding: 6px;
-  overflow: auto;
-  background: #10151d;
-  border: 1px solid var(--v2-border, #1e2633);
-  border-radius: 8px;
-}
-.wall-ep-pop button {
-  padding: 4px 10px;
-  font-size: 11px;
-  color: #dbe3ee;
-  text-align: left;
-  cursor: pointer;
-  background: transparent;
-  border: 0;
-  border-radius: 5px;
-}
-.wall-ep-pop button:hover,
-.wall-ep-pop button.on {
-  background: rgba(124, 92, 255, 0.25);
+/* Pointer devices get the tile chrome on hover only; touch screens have no
+   hover, so the button stays visible there. */
+@media (hover: hover) {
+  .wall-ep-btn {
+    opacity: 0;
+  }
+  .wall-cell:hover .wall-ep-btn,
+  .wall-ep-btn:focus-visible {
+    opacity: 1;
+  }
 }
 </style>

@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import type { DownloadRaceItem, MovieDownloadItem, MovieItem, MovieLibrary } from '../../types';
 import { categoryLabel, withPosterBust } from './movieUtils';
+import { addMovieToWall } from '../../domains/cinema/composables/useVideoWall';
 
 const props = defineProps<{
   movies: MovieItem[];
@@ -485,6 +486,7 @@ function cardSubtitle(m: MovieItem): string {
               >
                 ➕
               </button>
+              <button class="card-mini-btn" title="加入多屏播放" @click="addMovieToWall(m)">⊞</button>
               <button
                 v-if="!hideJav && m.category === 'jav'"
                 class="card-mini-btn"
@@ -709,8 +711,7 @@ function cardSubtitle(m: MovieItem): string {
   line-height: 1;
 }
 
-.poster-card:hover .poster-play-fab,
-.poster-card:focus-within .poster-play-fab {
+.poster-card:hover .poster-play-fab, .poster-card:focus-within .poster-play-fab {
   opacity: 1;
   transform: translate(-50%, -50%) scale(1);
 }
@@ -865,8 +866,7 @@ function cardSubtitle(m: MovieItem): string {
   transition: opacity 0.14s ease, transform 0.14s ease;
 }
 
-.poster-card:hover .poster-hover-actions,
-.poster-card:focus-within .poster-hover-actions {
+.poster-card:hover .poster-hover-actions, .poster-card:focus-within .poster-hover-actions {
   opacity: 1;
   transform: translateY(0);
 }

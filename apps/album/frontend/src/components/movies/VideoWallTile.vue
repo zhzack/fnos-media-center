@@ -7,6 +7,9 @@ import WallTileBar from './WallTileBar.vue';
 import { useHlsCache } from '../../domains/cinema/composables/useHlsCache';
 import { chooseHlsProfile } from '../../domains/cinema/composables/useHlsPrewarm';
 import { useTileGesture } from '../../domains/cinema/composables/useTileGesture';
+import { useAutoHideChrome } from '../../domains/cinema/composables/useAutoHideChrome';
+import { useTileKeys } from '../../domains/cinema/composables/useTileKeys';
+import { useTileProgress } from '../../domains/cinema/composables/useTileProgress';
 import type { WallSlot } from '../../domains/cinema/composables/useVideoWall';
 import { acquireLiveTranscode, releaseLiveTranscode } from '../../domains/cinema/composables/useVideoWall';
 
@@ -91,7 +94,6 @@ const { nativeSrc, destroyHls } = useHlsAttachment({
   },
 });
 
-let saveTimer: ReturnType<typeof setInterval> | null = null;
 let tokenTimer: ReturnType<typeof setInterval> | null = null;
 
 async function loadMeta() {
@@ -171,36 +173,37 @@ function onActivate() {
   rootRef.value?.focus();
 }
 
-function onKey(ev: KeyboardEvent) {
-  const v = videoRef.value;
-  if (!v) return;
-  if (ev.key === ' ' || ev.key === 'Enter') {
-    ev.preventDefault();
-    togglePlay();
-  } else if (ev.key === 'ArrowLeft') {
-    ev.preventDefault();
-    v.currentTime = Math.max(0, v.currentTime - 5);
-  } else if (ev.key === 'ArrowRight') {
-    ev.preventDefault();
-    v.currentTime = Math.min((v.duration || 0) - 1, v.currentTime + 5);
-  } else if (ev.key === 'ArrowUp') {
-    ev.preventDefault();
-    setVolume(volume.value + 0.1);
-  } else if (ev.key === 'ArrowDown') {
-    ev.preventDefault();
-    setVolume(volume.value - 0.1);
-  } else if (ev.key.toLowerCase() === 'f') {
-    ev.preventDefault();
-    toggleFullscreen();
-  }
-}
+// Controls fade out while playing; any pointer or key activity brings them back.
+const { chromeVisible, bump } = useAutoHideChrome({
+  playing,
+  ready: computed(() => Boolean(src.value)),
+});
+
+// Shortcuts follow this tile only while it is the wall's active tile, so four
+// players never fight over the same key.
+useTileKeys({
+  active: computed(() => props.active),
+  videoRef,
+  togglePlay,
+  toggleFullscreen,
+  toggleMute,
+  setVolume,
+  volume,
+  bump,
+});
+
+const { maybeSave } = useTileProgress({
+  videoRef,
+  movieId: () => props.slot.movieId,
+  videoPath: () => props.slot.videoPath || mediaInfo.value?.path || '',
+});
 
 function onTimeUpdate() {
   const v = videoRef.value;
   if (!v) return;
   curSec.value = v.currentTime || 0;
   if (v.duration && Number.isFinite(v.duration)) durSec.value = v.duration;
-  if (v.currentTime - lastSaved > 15) void saveProgress();
+  maybeSave(v.currentTime);
 }
 
 function onLoadedMetadata() {
@@ -211,24 +214,6 @@ function onLoadedMetadata() {
   if (pendingSeek.value > 2) {
     v.currentTime = Math.min(pendingSeek.value, (v.duration || pendingSeek.value + 1) - 1);
     pendingSeek.value = 0;
-  }
-}
-
-let lastSaved = 0;
-async function saveProgress() {
-  const v = videoRef.value;
-  const path = props.slot.videoPath || mediaInfo.value?.path || '';
-  if (!v || !path) return;
-  lastSaved = v.currentTime || 0;
-  try {
-    await movieApi.saveWatchProgress(props.slot.movieId, {
-      video_path: path,
-      position_sec: Math.floor(v.currentTime || 0),
-      duration_sec: Math.floor(v.duration || durSec.value || 0),
-      completed: Boolean(v.duration && v.duration - v.currentTime < 10),
-    });
-  } catch {
-    /* progress is best-effort */
   }
 }
 
@@ -272,7 +257,6 @@ watch(
 
 onMounted(() => {
   void loadMeta();
-  saveTimer = setInterval(() => void saveProgress(), 30_000);
   // A waiting tile must retry the permit pool: another tile may release one
   // when its cache becomes ready.
   tokenTimer = setInterval(() => {
@@ -288,13 +272,11 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  if (saveTimer) clearInterval(saveTimer);
   if (tokenTimer) clearInterval(tokenTimer);
   if (liveToken.value) {
     releaseLiveTranscode();
     liveToken.value = false;
   }
-  void saveProgress();
   destroyHls();
 });
 </script>
@@ -303,13 +285,14 @@ onBeforeUnmount(() => {
   <div
     ref="rootRef"
     class="wall-tile"
-    :class="{ active, playing }"
+    :class="{ active, playing, 'chrome-hidden': !chromeVisible }"
     tabindex="0"
     role="group"
     :aria-label="`视频墙格：${slot.title}`"
     @click="onActivate"
+    @mousemove="bump"
+    @mouseenter="bump"
     @dblclick="onVideoDblClick"
-    @keydown="onKey"
   >
     <video
       ref="videoRef"
@@ -373,12 +356,21 @@ onBeforeUnmount(() => {
   overflow: hidden;
   background: #05080d;
   border: 1px solid var(--v2-border, #1e2633);
-  border-radius: 10px;
+  border-radius: 6px;
   outline: none;
 }
 .wall-tile.active {
   border-color: var(--domain-cinema, #7c5cff);
   box-shadow: 0 0 0 1px var(--domain-cinema, #7c5cff) inset;
+}
+/* Idle while playing: hide the chrome instead of dimming four control bars. */
+.wall-tile.chrome-hidden {
+  cursor: none;
+}
+.wall-tile.chrome-hidden .tile-top,
+.wall-tile.chrome-hidden .tile-bar {
+  opacity: 0;
+  pointer-events: none;
 }
 .wall-tile:focus-visible {
   border-color: #6aa9ff;
@@ -425,6 +417,7 @@ onBeforeUnmount(() => {
   font-size: 12px;
   color: #e5eaf2;
   background: linear-gradient(180deg, rgba(0, 0, 0, 0.72), transparent);
+  transition: opacity 0.22s ease;
 }
 .tile-title {
   overflow: hidden;
@@ -475,6 +468,7 @@ onBeforeUnmount(() => {
   align-items: center;
   padding: 4px 8px 6px;
   background: linear-gradient(0deg, rgba(0, 0, 0, 0.78), transparent);
+  transition: opacity 0.22s ease;
 }
 .tile-time {
   flex: none;
