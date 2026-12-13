@@ -49,7 +49,7 @@
 ## 3. 验证（改完必跑，别凭感觉）
 
 ```bash
-# 后端：259 passed 是装齐 torch+plyfile、前端产物已构建时的本机基线（2026-12-13 实测，含 HLS/硬解/多屏相关 20 条；零字节用例已按实现语义修正，无 xfail）
+# 后端：260 passed 是装齐 torch+plyfile、前端产物已构建时的本机基线（2026-12-13 实测，含 HLS/硬解/多屏相关 21 条；零字节用例已按实现语义修正，无 xfail）
 # 缺 torch 或没构建 UI 会显示为 skipped，先确认是不是环境问题再怀疑代码
 py -3.12 -m venv ../_venv-s3l          # 建在仓库外，避免污染工作区
 ../_venv-s3l/Scripts/pip install -e ".[imaging,ply,api,dev]" \
@@ -81,21 +81,21 @@ python scripts/deploy_studio3d.py --check
 
 | 状态 | 含义 |
 |---|---|
-| `skipped`（0～5 条） | 4 条需要 `torch`：高斯预览 2 条 + `test_rdna4_gemm_patch.py` 整模块 1 条（函数内/模块级 `importorskip`），运镜导出 1 条（`requires_render`，本机有 torch+plyfile 即可，**Mac 不再影响**——`SPATIAL_LAB_MAC_HOST=nonexistent.invalid` 实测仍是 259 passed）；还有 1 条 UI 服务用例，**没有前端构建产物时跳过**（先 `npm run build` 就会跑）。本机全齐时 **0 skipped** |
+| `skipped`（0～5 条） | 4 条需要 `torch`：高斯预览 2 条 + `test_rdna4_gemm_patch.py` 整模块 1 条（函数内/模块级 `importorskip`），运镜导出 1 条（`requires_render`，本机有 torch+plyfile 即可，**Mac 不再影响**——`SPATIAL_LAB_MAC_HOST=nonexistent.invalid` 实测仍是 260 passed）；还有 1 条 UI 服务用例，**没有前端构建产物时跳过**（先 `npm run build` 就会跑）。本机全齐时 **0 skipped** |
 | `xfailed` | 无。历史遗留的零字节用例（`test_magic_byte_mismatch_decoding_and_zero_byte_guard`）已按实现语义修正：0 字节文件由扫描守卫跳过、不入库；非空损坏文件入库后缩略图降级为占位 SVG（200）、view 返回 400。见 `docs/13` §3.1 |
 | `warnings`（1 条） | `starlette.testclient` 的 httpx 弃用提示，上游问题 |
 
-四种合法基线（取决于「有没有前端构建产物」×「有没有 torch+plyfile」）。下表按 259 的本机基线换算，
+四种合法基线（取决于「有没有前端构建产物」×「有没有 torch+plyfile」）。下表按 260 的本机基线换算，
 CI 具体数字以 `.github/workflows/ci.yml` 输出为准。
 
 | 构建产物 | torch+plyfile | 结果 |
 |---|---|---|
-| 有 | 有 | `259 passed`（本机全环境，实测） |
-| 有 | 无 | `255 passed / 4 skipped`（**CI 走这条**，CI 先构建再跑测试） |
-| 无 | 有 | `258 passed / 1 skipped` |
-| 无 | 无 | `254 passed / 5 skipped` |
+| 有 | 有 | `260 passed`（本机全环境，实测） |
+| 有 | 无 | `256 passed / 4 skipped`（**CI 走这条**，CI 先构建再跑测试） |
+| 无 | 有 | `259 passed / 1 skipped` |
+| 无 | 无 | `255 passed / 5 skipped` |
 
-`SPATIAL_LAB_MAC_HOST=nonexistent.invalid pytest -q` 实测仍是 259 passed——Mac 可达性已不是 skip 条件。
+`SPATIAL_LAB_MAC_HOST=nonexistent.invalid pytest -q` 实测仍是 260 passed——Mac 可达性已不是 skip 条件。
 
 CI 在 `.github/workflows/ci.yml`，三个作业：pytest（py3.11 + 3.12，含 schema 归属检查）、前端构建、文档链接与换行符。
 

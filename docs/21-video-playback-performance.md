@@ -205,6 +205,8 @@ HLS 缓存若硬件编码中途失败，也会清掉分片改用 libx264 重试�
   教训：任何「输入侧参数」拼接都要有断言钉住它出现在 `-i` 之前（`tests/test_hwaccel.py` 已加）。
 - `media_asset.*` 的日志现在与 `spatial_album.*` 共用同一个 `info.log` handler（`configure_logging` 同时装配两个
   命名空间），此前只靠 Python 兜底输出，**没有 logger 前缀**，上面的 0 字节警告混在访问日志里很难发现。
+- **子进程回收**：`_pump_ffmpeg_remux` 现在对**已自行退出**的 ffmpeg 也调用 `wait()`。此前只在 `poll() is None`
+  时才 wait，客户端断开一次就留一个 `<defunct>`（实测 4 路测试后残留 4 个），长期会耗光 pid 表。
 - 开关：`SPATIAL_ALBUM_HWACCEL=auto|vaapi|qsv|off`、`SPATIAL_ALBUM_HWACCEL_DEVICE=...`。
 - **线上已生效**：8810 以 `root` 运行（`ps -eo user -p <pid>` 可证），对 `root:render` 的
   `/dev/dri/renderD128` 有读写权限，HLS 构建与实时转码命令都含 `-vaapi_device ... -hwaccel ... -i ... -c:v h264_vaapi`

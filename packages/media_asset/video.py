@@ -282,6 +282,12 @@ def _pump_ffmpeg_remux(cmd: list[str]) -> tuple[int, str]:
                 proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 proc.kill()
+        # Always reap: a child that already exited on its own (or was killed above)
+        # stays a zombie until waited on, and every client disconnect leaks one.
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            logger.warning("ffmpeg pid=%s did not exit after kill", proc.pid)
         if sent_bytes == 0 and proc.stderr is not None:
             try:
                 err_txt = proc.stderr.read().decode("utf-8", errors="replace").strip()

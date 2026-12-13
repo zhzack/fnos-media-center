@@ -161,3 +161,41 @@ def test_spatial_album_thumbs_facade_compatibility() -> None:
     assert thumbs.probe_video_summary is media_asset.probe_video_summary
     assert thumbs.iter_live_remux_mp4 is media_asset.iter_live_remux_mp4
     assert thumbs.VIDEO_EXTS is media_asset.VIDEO_EXTS
+
+
+def test_pump_reaps_already_exited_ffmpeg(monkeypatch) -> None:
+    """A child that exited on its own must still be waited on, or it stays a zombie.
+
+    Every client disconnect on the realtime remux leaked one defunct ffmpeg; over
+    time that eats the NAS pid table.
+    """
+    import io
+
+    class FakeProc:
+        pid = 1
+        returncode = 0
+
+        def __init__(self) -> None:
+            self.stdout = io.BytesIO(b"")
+            self.stderr = io.BytesIO(b"Option hwaccel cannot be applied to output url")
+            self.waited = 0
+
+        def poll(self):  # noqa: ANN201 - test stub
+            return 0  # already finished by itself
+
+        def wait(self, timeout=None):  # noqa: ANN001, ANN201 - test stub
+            self.waited += 1
+            return self.returncode
+
+        def terminate(self) -> None:
+            raise AssertionError("must not terminate an exited child")
+
+        def kill(self) -> None:
+            raise AssertionError("must not kill an exited child")
+
+    proc = FakeProc()
+    monkeypatch.setattr(ma_video.subprocess, "Popen", lambda cmd, **kw: proc)
+    assert list(ma_video._pump_ffmpeg_remux(["ffmpeg"])) == []
+    assert proc.waited >= 1
+    assert "hwaccel" in proc.stderr.getvalue().decode()  # stderr still readable
+
