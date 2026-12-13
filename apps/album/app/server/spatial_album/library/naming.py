@@ -16,8 +16,12 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-# 发布组 / 站点前缀：`hhd800.com@`、`www.abc.com@`、`abc@`
+# 发布组 / 站点前缀：`hhd800.com@`、`www.abc.com@`、`abc@`、`18bt.net_`、`javbt.net_`
 _PREFIX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*@\s*")
+_DOMAIN_SEP_PREFIX_RE = re.compile(
+    r"^(?:www\.)?[A-Za-z0-9][A-Za-z0-9-]*\.(?:com|net|org|cc|cn|tv|me|io|xyz|top|vip|info|la|to|gg|su|pw)[_\-\s]+",
+    re.IGNORECASE,
+)
 # 方括号 / 中文书名号包裹的站点标记：[ThZu.Cc]、【高清影视之家发布 ...】
 _BRACKET_RE = re.compile(r"^\s*(?:\[[^\]]{1,40}\]|【[^】]{1,60}】)\s*")
 _SPACES_RE = re.compile(r"[\s_]+")
@@ -40,6 +44,7 @@ def strip_release_prefix(name: str) -> str:
     for _ in range(3):
         before = out
         out = _PREFIX_RE.sub("", out)
+        out = _DOMAIN_SEP_PREFIX_RE.sub("", out)
         out = _BRACKET_RE.sub("", out)
         if out == before:
             break

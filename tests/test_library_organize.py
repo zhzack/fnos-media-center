@@ -23,6 +23,8 @@ from spatial_album.library.stability import unstable_reason  # noqa: E402
 
 def test_parse_jav_strips_release_prefix_and_tags():
     assert parse_jav("hhd800.com@MIDA-175.mp4") == ("MIDA", "MIDA-175", "")
+    assert parse_jav("18bt.net_JUQ-589C.mp4") == ("JUQ", "JUQ-589", "")
+    assert parse_jav("javbt.net_SONE-760C.mp4") == ("SONE", "SONE-760", "")
     assert parse_jav("MIDA 137ch")[1] == "MIDA-137"
     assert parse_jav("SNOS 197 60FPS FHD CH")[1:] == ("SNOS-197", "60FPS FHD CH")
     assert parse_jav("OFJE-590-A")[1:] == ("OFJE-590", "A")
@@ -130,7 +132,6 @@ def test_sync_db_paths_moves_rows_and_watch_history(tmp_path: Path):
     conn.close()
 
     path_map = {
-        "/lib/MIDA-175": "/lib/MIDA/MIDA-175",
         "/lib/MIDA-175/hhd800.com@MIDA-175.mp4": "/lib/MIDA/MIDA-175/MIDA-175.mp4",
     }
     stats = sync_db_paths(db, path_map)

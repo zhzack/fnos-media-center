@@ -80,8 +80,17 @@ def sync_db_paths(db_path: str | Path | None, path_map: dict[str, str]) -> dict[
         ).fetchall()
         changes = []
         for row in rows:
-            new_folder = remap(row["folder_path"] or "")
-            new_primary = remap(row["primary_video_path"] or "")
+            old_folder = row["folder_path"] or ""
+            old_primary = row["primary_video_path"] or ""
+            new_folder = remap(old_folder)
+            new_primary = remap(old_primary)
+            # 当单文件被搬迁到新片夹（如散片归位到 <片商>/<番号>/）而 path_map 只含文件级映射时，
+            # 若原 folder_path 就是原视频本身或其父目录，须一并同步为新视频的父目录，避免留下失效 folder_path。
+            if new_primary and new_primary != old_primary and new_folder == old_folder:
+                old_dir = old_primary.rsplit("/", 1)[0] if "/" in old_primary else os.path.dirname(old_primary)
+                new_dir = new_primary.rsplit("/", 1)[0] if "/" in new_primary else os.path.dirname(new_primary)
+                if new_dir and old_folder in (old_primary, old_dir):
+                    new_folder = new_dir
             new_nfo = remap(row["nfo_path"] or "")
             new_poster = remap(row["poster_path"] or "")
             new_fanart = remap(row["fanart_path"] or "")
