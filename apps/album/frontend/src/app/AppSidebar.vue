@@ -89,6 +89,25 @@ function artifactTotal(): number {
     <button
       type="button"
       class="v2-nav-item"
+      :class="{ active: props.activeTab === 'wall' }"
+      style="--nav-tone: var(--domain-cinema)"
+      title="多屏播放"
+      @click="emit('navigate', 'wall')"
+    >
+      <span class="v2-ico">
+        <svg viewBox="0 0 24 24">
+          <rect x="3" y="4" width="8" height="7" rx="1.6" />
+          <rect x="13" y="4" width="8" height="7" rx="1.6" />
+          <rect x="3" y="13" width="8" height="7" rx="1.6" />
+          <rect x="13" y="13" width="8" height="7" rx="1.6" />
+        </svg>
+      </span>
+      <span class="v2-lbl">多屏播放</span>
+    </button>
+
+    <button
+      type="button"
+      class="v2-nav-item"
       :class="{ active: props.activeTab === 'hub' }"
       style="--nav-tone: var(--domain-acquire)"
       title="搜片与追番"

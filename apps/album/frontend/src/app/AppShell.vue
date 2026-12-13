@@ -130,6 +130,10 @@ onMounted(() => {
         <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5" /><path d="M3 9h18M8 5v4M16 5v4" /></svg>
         <span>影视</span>
       </button>
+      <button type="button" :class="{ active: activeTab === 'wall' }" @click="navigateTab('wall')">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="8" height="7" rx="1.4" /><rect x="13" y="4" width="8" height="7" rx="1.4" /><rect x="3" y="13" width="8" height="7" rx="1.4" /><rect x="13" y="13" width="8" height="7" rx="1.4" /></svg>
+        <span>多屏</span>
+      </button>
       <button type="button" :class="{ active: activeTab === 'hub' }" @click="navigateTab('hub')">
         <svg viewBox="0 0 24 24"><path d="M12 4v10M8 11l4 4 4-4" /><path d="M4 18h16" /></svg>
         <span>搜片</span>
@@ -208,7 +212,7 @@ onMounted(() => {
     height: 56px;
     z-index: var(--ui-z-header);
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, 1fr);
     background: var(--bg-surface);
     border-top: 1px solid var(--border-subtle);
   }
