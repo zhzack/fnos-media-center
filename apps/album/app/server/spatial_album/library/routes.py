@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import Body, FastAPI, HTTPException
 
 from .apply import apply_plan
-from .hooks import build_scrape_fn, build_search_fn, jav_code_index
+from .hooks import build_scrape_fn, build_search_fn, existing_series_index, jav_code_index
 from .model import Plan, load_config, plans_dir, save_config
 from .planner import plan_inbox, plan_jav_reconcile
 from .scrape import scrape_missing
@@ -46,10 +46,10 @@ def _load_plan(data_dir: Path, plan_id: str) -> Plan:
 
 
 def _make_rescan(plan: Plan, movie_store: Any):
-    """inbox 可能同时往 JAV 库与电影库追加卡片，重扫范围要覆盖所有目标库。"""
+    """inbox 可能同时往 JAV/电影/剧集/番剧库追加卡片，重扫范围要覆盖所有目标库。"""
     if plan.mode != "inbox":
         return lambda lib: movie_store.rescan(lib)
-    if any(a.op == "ingest" for a in plan.actions):
+    if any(a.op == "ingest" or a.series for a in plan.actions):
         return lambda lib: movie_store.rescan(None)
     return lambda lib: movie_store.rescan(lib)
 
@@ -94,6 +94,7 @@ def register_library_routes(app: FastAPI, store: Any, movie_store: Any) -> None:
                 library_roots=roots,
                 libraries=libraries,
                 code_index=jav_code_index(movie_store),
+                series_index=existing_series_index(movie_store),
                 search_fn=build_search_fn(store),
             )
             plan.library_id = str(payload.get("library_id") or cfg.get("default_jav_library_id") or "")

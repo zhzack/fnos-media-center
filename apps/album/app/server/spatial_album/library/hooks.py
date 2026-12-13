@@ -12,6 +12,7 @@ import sqlite3
 from typing import Any
 
 from .naming import parse_jav
+from .series_planner import normalize_show_key
 
 logger = logging.getLogger("spatial_album.library.hooks")
 
@@ -53,6 +54,42 @@ def jav_code_index(movie_store: Any) -> dict[str, str]:
     return out
 
 
+def existing_series_index(movie_store: Any) -> dict[str, Path]:
+    """`标准化剧名 → 剧集根目录`：供收件箱离线匹配库内已有剧集/番剧，免 TMDB 即可追加新集。"""
+    db_path = getattr(movie_store, "db_path", None)
+    if not db_path or not Path(str(db_path)).is_file():
+        return {}
+    try:
+        series_libs = {
+            str(lib.get("library_id"))
+            for lib in movie_store.list_libraries()
+            if str(lib.get("category") or "").lower() in ("series", "anime")
+        }
+    except Exception:  # noqa: BLE001
+        return {}
+    out: dict[str, Path] = {}
+    conn = sqlite3.connect(str(db_path), timeout=15)
+    try:
+        conn.row_factory = sqlite3.Row
+        for row in conn.execute(
+            "SELECT library_id, category_override, title, original_title, folder_path FROM movies"
+        ):
+            lib_id = str(row["library_id"] or "")
+            cat_ov = str(row["category_override"] or "").lower()
+            if lib_id not in series_libs and cat_ov not in ("series", "anime"):
+                continue
+            folder = Path(str(row["folder_path"] or ""))
+            if not folder.is_dir():
+                continue
+            for raw_name in (row["title"], row["original_title"], folder.name):
+                key = normalize_show_key(str(raw_name or ""))
+                if key:
+                    out.setdefault(key, folder)
+    finally:
+        conn.close()
+    return out
+
+
 def build_search_fn(store: Any):
     """电影识别：复用影视墙的候选搜索与打分（TMDB 为主，多源兜底）。"""
     try:
@@ -67,12 +104,12 @@ def build_search_fn(store: Any):
     except Exception:  # noqa: BLE001
         cfg = None
 
-    def search(title: str, year: str) -> list[dict[str, Any]]:
+    def search(title: str, year: str, media_hint: str = "movie") -> list[dict[str, Any]]:
         return search_network_candidates(
             title,
             year,
             source="auto",
-            media_hint="movie",
+            media_hint=media_hint,
             year_hint=year,
             config=cfg,
         )

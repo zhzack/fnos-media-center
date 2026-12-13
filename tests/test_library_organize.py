@@ -16,7 +16,8 @@ if str(ALBUM_SERVER_DIR) not in sys.path:
 
 from spatial_album.library.apply import apply_plan, sync_db_paths  # noqa: E402
 from spatial_album.library.naming import parse_jav, video_target_name  # noqa: E402
-from spatial_album.library.planner import plan_jav_reconcile  # noqa: E402
+from spatial_album.library.planner import plan_inbox, plan_jav_reconcile  # noqa: E402
+from spatial_album.library.series_planner import normalize_show_key, parse_episode  # noqa: E402
 from spatial_album.library.stability import unstable_reason  # noqa: E402
 
 
@@ -143,3 +144,105 @@ def test_sync_db_paths_moves_rows_and_watch_history(tmp_path: Path):
     assert primary == "/lib/MIDA/MIDA-175/MIDA-175.mp4"
     assert json.loads(videos)[0]["name"] == "MIDA-175.mp4"
     assert watch == ("/lib/MIDA/MIDA-175/MIDA-175.mp4", 170)
+
+
+def test_parse_episode_handles_tv_anime_and_ignores_movies():
+    assert parse_episode("Stranger.Things.S02E05.1080p.WEB-DL") == ("Stranger Things", "", 2, 5, False)
+    assert parse_episode("[Nekomoe kissaten] Ikoku Nikki - 07 [1080p]") == ("Ikoku Nikki", "", 1, 7, True)
+    assert parse_episode("[Nekomoe][Ikoku Nikki][12][1080p][JPSC]") == ("Ikoku Nikki", "", 1, 12, True)
+    assert parse_episode("漫长的季节 第03集 4K") == ("漫长的季节", "", 1, 3, False)
+    assert parse_episode("EP04", "Yama no Susume Second Season") == ("Yama no Susume", "", 2, 4, False)
+    assert parse_episode("Blade.Runner.2049.2017.1080p.BluRay") is None
+    assert parse_episode("Oppenheimer.2023.2160p") is None
+
+
+def test_plan_inbox_series_offline_existing_and_conflict_guard(tmp_path: Path):
+    inbox = tmp_path / "inbox"
+    series_root = tmp_path / "series"
+    existing_show = series_root / "怪奇物语 (2016)"
+    _touch(existing_show / "Season 01" / "怪奇物语 - S01E01.mkv", 4096)
+    _touch(inbox / "Stranger.Things.S01E01.1080p.mkv", 4096)
+    _touch(inbox / "Stranger.Things.S01E02.1080p.mkv", 4096)
+
+    cfg = {
+        "settle_seconds": 0,
+        "min_video_bytes": 100,
+        "check_open_files": False,
+        "inboxes": [{"path": str(inbox), "rule": "auto"}],
+    }
+    series_index = {
+        normalize_show_key("怪奇物语"): existing_show,
+        normalize_show_key("Stranger Things"): existing_show,
+    }
+    plan = plan_inbox(
+        cfg,
+        library_roots={"mov_series": str(series_root)},
+        libraries=[{"library_id": "mov_series", "root_path": str(series_root), "category": "series"}],
+        series_index=series_index,
+        search_fn=None,
+    )
+    ops = {Path(a.src).name: a for a in plan.actions}
+    assert ops["Stranger.Things.S01E01.1080p.mkv"].op == "hold"
+    assert "已存在" in ops["Stranger.Things.S01E01.1080p.mkv"].reason
+    e02 = ops["Stranger.Things.S01E02.1080p.mkv"]
+    assert e02.op == "move"
+    assert Path(e02.dst) == existing_show / "Season 01" / "怪奇物语 - S01E02.mkv"
+
+
+def test_plan_inbox_new_anime_and_series_search_cache_and_apply(tmp_path: Path):
+    inbox = tmp_path / "inbox"
+    series_root = tmp_path / "series"
+    anime_root = tmp_path / "anime"
+    _touch(inbox / "pack" / "[LoliHouse] Frieren - 01 [1080p].mkv", 4096)
+    _touch(inbox / "pack" / "[LoliHouse] Frieren - 02 [1080p].mkv", 4096)
+    _touch(inbox / "UnknownShow.S01E01.mkv", 4096)
+
+    calls: list[tuple[str, str, str]] = []
+
+    def fake_search(title: str, year: str, media_hint: str = "movie"):
+        calls.append((title, year, media_hint))
+        if "frieren" in title.lower():
+            return [{"title": "葬送的芙莉莲", "year": "2023", "match_score": 92, "source": "tmdb"}]
+        return [{"title": "LowMatch", "year": "2020", "match_score": 45, "source": "tmdb"}]
+
+    cfg = {
+        "settle_seconds": 0,
+        "min_video_bytes": 100,
+        "check_open_files": False,
+        "inboxes": [{"path": str(inbox), "rule": "auto"}],
+    }
+    plan = plan_inbox(
+        cfg,
+        library_roots={"mov_series": str(series_root), "mov_anime": str(anime_root)},
+        libraries=[
+            {"library_id": "mov_series", "root_path": str(series_root), "category": "series"},
+            {"library_id": "mov_anime", "root_path": str(anime_root), "category": "anime"},
+        ],
+        search_fn=fake_search,
+    )
+    # 同一部番剧 2 集只触发 1 次搜索（含 media_hint="tv"）
+    assert len([c for c in calls if "frieren" in c[0].lower()]) == 1
+    assert calls[0][2] == "tv"
+
+    by_name = {Path(a.src).name: a for a in plan.actions}
+    assert by_name["UnknownShow.S01E01.mkv"].op == "hold"
+    e1 = by_name["[LoliHouse] Frieren - 01 [1080p].mkv"]
+    e2 = by_name["[LoliHouse] Frieren - 02 [1080p].mkv"]
+    assert e1.op == "ingest" and e2.op == "ingest"
+    assert Path(e1.dst) == anime_root / "葬送的芙莉莲 (2023)" / "Season 01" / "葬送的芙莉莲 - S01E01.mkv"
+    assert Path(e2.dst) == anime_root / "葬送的芙莉莲 (2023)" / "Season 01" / "葬送的芙莉莲 - S01E02.mkv"
+
+    scraped_folders: list[Path] = []
+
+    def fake_scrape(folder: Path, video: Path, cand: dict, prev: str = ""):
+        scraped_folders.append(folder)
+        (folder / "tvshow.nfo").write_text("<tvshow/>", encoding="utf-8")
+        return {"title": cand["title"]}
+
+    report = apply_plan(plan, backup_dir=tmp_path / "bak", scrape_fn=fake_scrape)
+    assert not report["failed"]
+    assert report["ingested"] == 2
+    # 两集共享同一个 show_dir，只在首集写一次 tvshow.nfo
+    assert scraped_folders == [anime_root / "葬送的芙莉莲 (2023)"]
+    assert (anime_root / "葬送的芙莉莲 (2023)" / "Season 01" / "葬送的芙莉莲 - S01E01.mkv").is_file()
+    assert (anime_root / "葬送的芙莉莲 (2023)" / "Season 01" / "葬送的芙莉莲 - S01E02.mkv").is_file()

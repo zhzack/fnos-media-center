@@ -19,6 +19,7 @@ from typing import Any, Iterable
 from .model import Action, AD_KEYWORDS, DEFAULT_SETTLE_SECONDS, Plan, VIDEO_EXTS, utc_now_iso
 from .naming import dirs_for_code, guess_movie_title, parse_jav, strip_release_prefix, video_target_name
 from .scan import FileRec, collect, is_ad_like, is_junk
+from .series_planner import plan_series_ingest
 from .stability import busy_paths, unstable_reason
 
 
@@ -400,29 +401,42 @@ def plan_inbox(
     library_roots: dict[str, str] | None = None,
     libraries: list[dict[str, Any]] | None = None,
     code_index: dict[str, str] | None = None,
+    series_index: dict[str, Path] | None = None,
     search_fn: Any = None,
 ) -> Plan:
     """把 inbox 里已稳定的新文件追加到目标库；未稳定的只记录 hold，不动。
 
     - 番号（JAV）：解析即定位，<片商>/<番号>/，离线确定性高 → 全自动。
+    - 剧集/番剧：优先离线匹配库内已有剧集目录追加新集；新剧需识别 >= 72 分后落盘至 `剧名 (年份)/Season XX/`，否则 hold。
     - 电影：靠识别（`search_fn`）拿片名+年份，高置信才搬，否则留在原地并列入「待定」。
-    - 剧集/番剧：多集归并语义未定 → 一律 hold，不猜。
     """
     plan = _new_plan("inbox")
     settle_raw = cfg.get("settle_seconds")
     settle = DEFAULT_SETTLE_SECONDS if settle_raw is None else int(settle_raw)
     min_bytes = int(cfg.get("min_video_bytes") or 20 * 1024 * 1024)
     roots = library_roots or {}
-    libs = {str(lib.get("library_id")): lib for lib in (libraries or [])}
+    lib_list = list(libraries or [])
     codes = {str(k).upper(): str(v) for k, v in (code_index or {}).items() if k and v}
+    shows = {str(k): Path(v) for k, v in (series_index or {}).items() if k and v}
     seen_targets: set[str] = set()
+    series_search_cache: dict[tuple[str, str], list[dict[str, Any]]] = {}
 
     def _root_of(lib_id: str) -> Path | None:
         raw = roots.get(lib_id)
         return Path(raw) if raw else None
 
+    def _first_by_cat(cat: str) -> Path | None:
+        for lib in lib_list:
+            if str(lib.get("category") or "").lower() == cat:
+                p = _root_of(str(lib.get("library_id") or "")) or (Path(str(lib.get("root_path"))) if lib.get("root_path") else None)
+                if p:
+                    return p
+        return None
+
     default_jav_root = _root_of(str(cfg.get("default_jav_library_id") or ""))
     default_movie_root = _root_of(str(cfg.get("default_movie_library_id") or ""))
+    default_series_root = _root_of(str(cfg.get("default_series_library_id") or "")) or _first_by_cat("series")
+    default_anime_root = _root_of(str(cfg.get("default_anime_library_id") or "")) or _first_by_cat("anime")
 
     for inbox in cfg.get("inboxes") or []:
         if not isinstance(inbox, dict):
@@ -438,6 +452,8 @@ def plan_inbox(
         inbox_lib = str(inbox.get("library_id") or "")
         jav_root = _root_of(inbox_lib) if inbox_lib else default_jav_root
         movie_root = _root_of(inbox_lib) if inbox_lib else default_movie_root
+        series_root = _root_of(inbox_lib) if inbox_lib else default_series_root
+        anime_root = _root_of(inbox_lib) if inbox_lib else default_anime_root
         busy = busy_paths(base) if cfg.get("check_open_files") else set()
         for rec in collect(base):
             if not rec.is_video:
@@ -482,6 +498,19 @@ def plan_inbox(
                     Action(op="move", src=str(rec.path), dst=str(dst), reason="新番号入库", code=f"{series}/{code}", size=rec.size)
                 )
                 codes[code.upper()] = inbox_lib or str(cfg.get("default_jav_library_id") or "")
+                continue
+            if rule in ("auto", "series", "anime") and plan_series_ingest(
+                plan,
+                rec,
+                inbox_base=base,
+                series_root=series_root,
+                anime_root=anime_root,
+                series_index=shows,
+                search_fn=search_fn,
+                search_cache=series_search_cache,
+                seen_targets=seen_targets,
+                rule=rule,
+            ):
                 continue
             if rule in ("auto", "movie") and movie_root is not None:
                 _plan_movie_ingest(

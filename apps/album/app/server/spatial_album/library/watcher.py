@@ -12,7 +12,7 @@ import time
 from typing import Any
 
 from .apply import apply_plan
-from .hooks import build_scrape_fn, build_search_fn, jav_code_index
+from .hooks import build_scrape_fn, build_search_fn, existing_series_index, jav_code_index
 from .model import load_config, save_config
 from .planner import plan_inbox
 
@@ -62,6 +62,7 @@ class InboxWatcher:
                 library_roots=roots,
                 libraries=libraries,
                 code_index=jav_code_index(self.movie_store),
+                series_index=existing_series_index(self.movie_store),
                 search_fn=build_search_fn(self.store),
             )
             pending = sum(1 for a in plan.actions if a.op in ("move", "ingest"))
@@ -73,7 +74,9 @@ class InboxWatcher:
                     db_path=getattr(self.movie_store, "db_path", None),
                     backup_dir=cfg.get("backup_dir"),
                     quarantine_dir=cfg.get("quarantine_dir"),
-                    rescan_fn=lambda lib: self.movie_store.rescan(None if any(a.op == "ingest" for a in plan.actions) else lib),
+                    rescan_fn=lambda lib: self.movie_store.rescan(
+                        None if any(a.op == "ingest" or a.series for a in plan.actions) else lib
+                    ),
                     scrape_fn=build_scrape_fn(self.store),
                 )
             if pending or holds:

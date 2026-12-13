@@ -213,8 +213,13 @@ def apply_plan(
                 report["ingested"] += 1
                 cand = (action.meta or {}).get("candidate")
                 if scrape_fn is not None and isinstance(cand, dict) and cand:
+                    show_dir_raw = str((action.meta or {}).get("show_dir") or "")
+                    scrape_folder = Path(show_dir_raw) if show_dir_raw else dst.parent
+                    # 剧集多集同批入库：若根目录已有 tvshow.nfo，无需重复刮削下载海报
+                    if show_dir_raw and (scrape_folder / "tvshow.nfo").is_file():
+                        continue
                     try:
-                        apply = scrape_fn(dst.parent, dst, cand, str(action.meta.get("previous_nfo") or ""))
+                        apply = scrape_fn(scrape_folder, dst, cand, str(action.meta.get("previous_nfo") or ""))
                         report.setdefault("scraped", []).append({"dst": str(dst), "ok": True, "title": (apply or {}).get("title", "")})
                     except Exception as exc:  # noqa: BLE001 - 刮削失败不回滚搬移
                         report.setdefault("scraped", []).append({"dst": str(dst), "ok": False, "error": f"{exc.__class__.__name__}: {exc}"})

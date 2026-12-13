@@ -77,6 +77,8 @@ def default_config(data_dir: Path | str | None = None) -> dict[str, Any]:
         "backup_dir": str(base / "library_backup"),
         "default_jav_library_id": "",
         "default_movie_library_id": "",
+        "default_series_library_id": "",
+        "default_anime_library_id": "",
         "last_inbox_run_at": "",
         "last_reconcile_at": "",
     }
@@ -157,7 +159,7 @@ class Plan:
         return out
 
     def payload_bytes(self) -> int:
-        return sum(a.size for a in self.actions if a.op in ("move", "rename", "adopt", "quarantine"))
+        return sum(a.size for a in self.actions if a.op in ("move", "rename", "adopt", "ingest", "quarantine"))
 
     def to_dict(self) -> dict[str, Any]:
         return {

@@ -30,6 +30,7 @@ const opLabel: Record<string, string> = {
   move: '➡️ 移动',
   rename: '✏️ 改名',
   adopt: '🖼️ 补齐',
+  ingest: '✨ 识别入库',
   quarantine: '📦 隔离',
   hold: '⏸️ 待定',
   skip: '⏭️ 跳过',
@@ -268,7 +269,7 @@ onMounted(loadStatus);
     <div class="row-card" style="flex-direction: column; align-items: stretch; gap: 8px;">
       <strong style="font-size: 13px; color: var(--ui-text-strong);">📥 收件箱（自动整理）</strong>
       <div class="meta">
-        每行一条：<code>目录|目标库ID|规则</code>，规则取 <code>auto</code>（识别番号）或 <code>jav</code>。
+        每行一条：<code>目录|目标库ID|规则</code>，规则取 <code>auto</code>（番号/电影/剧集番剧）、<code>jav</code>、<code>movie</code>、<code>series</code> 或 <code>anime</code>。
         自动任务只移动"已静置"的文件，且只往库里追加，不改既有条目。
       </div>
       <textarea
