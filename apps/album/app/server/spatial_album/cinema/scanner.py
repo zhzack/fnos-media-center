@@ -98,6 +98,9 @@ def rescan_movies(store: Any, library_id: str | None = None, progress_cb: Any = 
     for idx_l, lib in enumerate(libs):
         lid = lib["library_id"]
         lib_cat = str(lib["category"] or "movie").lower()
+        # 下载目录是"收件箱"，不是成品库：没整理完/识别不确定的文件不能上墙
+        if lib_cat == "downloads":
+            continue
         root = Path(lib["root_path"])
         if not root.is_dir():
             continue

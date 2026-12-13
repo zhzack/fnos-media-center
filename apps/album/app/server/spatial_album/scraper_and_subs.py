@@ -42,6 +42,7 @@ from media_core.titles import (
     strip_ad_prefix,
     suggest_clean_video_filename,
 )
+from spatial_album.cinema.art_sync import sync_art
 
 # 同一番号在批量整理里可能查多次，缓存一下避免重复计费（每次 /movie 约 $0.0008）
 _JAVINFO_CACHE: dict[str, list[dict[str, Any]]] = {}
@@ -1138,6 +1139,9 @@ def apply_candidate_to_folder(
     fanart_file = folder / (f"{stem}-fanart.jpg" if is_root_file else "fanart.jpg")
     nfo_file = folder / (f"{stem}.nfo" if is_root_file else ("tvshow.nfo" if use_tvshow_nfo else "movie.nfo"))
 
+    # 清理发生在下载之前，所以先攥住现有图片：图片通道不通时，旧海报不能白白丢掉。
+    kept_art = {p: p.read_bytes() for p in (poster_file, fanart_file) if p.is_file()}
+
     # Remove stale competing sidecars BEFORE writing the new scrape result so old posters/NFOs never override or linger
     keep_paths: set[Path] = set()
     try:
@@ -1194,32 +1198,19 @@ def apply_candidate_to_folder(
 
     poster_url = str(meta.get("poster_url") or "")
     fanart_url = str(meta.get("fanart_url") or "")
-    poster_ok = _http_download(poster_url, poster_file, config=cfg, cache_subdir="posters") if poster_url else False
-    if not poster_ok and poster_file.is_file():
-        try:
-            poster_file.unlink()
-        except OSError:
-            pass
+
+    def _fetch(url: str, dest: Path, sub: str) -> bool:
+        return _http_download(url, dest, config=cfg, cache_subdir=sub)
+
+    poster_ok = sync_art(poster_url, poster_file, fetch=_fetch, kept=kept_art, cache_subdir="posters")
 
     if fanart_url and fanart_url == poster_url and poster_ok and poster_file.is_file():
         fanart_bytes = poster_file.read_bytes()
         if not fanart_file.is_file() or fanart_file.read_bytes() != fanart_bytes:
             fanart_file.write_bytes(fanart_bytes)
         fanart_ok = True
-    elif fanart_url:
-        fanart_ok = _http_download(fanart_url, fanart_file, config=cfg, cache_subdir="fanarts")
-        if not fanart_ok and fanart_file.is_file():
-            try:
-                fanart_file.unlink()
-            except OSError:
-                pass
     else:
-        fanart_ok = False
-        if fanart_file.is_file():
-            try:
-                fanart_file.unlink()
-            except OSError:
-                pass
+        fanart_ok = sync_art(fanart_url, fanart_file, fetch=_fetch, kept=kept_art, cache_subdir="fanarts")
 
     # For wide JAV covers downloaded as both poster & fanart, crop right 2:3 front cover to poster.jpg
     if meta.get("media_type") == "jav" and poster_ok:

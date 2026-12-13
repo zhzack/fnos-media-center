@@ -21,6 +21,9 @@ SUBTITLE_CLEAN_EXTS = {".vtt", ".srt", ".ass", ".ssa", ".sub"}
 IGNORED_DIRS = {
     "@eaDir", "#recycle", "$RECYCLE.BIN", ".Trash", "System Volume Information",
     "Scans", "CDs", "Fonts", "Subs", "Subtitles", "Artwork", "BDMV",
+    # 正片之外的附属内容：花絮、样片、预告。留在片夹里是合理的，但绝不能变成一张影片卡片。
+    "Extras", "Extra", "Featurettes", "Featurette", "Bonus", "Trailers", "Trailer",
+    "Sample", "Samples", "Proof", "Screens", "Behind The Scenes",
 }
 IGNORED_DIRS_LOW = {d.lower() for d in IGNORED_DIRS}
 

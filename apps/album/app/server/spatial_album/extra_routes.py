@@ -12,6 +12,8 @@ from spatial_album.bangumi.routes import register_bangumi_routes
 from spatial_album.cinema.routes_catalog import register_cinema_catalog_routes
 from spatial_album.cinema.routes_downloads import register_cinema_download_routes
 from spatial_album.cinema.routes_media import register_cinema_media_routes
+from spatial_album.library.routes import register_library_routes
+from spatial_album.library.watcher import InboxWatcher
 from spatial_album.movies import MovieStore
 from spatial_album.nodes import NodeManager, build_worker_bundle_bytes
 from spatial_album.platform.http_utils import stream_file_with_range
@@ -145,3 +147,7 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
     register_bangumi_routes(app, bangumi_mgr=bangumi_mgr)
     register_acquire_routes(app, acquire_svc=acquire_svc, hide_jav=_hide_jav)
     register_recon_routes(app, node_mgr=node_mgr, store=store, build_worker_bundle_fn=build_worker_bundle_bytes)
+    register_library_routes(app, store, movie_store)
+    watcher = InboxWatcher(store, movie_store)
+    app.state.library_watcher = watcher
+    watcher.start()

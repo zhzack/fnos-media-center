@@ -11,6 +11,7 @@ import HubCompareVideosPanel from './hub/HubCompareVideosPanel.vue';
 import HubConfigPanel from './hub/HubConfigPanel.vue';
 import HubDownloadTasksPanel from './hub/HubDownloadTasksPanel.vue';
 import HubHistoryPanel from './hub/HubHistoryPanel.vue';
+import HubLibraryPanel from './hub/HubLibraryPanel.vue';
 import HubOrganizePanel from './hub/HubOrganizePanel.vue';
 import HubSearchPanel from './hub/HubSearchPanel.vue';
 
@@ -21,8 +22,8 @@ const emit = defineEmits<{
 const { showToast } = useToast();
 const { appSettings } = useSettings();
 
-type HubSubTab = 'search' | 'bangumi' | 'tasks' | 'sniffer' | 'organize' | 'compare' | 'history' | 'settings';
-const VALID_HUB_TABS: HubSubTab[] = ['search', 'bangumi', 'tasks', 'sniffer', 'organize', 'compare', 'history', 'settings'];
+type HubSubTab = 'search' | 'bangumi' | 'tasks' | 'sniffer' | 'organize' | 'library' | 'compare' | 'history' | 'settings';
+const VALID_HUB_TABS: HubSubTab[] = ['search', 'bangumi', 'tasks', 'sniffer', 'organize', 'library', 'compare', 'history', 'settings'];
 const HUB_SUBTAB_KEY = 'spatial_album_hub_subtab';
 
 function readInitialHubSubTab(): HubSubTab {
@@ -218,6 +219,9 @@ onUnmounted(() => {
           🎬 整理刮削与清理
           <span v-if="orgActiveTask" class="nav-badge pulse">1</span>
         </button>
+        <button class="btn-sm" :class="{ active: subTab === 'library' }" @click="subTab = 'library'">
+          📚 目录整理
+        </button>
         <button class="btn-sm" :class="{ active: subTab === 'compare' }" @click="subTab = 'compare'">
           🆚 多盘查重
         </button>
@@ -273,6 +277,8 @@ onUnmounted(() => {
       @refresh="refreshTasks"
       @sync-movies="handleSyncToMovieWall"
     />
+
+    <HubLibraryPanel v-show="subTab === 'library'" :hide-jav="appSettings.hide_jav" />
 
     <HubCompareVideosPanel
       v-if="subTab === 'compare'"
