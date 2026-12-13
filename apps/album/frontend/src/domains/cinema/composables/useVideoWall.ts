@@ -28,6 +28,9 @@ export interface WallSlot {
   /** Episode list captured at add time, so switching episodes never depends on
    *  whether the movie still happens to be in the picker's recent list. */
   episodes: { name: string; path: string }[];
+  /** Bumped when a drag replaces this pane's film. The tile is keyed by it so a
+   *  replacement remounts the player instead of leaving the old stream running. */
+  rev?: number;
 }
 
 /** The pane that hosts the page's real player. It is never removed: closing the
@@ -73,6 +76,9 @@ const preset = ref<LayoutPreset>(stored?.preset ?? 'auto');
  *  adding a pane splits the focused one instead of re-flowing the whole wall. */
 const manual = ref(stored?.manual ?? false);
 const activeId = ref<string>(MAIN_SLOT_ID);
+/** One pane temporarily filling the whole area. Memory only: a reload must not
+ *  leave three panes hidden because of a gesture the user has forgotten. */
+const soloId = ref('');
 const notice = ref('');
 /** Pixel aspect per pane, reported by each tile once its mediainfo lands. */
 const aspects = ref<Record<string, number>>({ [MAIN_SLOT_ID]: 16 / 9 });
@@ -155,19 +161,45 @@ function addSlot(movie: MovieItem, epIdx = 0): WallSlot | null {
   return slot;
 }
 
+/** Swap the film inside one pane, keeping its slot id — and therefore its place
+ *  in the tree — so a drop replaces what is playing instead of reshaping the
+ *  wall. `rev` forces the tile to remount: a new movie must not reuse the old
+ *  player, its HLS attachment or its cached permit. */
+function replaceSlot(id: string, movie: MovieItem, epIdx = 0): WallSlot | null {
+  const at = slots.value.findIndex((s) => s.id === id);
+  if (at < 0) return null;
+  if (!movie || movie.movie_id <= 0) {
+    notice.value = '在线播放暂不支持分屏，请先把片子下载到本地';
+    return null;
+  }
+  const next: WallSlot = { ...slotFromMovie(movie, epIdx), id, rev: (slots.value[at].rev || 0) + 1 };
+  slots.value = slots.value.map((s, i) => (i === at ? next : s));
+  aspects.value = { ...aspects.value, [id]: 16 / 9 };
+  activeId.value = id;
+  notice.value = '';
+  if (!manual.value) tree.value = layoutFor(preset.value, allIds(), aspects.value, boxAspect.value);
+  persist();
+  return next;
+}
+
 function removeSlot(id: string) {
   if (id === MAIN_SLOT_ID) return;
+  // Removing the soloed pane must not leave the wall pointing at a dead slot:
+  // every cell would then fail the v-show test and the area would go black.
+  if (soloId.value === id) soloId.value = '';
   slots.value = slots.value.filter((s) => s.id !== id);
   tree.value = removeLeaf(tree.value, id);
   if (leafCount(tree.value) <= 1) {
     tree.value = { kind: 'leaf', slotId: MAIN_SLOT_ID };
     manual.value = false;
+    soloId.value = '';
   }
   if (activeId.value === id) activeId.value = MAIN_SLOT_ID;
   persist();
 }
 
 function clearSlots() {
+  soloId.value = '';
   slots.value = [];
   tree.value = { kind: 'leaf', slotId: MAIN_SLOT_ID };
   activeId.value = MAIN_SLOT_ID;
@@ -188,6 +220,19 @@ function activate(id: string) {
   activeId.value = id;
 }
 
+/** Double-click on any pane: that pane fills the area, the others stay mounted
+ *  (and playing) behind it, so restoring is instant and loses no buffered data. */
+export function toggleSolo(id: string) {
+  // One pane filling the box is just the normal single view: nothing to toggle.
+  if (!isSplit.value) return;
+  soloId.value = soloId.value === id ? '' : id;
+  activeId.value = id;
+}
+
+export function clearSolo() {
+  soloId.value = '';
+}
+
 /** Divider dragged: lock the user's proportions and stop auto re-flowing. */
 function setSplitRatio(key: string, ratio: number) {
   tree.value = setBarRatio(tree.value, key, ratio);
@@ -196,9 +241,12 @@ function setSplitRatio(key: string, ratio: number) {
 }
 
 /** Swap the payload of two panes, keeping the layout shape (drag a pane onto
- *  another). Players are keyed by slot id, so both keep playing. */
+ *  another). Players are keyed by slot id, so both keep playing. Swapping is a
+ *  deliberate layout edit, so it also pins the shape: an auto re-flow on the next
+ *  aspect report would otherwise put both films right back where they were. */
 function moveSlot(fromId: string, toId: string) {
   tree.value = swapLeaves(tree.value, fromId, toId);
+  manual.value = true;
   persist();
 }
 
@@ -235,6 +283,11 @@ export function setBoxAspect(aspect: number) {
 const canAdd = computed(() => true);
 const tileCount = computed(() => slots.value.length);
 const isSplit = computed(() => leafCount(tree.value) > 1);
+
+// The wall-wide play/pause switch lives in its own module: it is shared by the
+// player component and the panes, so it must not drag the wall store along.
+import { allPaused, setAllPaused } from './usePaneControl';
+export * from './usePaneControl';
 
 /**
  * Add a title from anywhere in the app (catalog card, detail page) and report
@@ -284,18 +337,24 @@ export function useVideoWall() {
     preset,
     manual,
     activeId,
+    soloId,
     notice,
     aspects,
     boxAspect,
     canAdd,
     tileCount,
     isSplit,
+    allPaused,
+    setAllPaused,
     addSlot,
+    replaceSlot,
     removeSlot,
     clearSlots,
     setEpisode,
     moveSlot,
     activate,
+    toggleSolo,
+    clearSolo,
     setSplitRatio,
     applyPreset,
     autoFill,

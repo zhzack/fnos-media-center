@@ -31,3 +31,14 @@ export function readSplitDragData(ev: DragEvent): SplitDragPayload | null {
     return null;
   }
 }
+
+/**
+ * Whether a drag carries a playlist row. Some browsers (Firefox in particular)
+ * hide custom MIME types until drop, so the plain-text marker we always set is
+ * checked too — otherwise `dragover` would never call `preventDefault` and the
+ * drop would be refused before our payload can even be read.
+ */
+export function isSplitDrag(ev: DragEvent): boolean {
+  const types = Array.from(ev.dataTransfer?.types || []);
+  return types.includes(SPLIT_DND_MIME) || types.includes('text/plain');
+}

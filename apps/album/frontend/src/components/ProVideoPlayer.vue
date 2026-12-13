@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { api } from '../api/client';
 import type { SubtitleTrack } from '../types';
 import { useToast } from '../composables/useToast';
@@ -9,6 +9,7 @@ import PlayerControlBar from './player/PlayerControlBar.vue';
 import PlayerSettingsPanel, { type PlayerSettingsTab } from './player/PlayerSettingsPanel.vue';
 import { formatSec } from './player/playerUtils';
 import { useHlsAttachment } from './player/useHlsAttachment';
+import { SPLIT_CHROME, usePaneControl } from '../domains/cinema/composables/usePaneControl';
 
 const { showToast } = useToast();
 const { appSettings } = useSettings();
@@ -33,6 +34,15 @@ const props = withDefaults(
     streamType?: 'mp4' | 'hls';
     /** Another pane owns the keyboard (split view). */
     keyboardMuted?: boolean;
+    /** What a double click on the picture does. A wall pane fills the wall
+     *  instead of going fullscreen, so every pane answers the gesture alike. */
+    dblclickMode?: 'fullscreen' | 'solo' | 'none';
+    /** Show the page-level buttons (prev/next/queue/theater). Off for a pane. */
+    pageActions?: boolean;
+    /** Join the wall switch under this id instead of the page player's bus. */
+    paneId?: string;
+    /** Another pane is soloed over the wall: keep playing, make no sound. */
+    silent?: boolean;
   }>(),
   {
     episodeIndex: 0,
@@ -47,6 +57,10 @@ const props = withDefaults(
     remuxMode: false,
     remuxOffsetSec: 0,
     knownDurationSec: 0,
+    dblclickMode: 'fullscreen',
+    pageActions: true,
+    paneId: '',
+    silent: false,
   }
 );
 
@@ -60,6 +74,7 @@ const emit = defineEmits<{
   (e: 'toggle-theater'): void;
   (e: 'remux-seek', targetSec: number): void;
   (e: 'media-error', code: number, message: string): void;
+  (e: 'request-solo'): void;
 }>();
 
 const rootRef = ref<HTMLDivElement | null>(null);
@@ -122,16 +137,15 @@ function restoreAutoHideFs(): boolean {
   }
 }
 
-const isPlaying = ref(false);
-const isBuffering = ref(false);
+const isPlaying = ref(false), isBuffering = ref(false);
 const mediaErrorText = ref('');
-const currentTime = ref(0);
-const duration = ref(0);
-const bufferedEnd = ref(0);
+const currentTime = ref(0), duration = ref(0), bufferedEnd = ref(0);
 const volume = ref(restoreVolume());
 const muted = ref(restoreMuted());
-const loopEnabled = ref(false);
-const autoHideFullscreenControls = ref(restoreAutoHideFs());
+/** A pane that lost the wall's audio focus stays muted whatever its own volume
+ *  says, so two films never talk at once; `muted` keeps the viewer's own choice. */
+const effMuted = computed(() => props.silent || muted.value);
+const loopEnabled = ref(false), autoHideFullscreenControls = ref(restoreAutoHideFs());
 const playbackRate = ref(appSettings.value.video_default_speed || 1.0);
 const rotationDeg = ref(0);
 const mirrorH = ref(false);
@@ -166,7 +180,8 @@ let noticeTimer: number | null = null;
 let controlsTimer: number | null = null;
 let clickTimer: number | null = null;
 let didInitialSeek = false;
-const CONTROLS_HOLD_MS = 1500;
+// Long enough to read the bar, short enough that a paused wall goes quiet.
+const CONTROLS_HOLD_MS = 2600;
 
 const subSizeLabel = computed(() => {
   if (subSize.value === 'sm') return '小';
@@ -193,18 +208,18 @@ const hdrTags = computed(() => {
   return tags;
 });
 
+// A wall pane behaves like fullscreen: floating bar, faded after idle. It is
+// injected by the split host, so a standalone player keeps its docked bar.
+const splitChrome = inject(SPLIT_CHROME, null);
+const floatingControls = computed(() => (isAnyFullscreen.value && autoHideFullscreenControls.value) || Boolean(splitChrome?.value));
+
 const controlsVisible = computed(() => {
-  if (!isAnyFullscreen.value) return true;
-  if (!autoHideFullscreenControls.value) return true;
-  if (!isPlaying.value || isSeeking.value || controlsHovered.value || settingsOpen.value || contextMenu.value.visible) {
-    return true;
-  }
+  if (!floatingControls.value) return true;
+  if (isSeeking.value || controlsHovered.value || settingsOpen.value || contextMenu.value.visible) return true;
+  // Paused or playing, the bar fades after idle: the centre ▶ says how to resume,
+  // and any pointer movement brings the bar back.
   return controlsAwake.value;
 });
-
-const useFloatingControlsInFullscreen = computed(
-  () => isAnyFullscreen.value && autoHideFullscreenControls.value
-);
 
 const videoStyle = computed(() => {
   const transforms: string[] = [];
@@ -232,10 +247,10 @@ function holdControls(ms = CONTROLS_HOLD_MS) {
     clearTimeout(controlsTimer);
     controlsTimer = null;
   }
-  if (!isAnyFullscreen.value || !autoHideFullscreenControls.value) return;
+  if (!floatingControls.value) return;
   controlsTimer = window.setTimeout(() => {
     controlsTimer = null;
-    if (!isPlaying.value || isSeeking.value || controlsHovered.value || settingsOpen.value || contextMenu.value.visible) {
+    if (isSeeking.value || controlsHovered.value || settingsOpen.value || contextMenu.value.visible) {
       return;
     }
     controlsAwake.value = false;
@@ -458,7 +473,7 @@ function onLoadedMetadata() {
   if (!v) return;
   duration.value = Number.isFinite(v.duration) ? v.duration : 0;
   v.volume = volume.value;
-  v.muted = muted.value;
+  v.muted = effMuted.value;
   v.playbackRate = playbackRate.value;
   v.loop = loopEnabled.value;
   if (!didInitialSeek && props.initialTime > 3 && duration.value > props.initialTime + 4) {
@@ -506,7 +521,7 @@ function onPause() {
   isPlaying.value = false;
   isBuffering.value = false;
   controlsAwake.value = true;
-  clearControlsTimer();
+  holdControls();
   emit('pause', displayCurrentTime.value, displayDuration.value);
 }
 
@@ -514,7 +529,7 @@ function onEnded() {
   isPlaying.value = false;
   isBuffering.value = false;
   controlsAwake.value = true;
-  clearControlsTimer();
+  holdControls();
   const v = videoRef.value;
   emit('ended', v && Number.isFinite(v.duration) ? v.duration : duration.value);
 }
@@ -523,7 +538,7 @@ function onVolumeChangeEvent() {
   const v = videoRef.value;
   if (!v) return;
   volume.value = v.volume;
-  muted.value = v.muted;
+  if (!props.silent) muted.value = v.muted;
 }
 
 function onMediaError() {
@@ -549,10 +564,12 @@ function togglePlay() {
   }
 }
 
+// The split host can pause/resume every pane at once; inert outside a split.
+usePaneControl({ video: videoRef, playing: isPlaying, muted: effMuted, id: props.paneId || undefined });
+
 function onStageClick() {
   closeContextMenu();
-  controlBarRef.value?.closePopovers();
-  if (clickTimer !== null) clearTimeout(clickTimer);
+  controlBarRef.value?.closePopovers();  if (clickTimer !== null) clearTimeout(clickTimer);
   clickTimer = window.setTimeout(() => {
     clickTimer = null;
     togglePlay();
@@ -564,7 +581,9 @@ function onStageDblClick() {
     clearTimeout(clickTimer);
     clickTimer = null;
   }
-  void toggleFullscreen();
+  if (props.dblclickMode === 'none') return;
+  if (props.dblclickMode === 'solo') emit('request-solo');
+  else void toggleFullscreen();
 }
 
 function seekRelative(delta: number) {
@@ -609,7 +628,7 @@ function setVolumeVal(val: number) {
   const v = videoRef.value;
   if (v) {
     v.volume = clamped;
-    v.muted = muted.value;
+    v.muted = effMuted.value;
   }
   flashOsd(muted.value ? '🔇 静音' : `🔊 音量 ${Math.round(clamped * 100)}%`);
 }
@@ -625,7 +644,7 @@ function toggleMute() {
   muted.value = next;
   if (v) {
     v.volume = volume.value;
-    v.muted = next;
+    v.muted = effMuted.value;
   }
   flashOsd(next ? '🔇 静音' : `🔊 音量 ${Math.round(volume.value * 100)}%`);
 }
@@ -875,6 +894,7 @@ function onGlobalKeyDown(ev: KeyboardEvent) {
     }
   }
 
+  if (ev.shiftKey && ev.code === 'Space') return; // wall switch lives in the split host
   if (!appSettings.value.enable_video_shortcuts || props.keyboardMuted) return;
 
   const sc = appSettings.value.player_shortcuts || {};
@@ -962,6 +982,7 @@ watch(selectedSubPath, (path) => {
 });
 watch([settingsOpen, () => contextMenu.value.visible], ([open, menuOpen]) => { if (!open && !menuOpen) holdControls(); });
 watch(controlsVisible, (vis) => { if (!vis) controlsHovered.value = false; });
+watch(effMuted, (quiet) => { const v = videoRef.value; if (v) v.muted = quiet; });
 
 onMounted(async () => {
   await nextTick();
@@ -1001,7 +1022,7 @@ defineExpose({
   hideControlsNow() {
     controlsHovered.value = false;
     clearControlsTimer();
-    if (isAnyFullscreen.value && autoHideFullscreenControls.value && isPlaying.value && !isSeeking.value && !settingsOpen.value && !contextMenu.value.visible) {
+    if (floatingControls.value && (isPlaying.value || splitChrome?.value) && !isSeeking.value && !settingsOpen.value && !contextMenu.value.visible) {
       controlsAwake.value = false;
     }
   },
@@ -1039,8 +1060,8 @@ defineExpose({
     :class="{
       'pvp-fullscreen': isAnyFullscreen,
       'pvp-web-fullscreen': isWebFullscreen && !fullscreenTargetId,
-      'pvp-floating-fs': useFloatingControlsInFullscreen,
-      'pvp-cursor-hidden': useFloatingControlsInFullscreen && !controlsVisible,
+      'pvp-floating-fs': floatingControls,
+      'pvp-cursor-hidden': floatingControls && !controlsVisible,
     }"
     tabindex="0"
     @pointermove.passive="onPointerActivity"
@@ -1086,7 +1107,7 @@ defineExpose({
       <div
         v-if="activeCues.length"
         class="pvp-sub-overlay"
-        :class="{ 'pvp-sub-raised': useFloatingControlsInFullscreen && controlsVisible }"
+        :class="{ 'pvp-sub-raised': floatingControls && controlsVisible }"
         :style="{ fontSize: subFontPx }"
       >
         <div v-for="(line, idx) in activeCues" :key="idx" class="pvp-sub-line">{{ line }}</div>
@@ -1112,7 +1133,7 @@ defineExpose({
         :x="contextMenu.x"
         :y="contextMenu.y"
         :is-playing="isPlaying"
-        :show-playlist-actions="Boolean(fullscreenTargetId)"
+        :show-playlist-actions="Boolean(pageActions && fullscreenTargetId)"
         :has-selected-sub="Boolean(selectedSubPath)"
         :sub-size-label="subSizeLabel"
         :rotation-deg="rotationDeg"
@@ -1145,7 +1166,7 @@ defineExpose({
         :video-info="videoInfo"
         :buffer-healthy="bufferHealthy"
         :volume="volume"
-        :muted="muted"
+        :muted="effMuted"
         :title-text="title || src"
         :hdr-tags="hdrTags"
         :rotation-deg="rotationDeg"
@@ -1174,17 +1195,17 @@ defineExpose({
     <PlayerControlBar
       ref="controlBarRef"
       :visible="controlsVisible"
-      :floating="useFloatingControlsInFullscreen"
+      :floating="floatingControls"
       :is-playing="isPlaying"
       :current-time="displayCurrentTime"
       :duration="displayDuration"
       :buffered-end="displayBufferedEnd"
       :volume="volume"
-      :muted="muted"
+      :muted="effMuted"
       :playback-rate="playbackRate"
       :has-selected-sub="Boolean(selectedSubPath)"
-      :show-nav-buttons="Boolean(fullscreenTargetId || mediaKind === 'movie')"
-      :show-playlist-button="Boolean(fullscreenTargetId)"
+      :show-nav-buttons="Boolean(pageActions && (fullscreenTargetId || mediaKind === 'movie'))"
+      :show-playlist-button="Boolean(pageActions && fullscreenTargetId)"
       :show-theater-button="Boolean(showTheaterButton)"
       :theater-mode="Boolean(theaterMode)"
       :settings-open="settingsOpen"
@@ -1247,14 +1268,7 @@ defineExpose({
   height: auto;
 }
 
-.pvp-video {
-  width: 100%;
-  height: 100%;
-  display: block;
-  position: relative;
-  z-index: 1;
-  transition: transform 0.2s ease;
-}
+.pvp-video { width: 100%; height: 100%; display: block; position: relative; z-index: 1; transition: transform 0.2s ease; }
 
 /* 隐藏浏览器默认 ::cue 字幕，改由下方自定义 DOM 叠层渲染以便随设置动态缩放 */
 .pvp-video::cue {
@@ -1262,92 +1276,23 @@ defineExpose({
   background: transparent;
 }
 
-.pvp-sub-overlay {
-  position: absolute;
-  left: 5%;
-  right: 5%;
-  bottom: 24px;
-  z-index: 12;
-  pointer-events: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  text-align: center;
-  transition: bottom 0.16s ease;
-}
+.pvp-sub-overlay { position: absolute; left: 5%; right: 5%; bottom: 24px; z-index: 12; pointer-events: none; display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; transition: bottom 0.16s ease; }
 
 .pvp-sub-overlay.pvp-sub-raised {
   bottom: 78px;
 }
 
-.pvp-sub-line {
-  display: inline-block;
-  padding: 2px 10px;
-  border-radius: 4px;
-  color: #fff;
-  line-height: 1.38;
-  font-weight: 600;
-  background: rgba(0, 0, 0, 0.52);
-  text-shadow:
+.pvp-sub-line { display: inline-block; padding: 2px 10px; border-radius: 4px; color: #fff; line-height: 1.38; font-weight: 600; background: rgba(0, 0, 0, 0.52); text-shadow:
     0 1px 3px rgba(0, 0, 0, 0.95),
-    0 0 8px rgba(0, 0, 0, 0.85);
-}
+    0 0 8px rgba(0, 0, 0, 0.85); }
 
-.pvp-center-play {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  z-index: 14;
-  width: 62px;
-  height: 62px;
-  border-radius: 999px;
-  background: rgba(12, 16, 24, 0.72);
-  border: 1.5px solid rgba(255, 255, 255, 0.35);
-  color: #fff;
-  font-size: 24px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding-left: 4px;
-  pointer-events: none;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
-}
+.pvp-center-play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 14; width: 62px; height: 62px; border-radius: 999px; background: rgba(12, 16, 24, 0.72); border: 1.5px solid rgba(255, 255, 255, 0.35); color: #fff; font-size: 24px; display: flex; align-items: center; justify-content: center; padding-left: 4px; pointer-events: none; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55); }
 
-.pvp-center-badge {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  z-index: 14;
-  padding: 8px 14px;
-  border-radius: 999px;
-  background: rgba(12, 16, 24, 0.82);
-  color: #fff;
-  font-size: 13px;
-  pointer-events: none;
-}
+.pvp-center-badge { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 14; padding: 8px 14px; border-radius: 999px; background: rgba(12, 16, 24, 0.82); color: #fff; font-size: 13px; pointer-events: none; }
 .pvp-center-error {
   border-radius: 10px; max-width: min(520px, 90%); line-height: 1.5; text-align: center;
   border: 1px solid var(--danger, #e07068); background: rgba(20, 12, 14, 0.9);
 }
 
-.pvp-notice {
-  position: absolute;
-  left: 50%;
-  top: 22px;
-  transform: translateX(-50%);
-  z-index: 25;
-  max-width: 92%;
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: rgba(9, 13, 20, 0.86);
-  border: 1px solid rgba(148, 163, 184, 0.3);
-  color: var(--ui-text-bright);
-  font-size: 12px;
-  line-height: 1.4;
-  text-align: center;
-  pointer-events: none;
-}
+.pvp-notice { position: absolute; left: 50%; top: 22px; transform: translateX(-50%); z-index: 25; max-width: 92%; padding: 6px 12px; border-radius: 999px; background: rgba(9, 13, 20, 0.86); border: 1px solid rgba(148, 163, 184, 0.3); color: var(--ui-text-bright); font-size: 12px; line-height: 1.4; text-align: center; pointer-events: none; }
 </style>

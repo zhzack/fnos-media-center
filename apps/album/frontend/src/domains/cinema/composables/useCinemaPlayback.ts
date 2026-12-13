@@ -421,6 +421,23 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
     }
   }
 
+  /**
+   * Closing the first pane hands the stage to another pane's film: the page has
+   * to switch films, not just drop a tile, because the main area *is* the page.
+   * Straight to playing — the viewer was already watching this film next door.
+   */
+  async function promotePane(movieId: number, epIdx: number) {
+    const known = [...deps.movies.value, ...deps.continueList.value].find((x) => x.movie_id === movieId);
+    if (known) return openMovie(known, true, epIdx);
+    try {
+      const detail = await movieApi.getMovie(movieId);
+      if (detail?.movie) openMovie(detail.movie, true, epIdx);
+      else deps.showToast('未在当前媒体库找到该本地影片', 'warn');
+    } catch {
+      deps.showToast('切换到该分屏失败', 'error');
+    }
+  }
+
   async function showActorMovies(name: string) {
     const actor = name.trim();
     if (!actor) return;
@@ -841,7 +858,7 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
     stageFullscreen, repeatMode, shuffleEnabled, playHistory, playerPageRef,
     photoPlayerRef, visibleHistory, hiddenHistoryMovies, historyCategories,
     currentKey, currentEntries, queuePositionLabel, repeatLabel,
-    stopProgressTicker, loadPlaylist, openMovie, playEpisode, openMovieById, switchOnlineToLocal,
+    stopProgressTicker, loadPlaylist, openMovie, playEpisode, openMovieById, promotePane, switchOnlineToLocal,
     showActorMovies, openActorPage, backFromActorPage, closeMovie,
     showMovieDetails, openSubPage, onPlayerTimeUpdate, onPlayerPause,
     onPlayerEnded, playNext, playPrev, addMovieToQueue, enqueueMovies,

@@ -11,8 +11,10 @@ import PlayerStageOverlay from './PlayerStageOverlay.vue';
 import { withPosterBust } from './movieUtils';
 import { fmtOnlineBytes, useOnlineCinema } from '../../domains/cinema/composables/useOnlineCinema';
 import { useHlsCache } from '../../domains/cinema/composables/useHlsCache';
+import { MAIN_SLOT_ID, toggleSolo, useVideoWall } from '../../domains/cinema/composables/useVideoWall';
 
 const { showToast } = useToast();
+const { slots: wallSlots, soloId: wallSoloId, activeId: wallActiveId, activate: focusPane, removeSlot: removePane } = useVideoWall();
 const online = useOnlineCinema();
 const isOnline = computed(() => props.movie.source_mode === 'online' || props.movie.movie_id <= 0);
 
@@ -56,12 +58,27 @@ const emit = defineEmits<{
   (e: 'update:historyCategory', val: string): void;
   (e: 'play-history-movie', movie: MovieItem): void;
   (e: 'switch-local', localMovie: MovieItem): void;
+  (e: 'promote-pane', movieId: number, epIdx: number): void;
 }>();
 
 const playerRef = ref<InstanceType<typeof ProVideoPlayer> | null>(null);
 /** The split view routes shortcuts to whichever pane has focus; the main player
  *  must stop listening when a side pane owns them. */
 const mainKeyboard = ref(true);
+
+/** The first tile is this page's own film, so closing it hands the stage to the
+ *  next pane — and that means navigating the page to that film, not just
+ *  dropping a tile and leaving an empty main area behind. A pane showing the
+ *  same film cannot take over: switching the page to it would look like nothing
+ *  happened, so those are passed over. */
+function onCloseMain(slotId: string) {
+  const curId = props.movie.movie_id;
+  const curEp = props.activeEpIdx;
+  const others = wallSlots.value.filter((s) => !(s.movieId === curId && s.epIdx === curEp));
+  const pick = others.find((s) => s.id === slotId) || others[0];
+  removePane(pick ? pick.id : slotId);
+  if (pick) emit('promote-pane', pick.movieId, pick.epIdx);
+}
 const theaterMode = ref(false);
 const showMediaInfo = ref(false);
 const showAudioMenu = ref(false);
@@ -622,6 +639,7 @@ defineExpose({
           v-else
           :main-aspect="mainAspect"
           @update:main-keyboard="mainKeyboard = $event"
+          @close-main="onCloseMain"
         >
           <template #primary>
           <ProVideoPlayer
@@ -635,8 +653,11 @@ defineExpose({
             :poster="isOnline ? (movie.fanart_url || movie.poster_url) : withPosterBust(movie.fanart_url || movie.poster_url, movie.movie_id, posterBump)"
             :title="movie.title"
             :autoplay="true"
-            fullscreen-target-id="movie-player-stage"
+            fullscreen-target-id="player-split-stage"
+            dblclick-mode="solo"
+            @request-solo="toggleSolo(MAIN_SLOT_ID)"
             :keyboard-muted="!mainKeyboard"
+            :silent="Boolean(wallSoloId) && wallSoloId !== MAIN_SLOT_ID"
             :playlist-open="stageFullscreen && showPlayerPlaylist"
             :show-theater-button="true"
             :theater-mode="theaterMode"
@@ -726,6 +747,12 @@ defineExpose({
           :history-category="historyCategory"
           :history-categories="historyCategories"
           :poster-bump="posterBump"
+          :wall-slots="wallSlots"
+          :wall-active-id="wallActiveId"
+          :wall-solo-id="wallSoloId"
+          @focus-wall-slot="focusPane"
+          @solo-wall-slot="toggleSolo"
+          @remove-wall-slot="removePane"
           @play-episode="emit('play-episode', $event)"
           @play-playlist-item="emit('play-playlist-item', $event)"
           @move-playlist-item="(i, d) => emit('move-playlist-item', i, d)"
@@ -740,29 +767,15 @@ defineExpose({
 </template>
 
 <style scoped>
-.mpp-shell {
-  margin: -14px -18px 0; min-height: calc(100vh - 60px); background: var(--bg-app); color: var(--fg-default);
-  position: relative; display: flex; flex-direction: column;
-}
-.mpp-topbar {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 20px;
-  background: var(--bg-surface); border-bottom: 1px solid var(--border-subtle);
-}
+.mpp-shell { margin: -14px -18px 0; min-height: calc(100vh - 60px); background: var(--bg-app); color: var(--fg-default); position: relative; display: flex; flex-direction: column; }
+.mpp-topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 20px; background: var(--bg-surface); border-bottom: 1px solid var(--border-subtle); }
 .mpp-top-left, .mpp-top-right { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.mpp-back-btn {
-  display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px;
-  border: 1px solid var(--border-default); background: var(--bg-sunken); color: var(--fg-default);
-  font-size: 14px; font-weight: 600; max-width: 55vw;
-}
+.mpp-back-btn { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border-default); background: var(--bg-sunken); color: var(--fg-default); font-size: 14px; font-weight: 600; max-width: 55vw; }
 .mpp-back-btn:hover { border-color: var(--brand); }
 .mpp-top-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mpp-lib-btn { background: transparent; color: var(--fg-muted); }
 .mpp-queue-badge { font-size: 12px; color: var(--brand); }
-.mpp-info-icon {
-  width: 32px; height: 32px; padding: 0; border-radius: 999px; display: inline-flex;
-  align-items: center; justify-content: center; font-size: 15px;
-  background: var(--bg-sunken); border: 1px solid var(--border-default); color: var(--fg-default);
-}
+.mpp-info-icon { width: 32px; height: 32px; padding: 0; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-size: 15px; background: var(--bg-sunken); border: 1px solid var(--border-default); color: var(--fg-default); }
 .mpp-info-icon.active { background: var(--brand-surface); border-color: var(--brand); color: var(--brand); }
 .mpp-info-popover {
   position: absolute; top: 56px; right: 20px; z-index: 40; width: 340px; max-width: calc(100vw - 32px);
@@ -818,13 +831,7 @@ defineExpose({
     'below side';
 }
 
-.mpp-video-box {
-  grid-area: video;
-  background: #000;
-  border-radius: 10px;
-  overflow: hidden;
-  min-width: 0;
-}
+.mpp-video-box { grid-area: video; background: #000; border-radius: 10px; overflow: hidden; min-width: 0; }
 
 .mpp-below-col {
   grid-area: below;
@@ -865,10 +872,7 @@ defineExpose({
   padding-right: 20px;
 }
 
-.mpp-nav-bar {
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px;
-  border-radius: var(--radius-md); background: var(--bg-surface); border: 1px solid var(--border-subtle);
-}
+.mpp-nav-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; border-radius: var(--radius-md); background: var(--bg-surface); border: 1px solid var(--border-subtle); }
 .mpp-summary-card {
   padding: 12px 14px; border-radius: var(--radius-md); background: var(--bg-surface);
   border: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 6px;
@@ -960,17 +964,10 @@ defineExpose({
   position: relative;
 }
 
-.mpp-warn-btn {
-  border-color: var(--warning) !important; background: var(--warning-surface) !important; color: var(--warning) !important;
-}
-.mpp-hls-note {
-  font-size: 11px; color: var(--fg-muted); margin-top: 6px; line-height: 1.5;
-}
+.mpp-warn-btn { border-color: var(--warning) !important; background: var(--warning-surface) !important; color: var(--warning) !important; }
+.mpp-hls-note { font-size: 11px; color: var(--fg-muted); margin-top: 6px; line-height: 1.5; }
 .mpp-pref-row { display: flex; gap: 4px; padding: 2px 8px 6px; }
-.mpp-pref-btn {
-  flex: 1; font-size: 11px; padding: 5px 4px; cursor: pointer; border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm); background: var(--bg-raised); color: var(--fg-muted);
-}
+.mpp-pref-btn { flex: 1; font-size: 11px; padding: 5px 4px; cursor: pointer; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--bg-raised); color: var(--fg-muted); }
 .mpp-pref-btn.active { border-color: var(--accent); color: var(--accent); background: var(--accent-surface); }
 .mpp-dropdown {
   position: absolute; top: calc(100% + 8px); right: 0; min-width: 260px; padding: 8px;
@@ -986,10 +983,6 @@ defineExpose({
 .mpp-dd-item:hover { background: var(--bg-hover); }
 .mpp-dd-item.active { background: var(--brand-surface); border-color: var(--brand); color: var(--brand); }
 .mpp-video-box { position: relative; }
-.mpp-outro-overlay {
-  position: absolute; right: 18px; bottom: 72px; z-index: 30; display: flex; align-items: center; gap: 8px;
-  padding: 10px 14px; border-radius: var(--radius-md); background: var(--bg-raised);
-  border: 1px solid var(--brand); box-shadow: var(--shadow-2); font-size: 13px; color: var(--fg-default);
-}
+.mpp-outro-overlay { position: absolute; right: 18px; bottom: 72px; z-index: 30; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: var(--radius-md); background: var(--bg-raised); border: 1px solid var(--brand); box-shadow: var(--shadow-2); font-size: 13px; color: var(--fg-default); }
 .mpp-skip-btn { border-color: var(--brand) !important; background: var(--brand-surface) !important; color: var(--brand) !important; }
 </style>

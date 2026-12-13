@@ -27,9 +27,7 @@ import { usePlayerFullscreenStage } from '@/domains/cinema/composables/usePlayer
 import type { MovieItem } from '@/types';
 import '@/domains/cinema/cinemaWall.css';
 
-const emit = defineEmits<{
-  (e: 'open-tasks'): void;
-}>();
+const emit = defineEmits<{ (e: 'open-tasks'): void }>();
 
 const router = useRouter();
 const onlineCinema = useOnlineCinema();
@@ -417,6 +415,7 @@ onUnmounted(lifecycle.unmount);
       @remove-playlist-item="playback.removePlaylistItem"
       @play-history-movie="playback.playHistoryMovie"
       @switch-local="playback.switchOnlineToLocal"
+      @promote-pane="(id, ep) => playback.promotePane(id, ep)"
     />
 
     <MovieLibraryModal

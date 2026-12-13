@@ -3,6 +3,7 @@ import { formatBytes } from '../../composables/useFormat';
 import type { MovieItem, PlaylistItem } from '../../types';
 import { categoryLabel, withPosterBust } from './movieUtils';
 import { setSplitDragData } from '../../domains/cinema/composables/useSplitDrag';
+import type { WallSlot } from '../../domains/cinema/composables/useVideoWall';
 
 defineProps<{
   activeMovie: MovieItem | null;
@@ -15,6 +16,9 @@ defineProps<{
   historyCategory: string;
   historyCategories: string[];
   posterBump: Record<number, number>;
+  wallSlots: WallSlot[];
+  wallActiveId: string;
+  wallSoloId: string;
 }>();
 
 const emit = defineEmits<{
@@ -25,6 +29,9 @@ const emit = defineEmits<{
   (e: 'update:historyExpanded', val: boolean): void;
   (e: 'update:historyCategory', val: string): void;
   (e: 'play-history-movie', movie: MovieItem): void;
+  (e: 'focus-wall-slot', id: string): void;
+  (e: 'solo-wall-slot', id: string): void;
+  (e: 'remove-wall-slot', id: string): void;
 }>();
 
 function playlistEntryKey(item: PlaylistItem): string {
@@ -39,6 +46,13 @@ function onRowDragStart(ev: DragEvent, mediaId: number, epIdx: number) {
   if (!mediaId) return;
   setSplitDragData(ev, { mediaId, epIdx });
 }
+
+/** A history row carries no episode index; recover it from the last played path
+ *  so dragging a multi-episode entry opens the episode the user actually watched. */
+function historyEpIdx(m: MovieItem): number {
+  const idx = (m.videos || []).findIndex((v) => v.path === m.watch?.video_path);
+  return idx > 0 ? idx : 0;
+}
 </script>
 
 <template>
@@ -48,6 +62,31 @@ function onRowDragStart(ev: DragEvent, mediaId: number, epIdx: number) {
       <span class="pl-head-sub">{{ currentEntriesCount }} 项</span>
     </div>
     <div class="pl-scroll sa-scroll--y sa-scroll--thin">
+      <template v-if="wallSlots.length">
+        <div class="pl-section-title">分屏中 · {{ wallSlots.length }}</div>
+        <div
+          v-for="(s, i) in wallSlots"
+          :key="'wall-' + s.id"
+          class="pl-row"
+          :class="{ active: wallActiveId === s.id }"
+          draggable="true"
+          title="点击聚焦这一格；双击独占；拖到画面可替换其它格"
+          @dragstart="onRowDragStart($event, s.movieId, s.epIdx)"
+          @click="emit('focus-wall-slot', s.id)"
+          @dblclick="emit('solo-wall-slot', s.id)"
+        >
+          <span class="pl-index">{{ i + 2 }}</span>
+          <img v-if="s.poster" :src="s.poster" class="pl-thumb" draggable="false" />
+          <div class="pl-text">
+            <div class="pl-title">{{ s.title }}</div>
+            <div class="pl-sub">{{ s.epName || '分屏播放中' }}{{ wallSoloId === s.id ? ' · 独占' : '' }}</div>
+          </div>
+          <span class="pl-ops" @click.stop>
+            <button class="pl-op" title="独占这一格" @click="emit('solo-wall-slot', s.id)">▣</button>
+            <button class="pl-op" title="移出分屏" @click="emit('remove-wall-slot', s.id)">✕</button>
+          </span>
+        </div>
+      </template>
       <template v-if="activeMovie && activeMovie.videos.length > 1">
         <div class="pl-section-title">本片剧集 · {{ activeMovie.videos.length }}</div>
         <div
@@ -82,7 +121,7 @@ function onRowDragStart(ev: DragEvent, mediaId: number, epIdx: number) {
         @click="emit('play-playlist-item', item)"
       >
         <span class="pl-index">{{ idx + 1 }}</span>
-        <img v-if="item.thumb_url" :src="item.thumb_url" class="pl-thumb" />
+        <img v-if="item.thumb_url" :src="item.thumb_url" class="pl-thumb" draggable="false" />
         <div class="pl-text">
           <div class="pl-title">{{ item.title }}</div>
           <div class="pl-sub">{{ item.subtitle }}</div>
@@ -119,9 +158,17 @@ function onRowDragStart(ev: DragEvent, mediaId: number, epIdx: number) {
           :key="'hist-' + m.movie_id"
           class="pl-row"
           :class="{ active: currentKey.startsWith(`movie:${m.movie_id}:`) }"
+          draggable="true"
+          title="拖到画面即可分屏播放"
+          @dragstart="onRowDragStart($event, m.movie_id, historyEpIdx(m))"
           @click="emit('play-history-movie', m)"
         >
-          <img v-if="m.poster_url" :src="withPosterBust(m.poster_url, m.movie_id, posterBump)" class="pl-thumb" />
+          <img
+            v-if="m.poster_url"
+            :src="withPosterBust(m.poster_url, m.movie_id, posterBump)"
+            class="pl-thumb"
+            draggable="false"
+          />
           <span v-else class="pl-index">▶</span>
           <div class="pl-text">
             <div class="pl-title">{{ m.title }}</div>
