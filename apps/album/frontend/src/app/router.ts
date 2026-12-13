@@ -1,6 +1,6 @@
 import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router';
 
-export const VALID_TABS = ['photos', 'videos', 'movies', 'wall', 'hub', 'studio3d', 'duplicates', 'trash', 'settings'] as const;
+export const VALID_TABS = ['photos', 'videos', 'movies', 'hub', 'studio3d', 'duplicates', 'trash', 'settings'] as const;
 export type ValidTab = (typeof VALID_TABS)[number];
 
 const ACTIVE_TAB_KEY = 'spatial_album_active_tab';
@@ -33,11 +33,6 @@ const routes: RouteRecordRaw[] = [
     path: '/movies',
     name: 'movies',
     component: () => import('../components/MoviesWallView.vue'),
-  },
-  {
-    path: '/wall',
-    name: 'wall',
-    component: () => import('../components/movies/VideoWallView.vue'),
   },
   {
     path: '/hub',

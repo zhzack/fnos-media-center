@@ -11,7 +11,7 @@ import { useAutoHideChrome } from '../../domains/cinema/composables/useAutoHideC
 import { useTileKeys } from '../../domains/cinema/composables/useTileKeys';
 import { useTileProgress } from '../../domains/cinema/composables/useTileProgress';
 import type { WallSlot } from '../../domains/cinema/composables/useVideoWall';
-import { acquireLiveTranscode, releaseLiveTranscode } from '../../domains/cinema/composables/useVideoWall';
+import { acquireLiveTranscode, releaseLiveTranscode, setAspect } from '../../domains/cinema/composables/useVideoWall';
 
 const props = defineProps<{ slot: WallSlot; active: boolean }>();
 const emit = defineEmits<{ (e: 'remove'): void; (e: 'activate'): void }>();
@@ -100,6 +100,11 @@ async function loadMeta() {
   try {
     const res = await movieApi.getMovieMediaInfo(props.slot.movieId, props.slot.epIdx);
     mediaInfo.value = res.mediainfo || null;
+    // Feed the real aspect ratio to the layout scorer: it is what decides
+    // whether panes should sit side by side or stack.
+    const w = mediaInfo.value?.video?.width || mediaInfo.value?.width || 0;
+    const h = mediaInfo.value?.video?.height || mediaInfo.value?.height || 0;
+    if (w > 0 && h > 0) setAspect(props.slot.id, w / h);
   } catch {
     mediaInfo.value = null;
   } finally {

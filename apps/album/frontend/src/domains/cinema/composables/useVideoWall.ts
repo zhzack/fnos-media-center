@@ -1,9 +1,21 @@
 import { computed, ref } from 'vue';
 import type { MovieItem } from '../../../types';
 import { useToast } from '../../../composables/useToast';
+import {
+  layoutFor,
+  leafCount,
+  leafIds,
+  preferredDir,
+  removeLeaf,
+  setBarRatio,
+  splitLeaf,
+  swapLeaves,
+  type LayoutNode,
+  type LayoutPreset,
+} from './useWallLayout';
 
-/** One tile on the video wall. Snapshot fields are persisted so a reload can
- *  restore the grid without re-querying the catalog for every slot. */
+/** One pane of the player's split view. Snapshot fields are persisted so a
+ *  reload can restore the panes without re-querying the catalog. */
 export interface WallSlot {
   id: string;
   movieId: number;
@@ -18,81 +30,85 @@ export interface WallSlot {
   episodes: { name: string; path: string }[];
 }
 
-export const MAX_WALL_TILES = 4;
-const STORAGE_KEY = 'spatial_album_video_wall_v1';
-const SPLIT_KEY = 'spatial_album_video_wall_split_v1';
-/** How far a dragged divider may push a row/column, so no tile collapses. */
-const MIN_RATIO = 0.2;
-const MAX_RATIO = 0.8;
+/** The pane that hosts the page's real player. It is never removed: closing the
+ *  last extra pane simply returns the player to full width. */
+export const MAIN_SLOT_ID = 'main';
 
-function readStored(): WallSlot[] {
+const STORAGE_KEY = 'spatial_album_player_split_v2';
+
+interface StoredState {
+  slots: WallSlot[];
+  tree: LayoutNode;
+  preset: LayoutPreset;
+  manual: boolean;
+}
+
+function readStored(): StoredState | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as WallSlot[];
-    if (!Array.isArray(parsed)) return [];
-    return parsed
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredState;
+    if (!parsed || !Array.isArray(parsed.slots) || !parsed.tree) return null;
+    const slots = parsed.slots
       .filter((s) => s && typeof s.movieId === 'number' && s.movieId > 0)
-      .slice(0, MAX_WALL_TILES)
       .map((s) => ({ ...s, episodes: Array.isArray(s.episodes) ? s.episodes : [] }));
+    return {
+      slots,
+      tree: parsed.tree,
+      preset: (parsed.preset as LayoutPreset) || 'auto',
+      manual: Boolean(parsed.manual),
+    };
   } catch {
-    return [];
+    return null;
   }
 }
 
-function writeStored(items: WallSlot[]) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
-  } catch {
-    /* storage disabled: the wall still works for this session */
-  }
-}
+const stored = readStored();
 
-// Module-level so switching tabs away and back keeps the same grid alive.
-const slots = ref<WallSlot[]>(readStored());
-const activeId = ref<string>(slots.value[0]?.id ?? '');
+// Module-level so collapsing the player and coming back keeps the same panes.
+const slots = ref<WallSlot[]>(stored?.slots ?? []);
+const tree = ref<LayoutNode>(stored?.tree ?? { kind: 'leaf', slotId: MAIN_SLOT_ID });
+const preset = ref<LayoutPreset>(stored?.preset ?? 'auto');
+/** True once the user resized a divider or picked a preset by hand: from then on
+ *  adding a pane splits the focused one instead of re-flowing the whole wall. */
+const manual = ref(stored?.manual ?? false);
+const activeId = ref<string>(MAIN_SLOT_ID);
 const notice = ref('');
+/** Pixel aspect per pane, reported by each tile once its mediainfo lands. */
+const aspects = ref<Record<string, number>>({ [MAIN_SLOT_ID]: 16 / 9 });
+/** Aspect of the whole playback area, measured by the host. */
+const boxAspect = ref(16 / 9);
 
 function persist() {
-  writeStored(slots.value.map((s) => ({ ...s })));
-}
-
-function clampRatio(value: number): number {
-  if (!Number.isFinite(value)) return 0.5;
-  return Math.min(MAX_RATIO, Math.max(MIN_RATIO, value));
-}
-
-function readSplit(): { col: number; row: number } {
   try {
-    const raw = localStorage.getItem(SPLIT_KEY);
-    if (!raw) return { col: 0.5, row: 0.5 };
-    const parsed = JSON.parse(raw) as { col?: number; row?: number };
-    return { col: clampRatio(Number(parsed.col ?? 0.5)), row: clampRatio(Number(parsed.row ?? 0.5)) };
+    const state: StoredState = { slots: slots.value, tree: tree.value, preset: preset.value, manual: manual.value };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
-    return { col: 0.5, row: 0.5 };
+    /* storage disabled: the split still works for this session */
   }
 }
 
-const initialSplit = readSplit();
-/** Column / row split of the 2×2 grid, driven by the draggable dividers. */
-const splitCol = ref(initialSplit.col);
-const splitRow = ref(initialSplit.row);
-
-function setSplit(axis: 'col' | 'row', ratio: number) {
-  const value = clampRatio(ratio);
-  if (axis === 'col') splitCol.value = value;
-  else splitRow.value = value;
-  try {
-    localStorage.setItem(SPLIT_KEY, JSON.stringify({ col: splitCol.value, row: splitRow.value }));
-  } catch {
-    /* the split still applies for this session */
-  }
+function allIds(): string[] {
+  return [MAIN_SLOT_ID, ...slots.value.map((s) => s.id)];
 }
 
-function resetSplit() {
-  setSplit('col', 0.5);
-  setSplit('row', 0.5);
+function reflow() {
+  tree.value = layoutFor(manual.value ? 'grid' : preset.value, allIds(), aspects.value, boxAspect.value);
 }
+
+/** Keep the persisted tree honest: a slot list and a tree that drifted apart
+ *  (older payload, a crashed write) would render orphan panes. */
+function ensureTree() {
+  const expected = allIds();
+  const current = leafIds(tree.value);
+  const consistent =
+    current.length === expected.length &&
+    current.includes(MAIN_SLOT_ID) &&
+    expected.every((id) => current.includes(id));
+  if (!consistent) reflow();
+}
+
+ensureTree();
 
 function nextId(): string {
   return `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -113,10 +129,10 @@ function slotFromMovie(movie: MovieItem, epIdx: number): WallSlot {
   };
 }
 
-/** Add a movie/episode to the wall. Returns the slot, or null when full. */
+/** Add a movie/episode as an extra pane next to the player. */
 function addSlot(movie: MovieItem, epIdx = 0): WallSlot | null {
   if (!movie || movie.movie_id <= 0) {
-    notice.value = '在线播放暂不支持加入视频墙，请先下载到本地';
+    notice.value = '在线播放暂不支持分屏，请先把片子下载到本地';
     return null;
   }
   const dup = slots.value.find((s) => s.movieId === movie.movie_id && s.epIdx === epIdx);
@@ -124,12 +140,15 @@ function addSlot(movie: MovieItem, epIdx = 0): WallSlot | null {
     activeId.value = dup.id;
     return dup;
   }
-  if (slots.value.length >= MAX_WALL_TILES) {
-    notice.value = `最多同时播放 ${MAX_WALL_TILES} 路，先关掉一格再加`;
-    return null;
-  }
   const slot = slotFromMovie(movie, epIdx);
   slots.value = [...slots.value, slot];
+  aspects.value = { ...aspects.value, [slot.id]: 16 / 9 };
+  if (manual.value) {
+    const focus = activeId.value || MAIN_SLOT_ID;
+    tree.value = splitLeaf(tree.value, focus, preferredDir(boxAspect.value, aspects.value[focus] || 16 / 9), slot.id, 0.5);
+  } else {
+    tree.value = layoutFor(preset.value, allIds(), aspects.value, boxAspect.value);
+  }
   activeId.value = slot.id;
   notice.value = '';
   persist();
@@ -137,14 +156,22 @@ function addSlot(movie: MovieItem, epIdx = 0): WallSlot | null {
 }
 
 function removeSlot(id: string) {
+  if (id === MAIN_SLOT_ID) return;
   slots.value = slots.value.filter((s) => s.id !== id);
-  if (activeId.value === id) activeId.value = slots.value[0]?.id ?? '';
+  tree.value = removeLeaf(tree.value, id);
+  if (leafCount(tree.value) <= 1) {
+    tree.value = { kind: 'leaf', slotId: MAIN_SLOT_ID };
+    manual.value = false;
+  }
+  if (activeId.value === id) activeId.value = MAIN_SLOT_ID;
   persist();
 }
 
 function clearSlots() {
   slots.value = [];
-  activeId.value = '';
+  tree.value = { kind: 'leaf', slotId: MAIN_SLOT_ID };
+  activeId.value = MAIN_SLOT_ID;
+  manual.value = false;
   persist();
 }
 
@@ -161,44 +188,78 @@ function activate(id: string) {
   activeId.value = id;
 }
 
+/** Divider dragged: lock the user's proportions and stop auto re-flowing. */
+function setSplitRatio(key: string, ratio: number) {
+  tree.value = setBarRatio(tree.value, key, ratio);
+  manual.value = true;
+  persist();
+}
+
+/** Swap the payload of two panes, keeping the layout shape (drag a pane onto
+ *  another). Players are keyed by slot id, so both keep playing. */
+function moveSlot(fromId: string, toId: string) {
+  tree.value = swapLeaves(tree.value, fromId, toId);
+  persist();
+}
+
+function applyPreset(next: LayoutPreset) {
+  preset.value = next;
+  manual.value = next !== 'auto';
+  tree.value = layoutFor(next, allIds(), aspects.value, boxAspect.value);
+  persist();
+}
+
+/** Re-run the letterbox scorer, e.g. after the window changed shape. */
+function autoFill() {
+  preset.value = 'auto';
+  manual.value = false;
+  tree.value = layoutFor('auto', allIds(), aspects.value, boxAspect.value);
+  persist();
+}
+
+export function setAspect(slotId: string, aspect: number) {
+  if (!Number.isFinite(aspect) || aspect <= 0) return;
+  const prev = aspects.value[slotId];
+  if (prev && Math.abs(prev - aspect) < 0.02) return;
+  aspects.value = { ...aspects.value, [slotId]: aspect };
+  if (!manual.value) tree.value = layoutFor(preset.value, allIds(), aspects.value, boxAspect.value);
+}
+
+export function setBoxAspect(aspect: number) {
+  if (!Number.isFinite(aspect) || aspect <= 0) return;
+  if (Math.abs(boxAspect.value - aspect) < 0.02) return;
+  boxAspect.value = aspect;
+  if (!manual.value) tree.value = layoutFor(preset.value, allIds(), aspects.value, boxAspect.value);
+}
+
+const canAdd = computed(() => true);
+const tileCount = computed(() => slots.value.length);
+const isSplit = computed(() => leafCount(tree.value) > 1);
+
 /**
  * Add a title from anywhere in the app (catalog card, detail page) and report
  * the outcome inline: the caller stays on the catalog page, so a toast is the
- * only feedback it can give.
+ * only feedback it can give. The player picks the panes up when it opens.
  */
 export function addMovieToWall(movie: MovieItem, epIdx = 0): boolean {
   const before = slots.value.length;
   const slot = addSlot(movie, epIdx);
   const { showToast } = useToast();
   if (!slot) {
-    showToast(notice.value || '加入多屏失败', 'warn');
+    showToast(notice.value || '加入分屏失败', 'warn');
     return false;
   }
   showToast(
-    slots.value.length > before ? `已加入多屏播放：${slot.title}` : `这一集已在多屏里：${slot.title}`,
+    slots.value.length > before ? `已加入分屏：${slot.title}` : `这一集已在分屏里：${slot.title}`,
     slots.value.length > before ? 'ok' : 'info'
   );
   return true;
 }
 
-/** Move a tile to another grid position (drag & drop on the wall). */
-function moveSlot(from: number, to: number) {
-  const list = slots.value;
-  if (from === to || from < 0 || to < 0 || from >= list.length || to >= list.length) return;
-  const next = [...list];
-  const [moved] = next.splice(from, 1);
-  next.splice(to, 0, moved);
-  slots.value = next;
-  persist();
-}
-
-const canAdd = computed(() => slots.value.length < MAX_WALL_TILES);
-const tileCount = computed(() => slots.value.length);
-
-/** How many tiles may run a live transcode at once. Each live remux+transcode
+/** How many panes may run a live transcode at once. Each live remux+transcode
  *  used ~1 core while software-encoded; VAAPI encoding dropped it to ~0.9 core
- *  for the whole wall, so all four tiles can stream at once on the 4-core NAS.
- *  Direct-play and passthrough tiles are never limited (Range reads / copy). */
+ *  for the whole wall, so the pane count is not limited — overflow panes wait
+ *  for the disk cache instead of spawning another ffmpeg. */
 export const MAX_LIVE_TRANSCODES = 4;
 let liveTranscodes = 0;
 
@@ -219,19 +280,26 @@ export function liveTranscodeCount(): number {
 export function useVideoWall() {
   return {
     slots,
+    tree,
+    preset,
+    manual,
     activeId,
     notice,
+    aspects,
+    boxAspect,
     canAdd,
     tileCount,
-    splitCol,
-    splitRow,
-    setSplit,
-    resetSplit,
+    isSplit,
     addSlot,
     removeSlot,
     clearSlots,
     setEpisode,
     moveSlot,
     activate,
+    setSplitRatio,
+    applyPreset,
+    autoFill,
+    setAspect,
+    setBoxAspect,
   };
 }

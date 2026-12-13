@@ -6,7 +6,8 @@ const props = defineProps<{
   items: MovieItem[];
   loading: boolean;
   canAdd: boolean;
-  maxTiles: number;
+  /** 0 means "no fixed limit"; the hint is then hidden. */
+  maxTiles?: number;
 }>();
 
 const emit = defineEmits<{
@@ -25,7 +26,7 @@ function onInput(ev: Event) {
   <div class="wall-picker" @click.self="emit('close')">
     <div class="wall-picker-panel">
       <header>
-        <h3>添加到视频墙</h3>
+        <h3>添加到分屏</h3>
         <button type="button" class="wall-btn ghost" @click="emit('close')">关闭</button>
       </header>
       <div class="wall-search">
@@ -56,7 +57,9 @@ function onInput(ev: Event) {
         </li>
       </ul>
       <p v-if="!props.items.length && !props.loading" class="wall-picker-hint">没有匹配的影片</p>
-      <p v-if="!props.canAdd" class="wall-picker-hint">已满 {{ props.maxTiles }} 路，先关掉一格再加</p>
+      <p v-if="!props.canAdd" class="wall-picker-hint">
+        已满 {{ props.maxTiles }} 路，先关掉一格再加
+      </p>
     </div>
   </div>
 </template>

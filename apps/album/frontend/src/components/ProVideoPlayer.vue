@@ -31,6 +31,8 @@ const props = withDefaults(
     remuxOffsetSec?: number;
     knownDurationSec?: number;
     streamType?: 'mp4' | 'hls';
+    /** Another pane owns the keyboard (split view). */
+    keyboardMuted?: boolean;
   }>(),
   {
     episodeIndex: 0,
@@ -873,7 +875,7 @@ function onGlobalKeyDown(ev: KeyboardEvent) {
     }
   }
 
-  if (!appSettings.value.enable_video_shortcuts) return;
+  if (!appSettings.value.enable_video_shortcuts || props.keyboardMuted) return;
 
   const sc = appSettings.value.player_shortcuts || {};
   const step = Number(appSettings.value.video_seek_step_sec) || 5;
@@ -968,7 +970,6 @@ onMounted(async () => {
   document.addEventListener('fullscreenchange', updateFullscreenState);
   document.addEventListener('webkitfullscreenchange', updateFullscreenState);
   updateFullscreenState();
-
   if (appSettings.value.video_default_fullscreen && !isAnyFullscreen.value) {
     await toggleFullscreen();
   }

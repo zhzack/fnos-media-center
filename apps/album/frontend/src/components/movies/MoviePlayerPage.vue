@@ -6,6 +6,8 @@ import { formatBytes, formatDuration } from '../../composables/useFormat';
 import type { MovieItem, MovieMediaInfo, PlaylistItem } from '../../types';
 import ProVideoPlayer from '../ProVideoPlayer.vue';
 import PlaylistSidePane from './PlaylistSidePane.vue';
+import PlayerSplitHost from './PlayerSplitHost.vue';
+import PlayerStageOverlay from './PlayerStageOverlay.vue';
 import { withPosterBust } from './movieUtils';
 import { fmtOnlineBytes, useOnlineCinema } from '../../domains/cinema/composables/useOnlineCinema';
 import { useHlsCache } from '../../domains/cinema/composables/useHlsCache';
@@ -57,6 +59,9 @@ const emit = defineEmits<{
 }>();
 
 const playerRef = ref<InstanceType<typeof ProVideoPlayer> | null>(null);
+/** The split view routes shortcuts to whichever pane has focus; the main player
+ *  must stop listening when a side pane owns them. */
+const mainKeyboard = ref(true);
 const theaterMode = ref(false);
 const showMediaInfo = ref(false);
 const showAudioMenu = ref(false);
@@ -121,6 +126,19 @@ const streamSrc = computed(() => {
     if (remuxStartSec.value > 2) params.set('start', String(Math.floor(remuxStartSec.value)));
   }
   return `/api/v1/movies/${props.movie.movie_id}/stream?${params.toString()}`;
+});
+
+/** The online/corrupt panels replace the whole stage, so the split host only
+ *  mounts when there is a real stream to play. */
+const showStageOverlay = computed(() =>
+  (!isOnline.value && Boolean(corruptFileError.value)) || (isOnline.value && (!streamSrc.value || online.isBusy.value)));
+
+/** Aspect of the film in the main pane, so the layout scorer knows how wide it
+ *  wants to be instead of assuming 16:9. */
+const mainAspect = computed(() => {
+  const w = mediaInfo.value?.video?.width || mediaInfo.value?.width || 0;
+  const h = mediaInfo.value?.video?.height || mediaInfo.value?.height || 0;
+  return w > 0 && h > 0 ? w / h : 0;
 });
 
 const absoluteDirectStreamUrl = computed(() => {
@@ -591,66 +609,52 @@ defineExpose({
       }"
     >
       <div class="mpp-video-box">
-        <div v-if="!isOnline && corruptFileError" class="mpp-online-overlay">
-          <div style="color: #fca5a5; font-weight: 600; max-width: 560px;">⚠️ {{ corruptFileError }}</div>
-          <div style="font-size: 12px; color: var(--muted);">可在详情页「更多操作」中删除残缺文件并重新下载，或直接改用在线播放：</div>
-          <div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;">
-            <button class="btn-sm primary" @click="openOnlineFallback">🌐 改用在线播放 / 重新寻源</button>
-            <button class="btn-sm" @click="emit('back-detail')">← 返回详情页管理文件</button>
-          </div>
-        </div>
-        <div
-          v-else-if="isOnline && (!streamSrc || online.isBusy.value)"
-          class="mpp-online-overlay"
-        >
-          <template v-if="online.isBusy.value || (online.engine.value === 'torrent' && online.torrHash.value && !online.torrError.value)">
-            <div>⏳ {{ online.engine.value === 'kazumi' ? '正在解析在线直链视频流...' : (online.torrStat.value || '正在连接 NAS TorrServer 解析种子文件列表...') }}</div>
-            <div v-if="online.engine.value === 'torrent' && online.torrTotalPeers.value > 0" style="font-size: 12px; color: var(--muted);">
-              Peers: {{ online.torrActivePeers.value }}/{{ online.torrTotalPeers.value }} · {{ fmtOnlineBytes(online.torrSpeed.value) }}/s
-            </div>
-          </template>
-          <template v-else-if="online.kazumiError.value || online.torrError.value">
-            <div style="color: #fca5a5;">⚠️ {{ online.engine.value === 'kazumi' ? online.kazumiError.value : online.torrError.value }}</div>
-            <div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;">
-              <button v-if="online.engine.value === 'kazumi' && online.torrResults.value.length" class="btn-sm primary" @click="online.switchEngine('torrent')">⚡ 切换磁力秒播 ({{ online.torrResults.value.length }})</button>
-              <button class="btn-sm" @click="emit('back-detail')">← 返回详情页换源</button>
-              <a v-if="online.fallbackPageUrl.value" :href="online.fallbackPageUrl.value" target="_blank" rel="noopener" class="btn-sm" style="text-decoration: none;">🔗 打开原站</a>
-            </div>
-          </template>
-          <template v-else>
-            <div>暂无可用在线片源</div>
-            <button class="btn-sm primary" @click="emit('back-detail')">← 返回详情页搜源</button>
-          </template>
-        </div>
-        <ProVideoPlayer
-          v-else
-          ref="playerRef"
-          :src="streamSrc"
-          :stream-type="isHls ? 'hls' : onlineStream.streamType"
-          media-kind="movie"
-          :media-id="movie.movie_id"
-          :episode-index="activeEpIdx"
-          :initial-time="isHls ? hlsResumeSec : (remuxMode ? 0 : initialSeekTime)"
-          :poster="isOnline ? (movie.fanart_url || movie.poster_url) : withPosterBust(movie.fanart_url || movie.poster_url, movie.movie_id, posterBump)"
-          :title="movie.title"
-          :autoplay="true"
-          fullscreen-target-id="movie-player-stage"
-          :playlist-open="stageFullscreen && showPlayerPlaylist"
-          :show-theater-button="true"
-          :theater-mode="theaterMode"
-          :remux-mode="playerRemuxMode"
-          :remux-offset-sec="playerRemuxMode ? remuxStartSec : 0"
-          :known-duration-sec="mediaInfo?.duration_sec || 0"
-          @remux-seek="onRemuxSeek"
-          @media-error="onPlayerMediaError"
-          @timeupdate="onPlayerTimeUpdate"
-          @pause="(c, d) => emit('pause', c, d)"
-          @ended="(d) => emit('ended', d)"
-          @prev="emit('prev')"
-          @next="emit('next')"
-          @toggle-playlist="emit('toggle-playlist')"
-          @toggle-theater="theaterMode = !theaterMode"
+        <PlayerStageOverlay
+          v-if="showStageOverlay"
+          :is-online="isOnline"
+          :stream-src="streamSrc"
+          :corrupt-error="corruptFileError"
+          :online="online"
+          @back-detail="emit('back-detail')"
+          @online-fallback="openOnlineFallback"
         />
+        <PlayerSplitHost
+          v-else
+          :main-aspect="mainAspect"
+          @update:main-keyboard="mainKeyboard = $event"
+        >
+          <template #primary>
+          <ProVideoPlayer
+            ref="playerRef"
+            :src="streamSrc"
+            :stream-type="isHls ? 'hls' : onlineStream.streamType"
+            media-kind="movie"
+            :media-id="movie.movie_id"
+            :episode-index="activeEpIdx"
+            :initial-time="isHls ? hlsResumeSec : (remuxMode ? 0 : initialSeekTime)"
+            :poster="isOnline ? (movie.fanart_url || movie.poster_url) : withPosterBust(movie.fanart_url || movie.poster_url, movie.movie_id, posterBump)"
+            :title="movie.title"
+            :autoplay="true"
+            fullscreen-target-id="movie-player-stage"
+            :keyboard-muted="!mainKeyboard"
+            :playlist-open="stageFullscreen && showPlayerPlaylist"
+            :show-theater-button="true"
+            :theater-mode="theaterMode"
+            :remux-mode="playerRemuxMode"
+            :remux-offset-sec="playerRemuxMode ? remuxStartSec : 0"
+            :known-duration-sec="mediaInfo?.duration_sec || 0"
+            @remux-seek="onRemuxSeek"
+            @media-error="onPlayerMediaError"
+            @timeupdate="onPlayerTimeUpdate"
+            @pause="(c, d) => emit('pause', c, d)"
+            @ended="(d) => emit('ended', d)"
+            @prev="emit('prev')"
+            @next="emit('next')"
+            @toggle-playlist="emit('toggle-playlist')"
+            @toggle-theater="theaterMode = !theaterMode"
+          />
+          </template>
+        </PlayerSplitHost>
 
         <!-- 片尾倒计时自动切下一集浮条 -->
         <div v-if="outroRemainingSec > 0" class="mpp-outro-overlay">
@@ -834,12 +838,6 @@ defineExpose({
   grid-area: side;
   min-width: 0;
 }
-.mpp-online-overlay {
-  width: 100%; aspect-ratio: 16 / 9; background: #070b14; border-radius: 10px;
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
-  padding: 20px; text-align: center; color: var(--ui-text-soft); font-size: 13.5px;
-}
-
 .mpp-stage.theater-active .mpp-video-box {
   border-radius: 0;
   width: 100%;
@@ -907,6 +905,8 @@ defineExpose({
   height: 100vh;
   border-radius: 0;
 }
+
+.mpp-stage:fullscreen :deep(.psh-root.is-split), .mpp-stage:-webkit-full-screen :deep(.psh-root.is-split) { height: 100%; }
 
 .mpp-stage:fullscreen :deep(.pvp-root),
 .mpp-stage:-webkit-full-screen :deep(.pvp-root),

@@ -2,6 +2,7 @@
 import { formatBytes } from '../../composables/useFormat';
 import type { MovieItem, PlaylistItem } from '../../types';
 import { categoryLabel, withPosterBust } from './movieUtils';
+import { setSplitDragData } from '../../domains/cinema/composables/useSplitDrag';
 
 defineProps<{
   activeMovie: MovieItem | null;
@@ -31,6 +32,13 @@ function playlistEntryKey(item: PlaylistItem): string {
     ? `photo:${item.media_id}`
     : `movie:${item.media_id}:${item.episode_index || 0}`;
 }
+
+/** Rows are drag sources for the split view: dropping one on the player opens it
+ *  in a new pane instead of replacing what is playing. */
+function onRowDragStart(ev: DragEvent, mediaId: number, epIdx: number) {
+  if (!mediaId) return;
+  setSplitDragData(ev, { mediaId, epIdx });
+}
 </script>
 
 <template>
@@ -47,6 +55,9 @@ function playlistEntryKey(item: PlaylistItem): string {
           :key="'ep-' + v.path"
           class="pl-row"
           :class="{ active: activeEpIdx === idx }"
+          draggable="true"
+          title="拖到画面即可分屏播放"
+          @dragstart="onRowDragStart($event, activeMovie.movie_id, idx)"
           @click="emit('play-episode', idx)"
         >
           <span class="pl-index">{{ idx + 1 }}</span>
@@ -65,6 +76,9 @@ function playlistEntryKey(item: PlaylistItem): string {
         :key="item.item_id"
         class="pl-row"
         :class="{ active: currentKey === playlistEntryKey(item) }"
+        :draggable="item.media_kind === 'movie'"
+        :title="item.media_kind === 'movie' ? '拖到画面即可分屏播放' : ''"
+        @dragstart="onRowDragStart($event, item.media_id, item.episode_index || 0)"
         @click="emit('play-playlist-item', item)"
       >
         <span class="pl-index">{{ idx + 1 }}</span>
@@ -172,6 +186,12 @@ function playlistEntryKey(item: PlaylistItem): string {
   cursor: pointer;
   border: 1px solid transparent;
   background: var(--bg-surface);
+}
+.pl-row[draggable='true'] {
+  cursor: grab;
+}
+.pl-row[draggable='true']:active {
+  cursor: grabbing;
 }
 .pl-row:hover { border-color: var(--border-strong); background: var(--bg-hover); }
 .pl-row.active { border-color: var(--brand); background: var(--brand-surface); }

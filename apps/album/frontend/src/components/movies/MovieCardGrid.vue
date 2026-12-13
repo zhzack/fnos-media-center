@@ -486,7 +486,7 @@ function cardSubtitle(m: MovieItem): string {
               >
                 ➕
               </button>
-              <button class="card-mini-btn" title="加入多屏播放" @click="addMovieToWall(m)">⊞</button>
+              <button class="card-mini-btn" title="加入分屏播放" @click="addMovieToWall(m)">⊞</button>
               <button
                 v-if="!hideJav && m.category === 'jav'"
                 class="card-mini-btn"
