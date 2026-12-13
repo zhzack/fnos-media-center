@@ -17,7 +17,9 @@
 | 文档 | 内容 | 备注 |
 |---|---|---|
 | [`09-fnos-album-app-and-api.md`](09-fnos-album-app-and-api.md) | 相册 App 的能力、HTTP API、打包部署、**运行时拓扑（实测）** | API 契约以 §3 为准 |
-| [`15-data-ownership.md`](15-data-ownership.md) | 15 张表归谁、`migrations.py` 怎么用、跨域为什么不许读表 | 改表结构前必读 |
+| [`15-data-ownership.md`](15-data-ownership.md) | 25 张表归谁、`migrations.py` 怎么用、跨域为什么不许读表 | 改表结构前必读 |
+| [`21-video-playback-performance.md`](21-video-playback-performance.md) | 视频播放性能诊断、VAAPI 硬解、落盘 HLS 缓存与播放器内分屏视频墙实现 | 权威（现状） |
+| [`22-media-library-layout.md`](22-media-library-layout.md) | 媒体库目录规范（电影/剧集/JAV）、历史迁移记录与收件箱自动整理流水线 | 权威（现状） |
 | [`08-nas-photos-and-history.md`](08-nas-photos-and-history.md) | 3D 侧直连 NAS 照片（SMB / 飞牛 `photo.db`）、产物映射、生成历史库 | 旧路径，计划 M4 收口为适配层 |
 | [`07-http-api-guide.md`](07-http-api-guide.md) | 8765 的 REST 接口与工作台用法 | |
 | [`13-baseline-2026-12-06.md`](13-baseline-2026-12-06.md) | T0 基线：备份、环境、测试结果、前端构建、NAS 拓扑、数据库备份校验 | 改动前对照用 |
@@ -32,7 +34,7 @@
 | [`20-next-gen/02-架构设计.md`](20-next-gen/02-架构设计.md) | 媒体中心 v2.1 架构设计（轻子包、任务/事件瘦身、迁移路径） | v2.1 修订草案（待终审） |
 | [`20-next-gen/03-UI设计系统.md`](20-next-gen/03-UI设计系统.md) | 媒体中心 v2.1 UI 设计系统（暗色默认、T1–T5 模板、组件收敛） | v2.1 修订草案（待终审） |
 | [`20-next-gen/04-prototype.html`](20-next-gen/04-prototype.html) | 设计系统可交互 HTML 原型（暗色默认、移动端底栏、选择模式交互） | 原型参考 |
-| [`20-next-gen/06-v2.2-演进与待办清单.md`](20-next-gen/06-v2.2-演进与待办清单.md) | 多源资源路由矩阵（ACGNX/Nyaa/Sukebei）、边下边播（TorrServer/qBittorrent）与 P0–P3 演进清单 | **演进待办（v2.2）** |
+| [`20-next-gen/06-v2.2-演进与待办清单.md`](20-next-gen/06-v2.2-演进与待办清单.md) | 多源资源路由矩阵（ACGNX/Nyaa/Sukebei）、边下边播（TorrServer/qBittorrent）与 P0–P3 演进清单 | **已完成（v2.2 P0–P3）** |
 | [`12-plan-v2-review.md`](12-plan-v2-review.md) | 对 V2.0 的逐条评审：数据核对、六条硬编码假设、重复建设、顺序裁决、遗漏事实 | 过程记录 |
 | [`飞牛NAS媒体中心_整体架构调整与全量整改实施计划_V2.0.md`](飞牛NAS媒体中心_整体架构调整与全量整改实施计划_V2.0.md) | 初版计划 | **已被 V2.1 取代**，勿按它执行 |
 | [`11-refactor-plan.md`](11-refactor-plan.md) | 按「媒体中心为主产品」重排的修改计划 | **已被 V2.1 取代**，保留为过程记录 |

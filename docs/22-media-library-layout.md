@@ -54,21 +54,20 @@ DB 侧对 26 行执行了原地 `UPDATE`（`folder_path`、`primary_video_path`�
 
 结果：244 → 238 张卡；电影库重名卡 0 组；`Sample` / `Featurettes` / `zhw*` 卡片全部消失。
 
-## 4. 已知遗留
+## 4. 已知遗留与 2026-12-14 收尾记录
 
-- **无海报的条目暂时补不了**：电影库 28 / Hitachi 23 / DM003 1 / 番剧 1 个夹里没有 `poster.jpg`。
+- **无海报的条目暂时补不了（待恢复代理）**：电影库 28 / Hitachi 23 / DM003 1 / 番剧 1 个夹里没有 `poster.jpg`。
   根因不是代码：NAS 上 mihomo 的 `媒体库` fallback 组所有节点都不可用
   （日志 `rejected username/password` 与 `i/o timeout`，逐节点 delay 测试全部失败），
   `api.themoviedb.org` / `image.tmdb.org` 的 TLS 握手被中断。
   需先恢复该代理组的节点/订阅，再在整理面板点「补刮削」即可批量回填。
   相关缺陷已修：`_write_movie_sidecars` 原本"先删旧图再下载"，下载失败会永久丢图；
   现在统一走 `cinema/art_sync.py::sync_art`：先攥住现有图片，下载失败时回填（`scraper_and_subs.py`）。
-- **番剧同片多来源重复**：`异国日记` 2 张、`向山进发` / `Yama no Susume` 5 张。
-  每份都是完整的 1080p 合集，删哪份属于口味偏好（VCB-Studio / Nekomoe / 原盘），留给人工决定。
-- 少量单片夹的 nfo 身份错误（如 `少数派报告/movie.nfo` 写成「围棋少年」），需要单独重刮。
-- `网剧/` 仍在电影库根目录（72GB），但三张卡已用 `category_override='series'` 标成剧集，
-  `128` 的错误 nfo 也已从「黑白无双 第二季」修正为「暗影蜘蛛侠 (2026)」。
-  若要彻底搬出电影库，需要新建剧集库并同步改路径，属另一轮迁移。
+- **已收尾（2026-12-14，备份与隔离位于各盘 `.migrate_backup/20261214/`）**：
+  - `异国日记`：保留 MP4 简日硬字版（`id=35`，13 集，2.17 GB，直连免转码），MKV 版已安全隔离；
+  - `向山进发 / Yama no Susume`：原两套目录各缺几季导致 5 张卡，现已合并为 1 张标准多季卡 `向山进发 (2013)/Season 01~04 + Specials`（`id=15086`，72 集），残缺 S2 与重复 OVA 已隔离；
+  - 3 处错误 NFO：`少数派报告`（原误写围棋少年）、`超能陆战队`（原误写巨神战击队）、`The Machinist (2004)`（原误写 snap, crack, pop…）已备份旧 NFO/错图并重写准确 NFO 重扫；
+  - `网剧/` 独立迁出：电影库 `mov_cinema` 根路径收窄至 `/vol00/ST1000NM0033-9ZM173/电影`（盘根 4 部散片迁入并同步 DB 路径，保留观看进度；残留 `.aria2` 已隔离），`/vol00/ST1000NM0033-9ZM173/网剧` 已独立注册为 `剧集库 (mov_series, category=series)`。
 
 ## 5. JAV 库：统一为 `<片商>/<番号>/`
 
@@ -131,7 +130,10 @@ DB 侧对 26 行执行了原地 `UPDATE`（`folder_path`、`primary_video_path`�
 4. 电影：解析发布名 → 复用影视墙的候选搜索与打分 → **≥72 分**才建 `片名 (年份)/`、
    改名 `片名 (年份).mkv`、写 `movie.nfo`+海报（识别结果直接落盘）→ 全库重扫。
    分数不够就 `hold`，文件留在收件箱，面板里能看到原因；绝不靠目录名猜。
-5. 剧集/番剧（带集号、同目录多集）：一律 `hold`，多集归并语义未定，不自动猜。
+5. 剧集/番剧（`series_planner.py`）：解析 `SxxExx` / `第XX集` / `EPxx` 及字幕组 `[Sub] Title - 05` 命名；
+   **优先离线匹配库内已有剧集/番剧目录**（`existing_series_index`，不依赖 TMDB），直接追加到 `<已有剧目录>/Season XX/<剧名> - SxxExx.ext`；
+   新剧则按番剧/剧集路由至对应目标库，经 `search_fn(..., media_hint="tv")` 识别且 **≥72 分**才创建 `<剧名 (年份)>/Season XX/` 并在首集落盘 `tvshow.nfo`+海报；
+   已有同季同集或识别不确定一律 `hold`，绝不覆盖、绝不瞎猜。
 6. 广告/碎片（<20MB 或命中引流关键词且 <300MB）隔离到 `library_quarantine`，不进墙。
 7. 每次 `apply` 写备份 manifest（`library_backup/<日期>/<plan_id>.json`），
    并在同一事务里把 `movies` / `watch_history` 的路径一起改掉。
