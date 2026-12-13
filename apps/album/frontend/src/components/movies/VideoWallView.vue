@@ -3,9 +3,11 @@ import { computed, onMounted, ref } from 'vue';
 import { movieApi } from '../../api/movieApi';
 import type { MovieItem } from '../../types';
 import VideoWallTile from './VideoWallTile.vue';
+import WallPicker from './WallPicker.vue';
 import { MAX_WALL_TILES, useVideoWall } from '../../domains/cinema/composables/useVideoWall';
 
-const { slots, activeId, notice, canAdd, addSlot, removeSlot, clearSlots, activate, setEpisode } = useVideoWall();
+const { slots, activeId, notice, canAdd, addSlot, removeSlot, clearSlots, activate, setEpisode, moveSlot } =
+  useVideoWall();
 
 const pickerOpen = ref(false);
 const query = ref('');
@@ -13,6 +15,52 @@ const results = ref<MovieItem[]>([]);
 const loading = ref(false);
 const recent = ref<MovieItem[]>([]);
 const epPickerFor = ref<string>('');
+
+/** Drag & drop reorder: the grid order is persisted, players are keyed by slot
+ *  id so moving a tile never remounts (and never interrupts) its video. */
+const dragFrom = ref(-1);
+const dropTo = ref(-1);
+
+function onDragStart(ev: DragEvent, idx: number) {
+  dragFrom.value = idx;
+  if (ev.dataTransfer) {
+    ev.dataTransfer.effectAllowed = 'move';
+    ev.dataTransfer.setData('text/plain', String(idx));
+  }
+}
+
+function onDragOver(idx: number) {
+  if (dragFrom.value < 0) return;
+  dropTo.value = idx;
+}
+
+function onDragLeave(idx: number) {
+  if (dropTo.value === idx) dropTo.value = -1;
+}
+
+function onDrop(idx: number) {
+  if (dragFrom.value >= 0) moveSlot(dragFrom.value, idx);
+  dragFrom.value = -1;
+  dropTo.value = -1;
+}
+
+function onDragEnd() {
+  dragFrom.value = -1;
+  dropTo.value = -1;
+  lastDragEndAt = Date.now();
+}
+
+let lastDragEndAt = 0;
+
+/** Touch fallback: HTML5 drag never fires on touch screens, so a tap on the grip
+ *  moves the tile one position forward. */
+function nudgeSlot(idx: number) {
+  if (Date.now() - lastDragEndAt < 250) return; // the click that follows a drag
+  // Mouse users drag; only touch pointers fall back to tap-to-move, so a stray
+  // click on the grip never reorders the wall by accident.
+  if (!window.matchMedia('(pointer: coarse)').matches) return;
+  if (slots.value.length > 1) moveSlot(idx, (idx + 1) % slots.value.length);
+}
 
 const gridClass = computed(() => `g${Math.max(1, Math.min(MAX_WALL_TILES, slots.value.length || 1))}`);
 
@@ -91,7 +139,7 @@ onMounted(() => {
     <header class="wall-head">
       <div class="wall-head-main">
         <h2>多屏播放</h2>
-        <p>同屏最多 {{ MAX_WALL_TILES }} 路，各自独立进度、音量与画质</p>
+        <p>同屏最多 {{ MAX_WALL_TILES }} 路，各自独立进度、音量与画质；双击画面全屏，拖动左侧 ⠿ 调整位置</p>
       </div>
       <div class="wall-head-actions">
         <span class="wall-count">{{ slots.length }}/{{ MAX_WALL_TILES }}</span>
@@ -109,7 +157,26 @@ onMounted(() => {
     </div>
 
     <div v-else class="wall-grid" :class="gridClass">
-      <div v-for="slot in slots" :key="slot.id" class="wall-cell">
+      <div
+        v-for="(slot, i) in slots"
+        :key="slot.id"
+        class="wall-cell"
+        :class="{ dragging: dragFrom === i, 'drop-target': dropTo === i && dragFrom !== i }"
+        @dragover.prevent="onDragOver(i)"
+        @dragleave="onDragLeave(i)"
+        @drop.prevent="onDrop(i)"
+      >
+        <button
+          type="button"
+          class="wall-grip"
+          draggable="true"
+          title="拖动调整位置（触屏可点按后移一位）"
+          @dragstart.stop="onDragStart($event, i)"
+          @dragend="onDragEnd"
+          @click.stop="nudgeSlot(i)"
+        >
+          ⠿
+        </button>
         <VideoWallTile
           :slot="slot"
           :active="activeId === slot.id"
@@ -138,38 +205,17 @@ onMounted(() => {
       </div>
     </div>
 
-    <div v-if="pickerOpen" class="wall-picker" @click.self="pickerOpen = false">
-      <div class="wall-picker-panel">
-        <header>
-          <h3>添加到视频墙</h3>
-          <button type="button" class="wall-btn ghost" @click="pickerOpen = false">关闭</button>
-        </header>
-        <div class="wall-search">
-          <input
-            v-model="query"
-            type="search"
-            placeholder="搜索片名，回车查找"
-            @keyup.enter="search"
-          />
-          <button type="button" class="wall-btn" :disabled="loading" @click="search">查找</button>
-        </div>
-        <p class="wall-picker-hint">{{ query.trim() ? '搜索结果' : '继续观看' }}</p>
-        <ul class="wall-picker-list">
-          <li v-for="m in displayed" :key="m.movie_id">
-            <button type="button" :disabled="!canAdd" @click="addMovie(m)">
-              <img v-if="m.poster_url" :src="m.poster_url" alt="" loading="lazy" />
-              <span class="wall-pick-title">{{ m.title }}</span>
-              <span class="wall-pick-meta">
-                {{ m.year || '' }} {{ m.episode_count > 1 ? `· ${m.episode_count} 集` : '' }}
-              </span>
-              <span v-if="m.watch?.percent" class="wall-pick-progress">{{ Math.round(m.watch.percent) }}%</span>
-            </button>
-          </li>
-        </ul>
-        <p v-if="!displayed.length && !loading" class="wall-picker-hint">没有匹配的影片</p>
-        <p v-if="!canAdd" class="wall-picker-hint">已满 {{ MAX_WALL_TILES }} 路，先关掉一格再加</p>
-      </div>
-    </div>
+    <WallPicker
+      v-if="pickerOpen"
+      v-model:query="query"
+      :items="displayed"
+      :loading="loading"
+      :can-add="canAdd"
+      :max-tiles="MAX_WALL_TILES"
+      @close="pickerOpen = false"
+      @search="search"
+      @add="addMovie"
+    />
   </section>
 </template>
 
@@ -284,6 +330,45 @@ onMounted(() => {
 .wall-cell :deep(.wall-tile) {
   flex: 1;
 }
+.wall-grip {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 54px;
+  margin-top: -27px;
+  font-size: 13px;
+  color: #cbd5e1;
+  cursor: grab;
+  background: rgba(0, 0, 0, 0.45);
+  border: 0;
+  border-radius: 0 6px 6px 0;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.wall-cell:hover .wall-grip,
+.wall-grip:focus-visible {
+  opacity: 1;
+}
+.wall-grip:active {
+  cursor: grabbing;
+}
+.wall-cell.dragging {
+  opacity: 0.45;
+}
+.wall-cell.drop-target::after {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  pointer-events: none;
+  content: '';
+  border: 2px dashed var(--domain-cinema, #7c5cff);
+  border-radius: 10px;
+}
 .wall-ep-btn {
   position: absolute;
   top: 34px;
@@ -324,101 +409,5 @@ onMounted(() => {
 .wall-ep-pop button:hover,
 .wall-ep-pop button.on {
   background: rgba(124, 92, 255, 0.25);
-}
-.wall-picker {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-  background: rgba(3, 6, 10, 0.72);
-}
-.wall-picker-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  width: min(720px, 100%);
-  max-height: 78vh;
-  padding: 16px;
-  background: #0d1219;
-  border: 1px solid var(--v2-border, #1e2633);
-  border-radius: 12px;
-}
-.wall-picker-panel header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.wall-picker-panel h3 {
-  margin: 0;
-  font-size: 15px;
-}
-.wall-search {
-  display: flex;
-  gap: 8px;
-}
-.wall-search input {
-  flex: 1;
-  padding: 7px 10px;
-  font-size: 12px;
-  color: var(--v2-text, #e5eaf2);
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid var(--v2-border, #1e2633);
-  border-radius: 8px;
-}
-.wall-picker-hint {
-  margin: 0;
-  font-size: 11px;
-  color: var(--v2-muted, #8b98a9);
-}
-.wall-picker-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 8px;
-  padding: 0;
-  margin: 0;
-  overflow: auto;
-  list-style: none;
-}
-.wall-picker-list button {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  width: 100%;
-  padding: 0 0 6px;
-  overflow: hidden;
-  color: var(--v2-text, #e5eaf2);
-  text-align: left;
-  cursor: pointer;
-  background: rgba(255, 255, 255, 0.04);
-  border: 0;
-  border-radius: 8px;
-}
-.wall-picker-list button:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-.wall-picker-list img {
-  width: 100%;
-  aspect-ratio: 2 / 3;
-  object-fit: cover;
-}
-.wall-pick-title {
-  padding: 0 6px;
-  font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.wall-pick-meta,
-.wall-pick-progress {
-  padding: 0 6px;
-  font-size: 10px;
-  color: var(--v2-muted, #8b98a9);
-}
-.wall-pick-progress {
-  color: #8fb8ff;
 }
 </style>

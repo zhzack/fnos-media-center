@@ -6,6 +6,7 @@ import { useHlsAttachment } from '../player/useHlsAttachment';
 import WallTileBar from './WallTileBar.vue';
 import { useHlsCache } from '../../domains/cinema/composables/useHlsCache';
 import { chooseHlsProfile } from '../../domains/cinema/composables/useHlsPrewarm';
+import { useTileGesture } from '../../domains/cinema/composables/useTileGesture';
 import type { WallSlot } from '../../domains/cinema/composables/useVideoWall';
 import { acquireLiveTranscode, releaseLiveTranscode } from '../../domains/cinema/composables/useVideoWall';
 
@@ -139,6 +140,13 @@ function togglePlay() {
   else v.pause();
 }
 
+// Click = play/pause, double click = fullscreen without stopping playback.
+const { toggleFullscreen, onVideoClick, onVideoDblClick } = useTileGesture({
+  rootRef,
+  videoRef,
+  togglePlay,
+});
+
 function seekTo(ratio: number) {
   const v = videoRef.value;
   const d = v?.duration || durSec.value || 0;
@@ -156,13 +164,6 @@ function toggleMute() {
   muted.value = !muted.value;
   if (!muted.value && volume.value === 0) volume.value = 0.4;
   applyVolume();
-}
-
-function toggleFullscreen() {
-  const el = rootRef.value;
-  if (!el) return;
-  if (document.fullscreenElement) void document.exitFullscreen();
-  else void el.requestFullscreen?.().catch(() => {});
 }
 
 function onActivate() {
@@ -307,6 +308,7 @@ onBeforeUnmount(() => {
     role="group"
     :aria-label="`视频墙格：${slot.title}`"
     @click="onActivate"
+    @dblclick="onVideoDblClick"
     @keydown="onKey"
   >
     <video
@@ -322,7 +324,8 @@ onBeforeUnmount(() => {
       @play="playing = true"
       @pause="playing = false"
       @ended="playing = false"
-      @click.stop="togglePlay"
+      @click.stop="onVideoClick"
+      @dblclick.stop="onVideoDblClick"
     ></video>
 
     <div v-if="!src" class="tile-cover">

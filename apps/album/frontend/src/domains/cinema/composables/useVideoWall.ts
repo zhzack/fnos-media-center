@@ -119,6 +119,17 @@ function activate(id: string) {
   activeId.value = id;
 }
 
+/** Move a tile to another grid position (drag & drop on the wall). */
+function moveSlot(from: number, to: number) {
+  const list = slots.value;
+  if (from === to || from < 0 || to < 0 || from >= list.length || to >= list.length) return;
+  const next = [...list];
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved);
+  slots.value = next;
+  persist();
+}
+
 const canAdd = computed(() => slots.value.length < MAX_WALL_TILES);
 const tileCount = computed(() => slots.value.length);
 
@@ -154,6 +165,7 @@ export function useVideoWall() {
     removeSlot,
     clearSlots,
     setEpisode,
+    moveSlot,
     activate,
   };
 }
