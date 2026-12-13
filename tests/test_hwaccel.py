@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -61,6 +62,63 @@ def test_auto_probe_prefers_vaapi_and_falls_back_to_qsv(monkeypatch) -> None:
     assert hw.resolve_hwaccel() == hw.HwConfig()  # neither encoder works -> libx264
 
 
+def test_probe_failure_is_retried_soon_but_success_is_cached_long(monkeypatch) -> None:
+    """A transient probe miss must not pin the process to libx264 for 15 minutes.
+
+    This is the real-world bug: an HLS build in one thread probed VAAPI fine,
+    while a concurrent realtime stream probed at the same moment, failed, and
+    cached "software" for the full TTL — so every later stream was software
+    encoded until the cache expired.
+    """
+    _linux_with_device(monkeypatch)
+    monkeypatch.setenv(hw.ENV_MODE, "vaapi")
+    hw.reset_probe_cache()
+    calls: list[int] = []
+    state = {"ok": 0}
+
+    def fake_run(cmd, **kwargs):
+        if "h264_vaapi" in cmd:
+            calls.append(1)
+            return SimpleNamespace(returncode=0 if state["ok"] else 1)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(hw.subprocess, "run", fake_run)
+
+    # First probe fails -> software.
+    assert hw.probe(hw.HwConfig(mode="vaapi", device=hw.DEFAULT_DEVICE)) is False
+    assert len(calls) == 1
+    # Within the retry window the cached failure is reused (no re-probe).
+    assert hw.probe(hw.HwConfig(mode="vaapi", device=hw.DEFAULT_DEVICE)) is False
+    assert len(calls) == 1
+
+    # Age the failure past PROBE_RETRY_SEC: the device is free now, so a retry
+    # must recover hardware encoding instead of staying on libx264 for 15 min.
+    with hw._LOCK:
+        hw._PROBES[(hw.MODE_VAAPI, hw.DEFAULT_DEVICE)] = (time.time() - 61, False)
+    state["ok"] = 1
+    assert hw.probe(hw.HwConfig(mode="vaapi", device=hw.DEFAULT_DEVICE)) is True
+    assert len(calls) == 2
+
+
+def test_probe_success_survives_a_retry_window(monkeypatch) -> None:
+    _linux_with_device(monkeypatch)
+    monkeypatch.setenv(hw.ENV_MODE, "vaapi")
+    hw.reset_probe_cache()
+    calls: list[int] = []
+
+    def fake_run(cmd, **kwargs):
+        if "h264_vaapi" in cmd:
+            calls.append(1)
+            return SimpleNamespace(returncode=0)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(hw.subprocess, "run", fake_run)
+    cfg = hw.HwConfig(mode="vaapi", device=hw.DEFAULT_DEVICE)
+    assert hw.probe(cfg) is True
+    assert hw.probe(cfg) is True
+    assert len(calls) == 1  # success still uses the long TTL
+
+
 def test_hw_command_shapes_for_hls_and_live_remux(tmp_path: Path, monkeypatch) -> None:
     src = tmp_path / "ep.mkv"
     src.write_bytes(b"\x00" * 64)
@@ -79,6 +137,11 @@ def test_hw_command_shapes_for_hls_and_live_remux(tmp_path: Path, monkeypatch) -
 
     live = mv._build_remux_cmd(str(src), transcode_video=True, hw=cfg)
     assert "h264_vaapi" in " ".join(live)
+    # Input options must precede -i, otherwise ffmpeg ignores them and silently
+    # encodes with libx264 (the realtime-stream bug).
+    assert live.index("-vaapi_device") < live.index("-i")
+    assert live.index("-hwaccel") < live.index("-i")
+    assert live.index("-hwaccel_output_format") < live.index("-i")
     copied = mv._build_remux_cmd(str(src), transcode_video=False, hw=cfg)
     assert "-hwaccel" not in copied and "-c:v" in copied and copied[copied.index("-c:v") + 1] == "copy"
 

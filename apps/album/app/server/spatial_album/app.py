@@ -152,18 +152,18 @@ logger = logging.getLogger("spatial_album.app")
 
 
 def configure_logging(level_name: str | None = None) -> logging.Logger:
-    """Configure `spatial_album` logger idempotently for NAS `info.log` and test capture."""
-    pkg_logger = logging.getLogger("spatial_album")
+    """Configure `spatial_album` and `media_asset` loggers idempotently for `info.log`."""
     raw_level = (level_name or os.environ.get("SPATIAL_ALBUM_LOG_LEVEL") or "INFO").upper()
-    pkg_logger.setLevel(getattr(logging, raw_level, logging.INFO))
-    if not any(getattr(h, "_spatial_album_handler", False) for h in pkg_logger.handlers):
-        handler = logging.StreamHandler(sys.stderr)
-        handler._spatial_album_handler = True  # type: ignore[attr-defined]
-        handler.setFormatter(
-            logging.Formatter("%(asctime)s %(levelname)s [%(name)s] %(message)s", datefmt="%Y-%m-%d %H:%M:%S")
-        )
-        pkg_logger.addHandler(handler)
-    return pkg_logger
+    # media_asset drives ffmpeg/hwaccel/HLS: without it a silent software fallback is invisible.
+    for name in ("spatial_album", "media_asset"):
+        lg = logging.getLogger(name)
+        lg.setLevel(getattr(logging, raw_level, logging.INFO))
+        if not any(getattr(h, "_spatial_album_handler", False) for h in lg.handlers):
+            handler = logging.StreamHandler(sys.stderr)
+            handler._spatial_album_handler = True  # type: ignore[attr-defined]
+            handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s [%(name)s] %(message)s", datefmt="%Y-%m-%d %H:%M:%S"))
+            lg.addHandler(handler)
+    return logging.getLogger("spatial_album")
 
 
 def create_album_app(
@@ -206,7 +206,7 @@ def create_album_app(
 
     app = FastAPI(
         title="飞牛空间相册 API (Spatial Album)",
-        version="1.8.4",
+        version="1.8.10",
         description="独立飞牛 NAS 相册 App：支持默认隐藏同名 RAW、批量管理/回收站、时间线懒加载浏览、以及 3D 模型与视频产物统一读写 API。",
         lifespan=lifespan,
     )
@@ -233,7 +233,7 @@ def create_album_app(
         return {
             "status": "ok",
             "app": "spatial_album",
-            "version": "1.8.4",
+            "version": "1.8.10",
             "data_dir": str(store.data_dir),
             "stats": store.get_stats(),
         }

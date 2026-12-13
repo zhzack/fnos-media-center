@@ -23,6 +23,9 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass
+import logging
+
+logger = logging.getLogger("media_asset.hwaccel")
 
 MODE_AUTO = "auto"
 MODE_OFF = "off"
@@ -32,7 +35,10 @@ ENV_MODE = "SPATIAL_ALBUM_HWACCEL"
 ENV_DEVICE = "SPATIAL_ALBUM_HWACCEL_DEVICE"
 DEFAULT_DEVICE = "/dev/dri/renderD128"
 PROBE_TTL_SEC = 900.0
-PROBE_TIMEOUT_SEC = 8
+# Failures are retried quickly: a single busy/cold-start miss must not pin the
+# whole process to software encoding for 15 minutes.
+PROBE_RETRY_SEC = 60.0
+PROBE_TIMEOUT_SEC = 15
 
 _LOCK = threading.Lock()
 _PROBES: dict[tuple[str, str], tuple[float, bool]] = {}
@@ -134,16 +140,27 @@ def _probe_cmd(cfg: HwConfig, sample: Path) -> list[str]:
 
 
 def probe(cfg: HwConfig) -> bool:
-    """Return whether a one-frame hardware encode works; cached for PROBE_TTL_SEC."""
+    """Return whether a one-frame hardware encode works.
+
+    A success is cached for ``PROBE_TTL_SEC``; a failure only for
+    ``PROBE_RETRY_SEC``. Caching a transient miss (device busy, VAAPI cold
+    start, a full CPU at that instant) for the full TTL would silently degrade
+    every transcode to libx264 for 15 minutes — which is exactly what made the
+    realtime stream use software encode while an HLS build in the same process
+    used VAAPI.
+    """
     if not cfg.enabled:
         return False
     key = (cfg.mode, cfg.device)
     now = time.time()
     with _LOCK:
         hit = _PROBES.get(key)
-    if hit and now - hit[0] < PROBE_TTL_SEC:
-        return hit[1]
+    if hit:
+        ttl = PROBE_TTL_SEC if hit[1] else PROBE_RETRY_SEC
+        if now - hit[0] < ttl:
+            return hit[1]
     ok = False
+    err = ""
     if shutil.which("ffmpeg"):
         try:
             with tempfile.TemporaryDirectory(prefix="hwaccel-probe-") as tmp:
@@ -157,10 +174,20 @@ def probe(cfg: HwConfig) -> bool:
                     capture_output=True, timeout=PROBE_TIMEOUT_SEC, check=False,
                 )
                 ok = proc.returncode == 0
-        except (OSError, subprocess.SubprocessError):
+                if not ok:
+                    # ``stderr`` may be absent when the runner is stubbed (tests).
+                    err = (getattr(proc, "stderr", b"") or b"")[-400:].decode("utf-8", "replace")
+        except (OSError, subprocess.SubprocessError) as exc:
             ok = False
+            err = f"{type(exc).__name__}: {exc}"
+    else:
+        err = "ffmpeg not found"
     with _LOCK:
         _PROBES[key] = (now, ok)
+    if not ok:
+        # A silent fallback is the hardest kind of bug to find: the wall plays,
+        # just 2.5x hotter. Log the reason once per probe attempt.
+        logger.warning("hwaccel probe failed (mode=%s device=%s): %s", cfg.mode, cfg.device, err[:400])
     return ok
 
 

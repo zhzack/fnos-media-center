@@ -23,7 +23,7 @@
 | 播放卡顿 | 1080p 10bit HEVC → H.264 走**纯软件**转码，只有 0.29× 实时速度 | 10s 片段耗时 3.40s（CPU 310%）；线上转码 TTFB 6.1s / 吞吐 2.6 MB/s |
 | 拖动进度条卡顿 | `remuxMode` 下每次 seek 都改 `remuxStartSec` → 重建 video src → **重启 ffmpeg 重新拉流**；且转码流是 chunked，无 Range，浏览器缓冲全部作废 | `streamSrc` computed 依赖 `remuxStartSec`；实测 remux 请求 30s 推了 446MB 仍未结束 |
 | 需要手动选解码 | 自动降级只在 `media error code 3/4` 或 `canPlayType` 命中时触发；Chrome 对 10bit HEVC 黑屏**不触发 error**，自动检测落空，只能靠用户手动点「音轨/解码」 | `MoviePlayerPage.vue:148-180, 268-291`；git 提交 `4ae30a7` 已记录该现象 |
-| 硬件加速为何没生效 | `/dev/dri/renderD128` 属 `root:render`（gid 105），服务账号 `b1ue` 不在 render 组 → ffmpeg `Failed to create a VAAPI device`；代码已加入运行时探测+软件兜底，授权后自动启用 | `id b1ue` 无 105 组；`vainfo` 打不开设备 |
+| 硬件加速曾未生效 | `/dev/dri/renderD128` 属 `root:render`；`b1ue` 交互 shell 无权限，早期误判为「服务也无法访问」。实际 8810 以 root 运行，加运行时探测后直接用了 VAAPI | `ps -eo user -p <pid>` = root；ffmpeg 命令含 `-vaapi_device`；单路 101% vs 软编 254% |
 
 **一句话**：NAS 有核显（HD 630）却没用上，所有兼容转码都靠 CPU 硬扛；再叠加「seek 即重启转码」的设计，卡顿是必然结果。
 
@@ -95,24 +95,19 @@ fetchMediaInfo()
 
 ## 五、修复建议（按优先级）
 
-### P0 — 启用硬件加速（代码已就绪，差一次 NAS 授权）
+### P0 — 启用硬件加速（已上线生效）
 
 `packages/media_asset/hwaccel.py` 已实现：按 `auto → VAAPI → QSV → libx264` 顺序，
-用真实 H.264 样本做一次完整「解码 + scale + 编码」探测（结果缓存 15 分钟），
+用真实 H.264 样本做一次完整「解码 + scale + 编码」探测（成功缓存 15 分钟、失败只缓存 60 秒），
 探测失败自动回退软件，视频直通（`copy`）路径不会被塞硬件解码参数。
 HLS 缓存若硬件编码中途失败，也会清掉分片改用 libx264 重试一次。
 
-要真正启用，仍需把 `b1ue` 加入 `render` 组（gid 105）。`b1ue` 的 `sudo` 需要密码，
-所以脚本不能自动完成；请在 NAS 上以 root 执行一次，然后重启 8810 让进程拿到新组：
-
-```bash
-sudo usermod -aG render b1ue
-id b1ue                         # 应能看到 render(105)
-sudo appcenter-cli stop spatial_album && sudo appcenter-cli start spatial_album
-```
+**8810 以 root 运行**，本来就对 `root:render` 的 `/dev/dri/renderD128` 有权限，
+所以部署后即生效：实测 HLS 构建与实时转码命令都带 `-vaapi_device` + `h264_vaapi`，单路约 101% CPU（软编码约 254%）。
+不需要 `usermod -aG render b1ue`——用 `b1ue` 交互登录跑 `vainfo` 看不到设备是正常的，服务进程不是这个用户。
 
 可用环境变量微调：`SPATIAL_ALBUM_HWACCEL=auto|vaapi|qsv|off`、`SPATIAL_ALBUM_HWACCEL_DEVICE=/dev/dri/renderD128`。
-> ⚠️ QSV 还依赖 oneVPL 运行时；代码会先探测再决定，授权后若探测失败仍走软件，不会让播放挂掉。
+> ⚠️ QSV 还依赖 oneVPL 运行时；代码会先探测再决定，探测不通过仍走软件，不会让播放挂掉。
 
 ### P0 — 修 seek 重建连接
 
@@ -134,7 +129,7 @@ sudo appcenter-cli stop spatial_album && sudo appcenter-cli start spatial_album
 
 改完后按下面几条验：
 
-- [ ] NAS 执行 `usermod -aG render b1ue` 并重启 8810 后，`h264_vaapi` 10s 片段 < 2s（代码已就绪，待 root 授权实测）
+- [x] 线上实时转码与 HLS 构建均带 `-vaapi_device` + `h264_vaapi`，单路约 101% CPU（软编同片 254%）
 - [x] 转码缓存生成一次后，二次播放不再起 ffmpeg
 - [x] HLS 模式拖动进度条走分片，不重建 video src
 - [x] 解码偏好持久化，不再每部片手动选
@@ -191,18 +186,46 @@ sudo appcenter-cli stop spatial_album && sudo appcenter-cli start spatial_album
 - 防浪费：只对需要 remux/转码的片预热（10bit HEVC / DV / 特殊编码 / 多声道音轨 / MKV+HEVC），
   H.264+AAC 直连片不建缓存；未下完的占位文件跳过；失败状态不写入 `WARMED`，下次进入可重试。
 
-### 6. 硬件加速（已实现，等 NAS 授权）
+### 6. 硬件加速（已在线上生效）
 
 - `packages/media_asset/hwaccel.py`：探测顺序 `VAAPI → QSV → libx264`，用生成的 320×180 H.264 样本跑完整
-  「解码 + scale + 编码」命令，结果缓存 15 分钟；`/dev/dri/renderD128` 不可读写时直接判为软件，不会盲试。
+  「解码 + scale + 编码」命令；**成功结果缓存 15 分钟，失败只缓存 60 秒**。
+  失败短缓存是必须的：一个瞬时的探测失败（设备忙、VAAPI 冷启动、那一刻 CPU 满载）若按 15 分钟缓存，
+  会让整个进程的转码长时间退化成 libx264 —— 线上真实出现过「HLS 构建走 VAAPI、同一进程的实时流却走软编码」。
 - HLS 缓存：`profile=transcode` 使用探测到的 HW 编码器；硬件中途失败会清分片并用 libx264 重试一次，
   状态里多一个 `hwaccel` 字段（`hardware` / `software` / `software-fallback`）。`passthrough` 不加硬件解码参数。
 - 实时转码流：`_build_remux_cmd` 的 `transcode_video=True` 走同一套参数；0 字节且报硬件错误时回退软件流，
   已发出数据则不重启，避免打断浏览器缓冲。
+- **踩过的坑（根因，v1.8.10 修）**：`decode_args()` 返回的 `-vaapi_device/-hwaccel/-hwaccel_output_format`
+  是**输入侧**选项，必须放在 `-i` **之前**。v1.8.9 之前这段被拼在 `-map` 之后，ffmpeg 直接报
+  `Option hwaccel cannot be applied to output url pipe:1 ... Move this option before the file it belongs to.`
+  然后 0 字节 → 静默回落 libx264。表现极具误导性：HLS 构建（顺序正确）走 VAAPI，同一进程的实时流却烧 325% CPU，
+  探测本身完全正常。把 `decode_args` 移到 `-i` 之前后，同一部片实时转码 **325% → 88%**，
+  4 路并发实时转码总 CPU 约 165%（load 1.13），软编码时代单路就 325%。
+  教训：任何「输入侧参数」拼接都要有断言钉住它出现在 `-i` 之前（`tests/test_hwaccel.py` 已加）。
+- `media_asset.*` 的日志现在与 `spatial_album.*` 共用同一个 `info.log` handler（`configure_logging` 同时装配两个
+  命名空间），此前只靠 Python 兜底输出，**没有 logger 前缀**，上面的 0 字节警告混在访问日志里很难发现。
 - 开关：`SPATIAL_ALBUM_HWACCEL=auto|vaapi|qsv|off`、`SPATIAL_ALBUM_HWACCEL_DEVICE=...`。
-- **当前 NAS 仍是软件路径**：`b1ue` 不在 `render` 组，探测必然失败并安全回退；按上面 P0 的 root 命令授权并重启 8810 后自动生效。
+- **线上已生效**：8810 以 `root` 运行（`ps -eo user -p <pid>` 可证），对 `root:render` 的
+  `/dev/dri/renderD128` 有读写权限，HLS 构建与实时转码命令都含 `-vaapi_device ... -hwaccel ... -i ... -c:v h264_vaapi`
+  （注意顺序），单路实时转码约 88% CPU（软编码同片约 325%）。**不需要** `usermod -aG render b1ue`——那只影响交互 shell，
+  服务进程从来不是 `b1ue`。用 `b1ue` 登录手工跑 `vainfo` 看不到设备属于正常现象。
 
-### 7. 仍未做
+### 7. 多屏播放（视频墙，2~4 路同屏）
 
-- NAS 上执行 `sudo usermod -aG render b1ue` 并重启 8810，实测 HD 630 的 VAAPI/QSV 是否真能跑通。
+- 入口：侧边栏「多屏播放」→ `/wall`。不改造现有单路播放器（`MoviePlayerPage.vue` 995 行、`MoviesWallView.vue`
+  恰好 500 行），而是新增 `VideoWallView.vue` + `VideoWallTile.vue` + `WallTileBar.vue`，
+  每格独立加载 mediainfo、独立判定 profile、独立 `useHlsCache` 实例。
+- 每格独立：播放/暂停、进度拖动、音量（默认 0.5，互不影响）、静音、画质（自动/流畅）、单格全屏、关闭、切集。
+  进度按 `video_path` 各自上报，间隔 15 秒 + 暂停/卸载时保存。
+- 音频：默认全部可出声。浏览器若拦截无手势自动播放，该格降级为静音播放并提示点击音量图标解锁，
+  不会出现"黑着不动的格子"。
+- **并发保护**（关键）：NAS 4 核，一路 1080p 软转码约 1 个核。转码类格子最多同时 2 路走实时流
+  （`MAX_LIVE_TRANSCODES = 2` 令牌，5 秒轮询回收），其余等 HLS 缓存就绪后自动开播并归还令牌；
+  直连/直通（Range 读、stream copy）不受限制。没有这层限制，4 路同时转码会把 load 顶到 7 以上。
+- 缓存仍由后端 `Semaphore(2)` 串行构建，per-key 去重，多格命中同一 key 只起一个 ffmpeg。
+
+### 8. 仍未做
+
 - 首播窗口内如果预热尚未完成，仍会先走实时流转码（约 6 分钟窗口），就绪后自动切 HLS。
+- 视频墙没有做拖拽换位、画中画（浏览器原生 PiP）、每格独立字幕轨道选择。

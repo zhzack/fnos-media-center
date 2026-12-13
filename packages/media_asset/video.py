@@ -318,6 +318,12 @@ def _build_remux_cmd(
     cmd = [ffmpeg, "-hide_banner", "-v", "error"]
     if network_reconnect:
         cmd.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
+    if transcode_video:
+        # ``-vaapi_device``/``-hwaccel*`` are *input* options: they must precede
+        # ``-i`` or ffmpeg ignores them and the encode is silently software. This
+        # was the reason realtime transcode burned ~300% CPU while HLS builds of
+        # the same file used the iGPU.
+        cmd.extend(decode_args(cfg))
     if start_sec > 0.5:
         if not transcode_video:
             # Keep audio re-encode aligned with the copied video keyframe (avoid 2-8s A/V gap/desync)
@@ -325,7 +331,6 @@ def _build_remux_cmd(
         cmd.extend(["-ss", f"{start_sec:.2f}"])
     cmd.extend(["-i", source_input, "-map", "0:v:0", "-map", f"0:a:{max(0, int(audio_index))}?"])
     if transcode_video:
-        cmd.extend(decode_args(cfg))
         if cfg.enabled:
             cmd.extend(encode_args(cfg))
         else:
