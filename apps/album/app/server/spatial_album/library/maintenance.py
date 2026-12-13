@@ -332,7 +332,12 @@ def _name_overlap(folder_name: str, title: str, orig_title: str) -> bool:
     return False
 
 
-def health_check_library(db_path: str | Path | None, library_id: str | None = None) -> dict[str, Any]:
+def health_check_library(
+    db_path: str | Path | None,
+    library_id: str | None = None,
+    *,
+    exclude_jav: bool = False,
+) -> dict[str, Any]:
     """媒体库体检：检出 NFO 身份疑似错配、同片/同剧重复卡片、缺海报条目。"""
     p = Path(str(db_path or ""))
     if not p.is_file():
@@ -363,9 +368,13 @@ def health_check_library(db_path: str | Path | None, library_id: str | None = No
     mismatched: list[dict[str, Any]] = []
     missing_poster: list[dict[str, Any]] = []
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    checked = 0
 
     for r in rows:
         cat = str(r["category_override"] or lib_cats.get(str(r["library_id"]), "movie")).lower()
+        if exclude_jav and (cat == "jav" or lib_cats.get(str(r["library_id"])) == "jav"):
+            continue
+        checked += 1
         fp = Path(str(r["folder_path"] or ""))
         fname = fp.name
         title = str(r["title"] or "").strip()
@@ -431,7 +440,7 @@ def health_check_library(db_path: str | Path | None, library_id: str | None = No
         if len(items) > 1
     ]
     return {
-        "total_checked": len(rows),
+        "total_checked": checked,
         "mismatched_nfo": mismatched,
         "duplicate_groups": dup_groups,
         "missing_poster_count": len(missing_poster),
@@ -445,6 +454,7 @@ def quarantine_movie_card(
     *,
     quarantine_dir: str | Path,
     backup_dir: str | Path | None = None,
+    exclude_jav: bool = False,
 ) -> dict[str, Any]:
     """将重复影片/剧集卡片对应的目录或单视频安全移入隔离区，并记录可还原清单。"""
     p = Path(str(db_path or ""))
@@ -454,15 +464,20 @@ def quarantine_movie_card(
     try:
         conn.row_factory = sqlite3.Row
         row = conn.execute(
-            "SELECT movie_id, library_id, title, folder_path, primary_video_path FROM movies WHERE movie_id=?",
+            "SELECT movie_id, library_id, title, folder_path, primary_video_path, category_override FROM movies WHERE movie_id=?",
             (movie_id,),
         ).fetchone()
         if row is None:
             raise FileNotFoundError(f"影片卡片不存在：{movie_id}")
         lib_row = conn.execute(
-            "SELECT root_path FROM movie_libraries WHERE library_id=?",
+            "SELECT root_path, category FROM movie_libraries WHERE library_id=?",
             (row["library_id"],),
         ).fetchone()
+        if exclude_jav and (
+            str(row["category_override"] or "").lower() == "jav"
+            or (lib_row and str(lib_row["category"] or "").lower() == "jav")
+        ):
+            raise FileNotFoundError(f"影片卡片不存在：{movie_id}")
     finally:
         conn.close()
 
@@ -508,7 +523,14 @@ def quarantine_movie_card(
 
     conn = sqlite3.connect(str(p), timeout=20)
     try:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA busy_timeout = 15000")
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         with conn:
+            if "watch_history" in tables:
+                conn.execute("DELETE FROM watch_history WHERE movie_id=?", (movie_id,))
+            if "playlist_items" in tables:
+                conn.execute("DELETE FROM playlist_items WHERE movie_id=?", (movie_id,))
             conn.execute("DELETE FROM movies WHERE movie_id=?", (movie_id,))
     finally:
         conn.close()

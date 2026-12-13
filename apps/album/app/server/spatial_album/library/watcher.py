@@ -32,12 +32,13 @@ class InboxWatcher:
         cfg = load_config(self.store.data_dir)
         if not cfg.get("enabled"):
             return None
-        if self._thread and self._thread.is_alive():
+        with self._lock:
+            if self._thread and self._thread.is_alive():
+                return self._thread
+            self._thread = threading.Thread(target=self._loop, name="library-inbox", daemon=True)
+            self._thread.start()
+            logger.info("library inbox watcher started (interval=%ss)", cfg.get("interval_seconds"))
             return self._thread
-        self._thread = threading.Thread(target=self._loop, name="library-inbox", daemon=True)
-        self._thread.start()
-        logger.info("library inbox watcher started (interval=%ss)", cfg.get("interval_seconds"))
-        return self._thread
 
     def _loop(self) -> None:
         while True:

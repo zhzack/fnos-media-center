@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from fastapi import Body, FastAPI, HTTPException
 
@@ -23,6 +23,7 @@ from .maintenance import (
 )
 from .model import Plan, load_config, plans_dir, save_config
 from .movie_planner import plan_media_reconcile
+from .naming import parse_jav
 from .planner import plan_inbox, plan_jav_reconcile
 from .scrape import scrape_missing
 from .verify import audit_library, repair_watch_paths, verify_library
@@ -66,27 +67,65 @@ def _make_rescan(plan: Plan, movie_store: Any):
     return lambda lib: movie_store.rescan(lib)
 
 
-def register_library_routes(app: FastAPI, store: Any, movie_store: Any) -> None:
+def register_library_routes(
+    app: FastAPI,
+    store: Any,
+    movie_store: Any,
+    *,
+    hide_jav: Callable[[], bool] | None = None,
+    watcher: Any = None,
+) -> None:
     data_dir = Path(store.data_dir)
+
+    def _is_hide_jav() -> bool:
+        return bool(hide_jav()) if callable(hide_jav) else False
+
+    def _jav_lib_ids() -> set[str]:
+        return {
+            str(lib.get("library_id"))
+            for lib in _libraries(movie_store)
+            if str(lib.get("category") or "").lower() == "jav"
+        }
+
+    def _jav_roots() -> list[str]:
+        return [
+            str(lib.get("root_path") or "")
+            for lib in _libraries(movie_store)
+            if str(lib.get("category") or "").lower() == "jav" and lib.get("root_path")
+        ]
+
+    def _guard_lib(library_id: str) -> None:
+        if _is_hide_jav() and library_id and library_id in _jav_lib_ids():
+            raise HTTPException(status_code=404, detail="媒体库不存在")
 
     @app.get("/api/v1/library/status")
     def library_status() -> dict[str, Any]:
         cfg = load_config(data_dir)
+        libs = _libraries(movie_store)
+        plans = list_recent_plans(cfg.get("backup_dir") or (data_dir / "library_backup"))
+        if _is_hide_jav():
+            jav_ids = _jav_lib_ids()
+            libs = [lib for lib in libs if str(lib.get("library_id")) not in jav_ids]
+            plans = [p for p in plans if str(p.get("library_id") or "") not in jav_ids]
         return {
             "config": cfg,
-            "libraries": _libraries(movie_store),
+            "libraries": libs,
             "quarantine_bytes": _dir_bytes(cfg.get("quarantine_dir")),
             "backups": list_backups(cfg.get("backup_dir") or (data_dir / "library_backup")),
-            "recent_plans": list_recent_plans(cfg.get("backup_dir") or (data_dir / "library_backup")),
+            "recent_plans": plans,
         }
 
     @app.put("/api/v1/library/config")
     def library_config_update(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
-        return {"config": save_config(data_dir, payload or {})}
+        saved = save_config(data_dir, payload or {})
+        if saved.get("enabled") and watcher is not None:
+            watcher.start()
+        return {"config": saved}
 
     @app.post("/api/v1/library/audit")
     def library_audit(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
         library_id = str((payload or {}).get("library_id") or "")
+        _guard_lib(library_id)
         root = _root_of(movie_store, library_id) or str((payload or {}).get("root") or "")
         if not root:
             raise HTTPException(status_code=400, detail="缺少 library_id 或 root")
@@ -114,6 +153,7 @@ def register_library_routes(app: FastAPI, store: Any, movie_store: Any) -> None:
             plan.library_id = str(payload.get("library_id") or cfg.get("default_jav_library_id") or "")
         else:
             library_id = str(payload.get("library_id") or cfg.get("default_jav_library_id") or "")
+            _guard_lib(library_id)
             root = _root_of(movie_store, library_id) or str(payload.get("root") or "")
             if not root:
                 raise HTTPException(status_code=400, detail="缺少 library_id 或 root")
@@ -130,7 +170,9 @@ def register_library_routes(app: FastAPI, store: Any, movie_store: Any) -> None:
 
     @app.get("/api/v1/library/plans/{plan_id}")
     def library_plan_get(plan_id: str) -> dict[str, Any]:
-        return _load_plan(data_dir, plan_id).to_dict()
+        plan = _load_plan(data_dir, plan_id)
+        _guard_lib(plan.library_id)
+        return plan.to_dict()
 
     @app.post("/api/v1/library/apply")
     def library_apply(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
@@ -158,6 +200,7 @@ def register_library_routes(app: FastAPI, store: Any, movie_store: Any) -> None:
     def library_verify(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
         payload = payload or {}
         library_id = str(payload.get("library_id") or "")
+        _guard_lib(library_id)
         root = _root_of(movie_store, library_id) or str(payload.get("root") or "")
         if not root:
             raise HTTPException(status_code=400, detail="缺少 library_id 或 root")
@@ -165,7 +208,9 @@ def register_library_routes(app: FastAPI, store: Any, movie_store: Any) -> None:
 
     @app.post("/api/v1/library/repair-watch")
     def library_repair_watch(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
-        return repair_watch_paths(getattr(movie_store, "db_path", None), str((payload or {}).get("library_id") or ""))
+        library_id = str((payload or {}).get("library_id") or "")
+        _guard_lib(library_id)
+        return repair_watch_paths(getattr(movie_store, "db_path", None), library_id)
 
     @app.post("/api/v1/library/scrape")
     def library_scrape(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
@@ -173,12 +218,19 @@ def register_library_routes(app: FastAPI, store: Any, movie_store: Any) -> None:
         library_id = str(payload.get("library_id") or "")
         if not library_id:
             raise HTTPException(status_code=400, detail="缺少 library_id")
+        _guard_lib(library_id)
         return scrape_missing(movie_store, library_id, limit=int(payload.get("limit") or 40))
 
     @app.post("/api/v1/library/health")
     def library_health(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
         library_id = str((payload or {}).get("library_id") or "") or None
-        return health_check_library(getattr(movie_store, "db_path", None), library_id=library_id)
+        if library_id:
+            _guard_lib(library_id)
+        return health_check_library(
+            getattr(movie_store, "db_path", None),
+            library_id=library_id,
+            exclude_jav=_is_hide_jav(),
+        )
 
     @app.post("/api/v1/library/backup")
     def library_backup() -> dict[str, Any]:
@@ -214,7 +266,21 @@ def register_library_routes(app: FastAPI, store: Any, movie_store: Any) -> None:
         cfg = load_config(data_dir)
         qdir = cfg.get("quarantine_dir") or str(data_dir / "library_quarantine")
         bdir = cfg.get("backup_dir") or str(data_dir / "library_backup")
-        return list_quarantine(qdir, backup_dir=bdir)
+        data = list_quarantine(qdir, backup_dir=bdir)
+        if _is_hide_jav():
+            jroots = _jav_roots()
+            items = [
+                it
+                for it in data.get("items") or []
+                if not any(str(it.get("original_path") or "").startswith(jr) for jr in jroots)
+                and parse_jav(str(it.get("name") or "")) is None
+            ]
+            data = {
+                "total_bytes": sum(int(it.get("size") or 0) for it in items),
+                "count": len(items),
+                "items": items,
+            }
+        return data
 
     @app.post("/api/v1/library/quarantine/restore")
     def library_quarantine_restore(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:
@@ -269,8 +335,11 @@ def register_library_routes(app: FastAPI, store: Any, movie_store: Any) -> None:
                 movie_id,
                 quarantine_dir=qdir,
                 backup_dir=bdir,
+                exclude_jav=_is_hide_jav(),
             )
-        except (FileNotFoundError, ValueError) as exc:
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 

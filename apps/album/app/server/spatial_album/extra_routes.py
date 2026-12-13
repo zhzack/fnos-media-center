@@ -147,7 +147,7 @@ def register_media_center_routes(app: FastAPI, store: Any) -> None:
     register_bangumi_routes(app, bangumi_mgr=bangumi_mgr)
     register_acquire_routes(app, acquire_svc=acquire_svc, hide_jav=_hide_jav)
     register_recon_routes(app, node_mgr=node_mgr, store=store, build_worker_bundle_fn=build_worker_bundle_bytes)
-    register_library_routes(app, store, movie_store)
     watcher = InboxWatcher(store, movie_store)
     app.state.library_watcher = watcher
+    register_library_routes(app, store, movie_store, hide_jav=_hide_jav, watcher=watcher)
     watcher.start()

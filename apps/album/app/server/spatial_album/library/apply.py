@@ -66,14 +66,43 @@ def _build_remap(path_map: dict[str, str]):
     return remap
 
 
-def sync_db_paths(db_path: str | Path | None, path_map: dict[str, str]) -> dict[str, int]:
-    """把库里的路径改成新位置：`movies` + `watch_history` 一个事务内完成。"""
+def _canonical_sidecar(folder: str, kind: str) -> str:
+    """当某附属文件被隔离时，优先回指片夹内已存在的规范同名文件，否则清空（绝不指进隔离区）。"""
+    if not folder:
+        return ""
+    base = Path(folder)
+    candidates = {
+        "poster": ("poster.jpg", "poster.png", "poster.webp"),
+        "fanart": ("fanart.jpg", "fanart.png", "fanart.webp"),
+        "nfo": ("movie.nfo", "tvshow.nfo"),
+    }.get(kind, ())
+    for name in candidates:
+        cand = base / name
+        if cand.is_file():
+            return str(cand)
+    return ""
+
+
+def sync_db_paths(
+    db_path: str | Path | None,
+    path_map: dict[str, str],
+    *,
+    quarantined_srcs: set[str] | None = None,
+) -> dict[str, int]:
+    """把库里的路径改成新位置：`movies` + `watch_history` 一个事务内完成。
+
+    被隔离（quarantine）的路径**绝不**写进数据库；若原 poster/fanart/nfo 被隔离，
+    优先回指片夹内已存在的规范 `poster.jpg`/`fanart.jpg`/`movie.nfo`，否则置空。
+    """
     stats = {"movies": 0, "videos_json": 0, "watch": 0, "conflicts": 0}
-    if not db_path or not Path(db_path).is_file() or not path_map:
+    qset = set(quarantined_srcs or ())
+    if not db_path or not Path(db_path).is_file() or (not path_map and not qset):
         return stats
     remap = _build_remap(path_map)
     conn = sqlite3.connect(str(db_path), timeout=25)
     try:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA busy_timeout = 15000")
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             "SELECT movie_id, folder_path, primary_video_path, nfo_path, poster_path, fanart_path, video_files_json FROM movies"
@@ -91,9 +120,12 @@ def sync_db_paths(db_path: str | Path | None, path_map: dict[str, str]) -> dict[
                 new_dir = new_primary.rsplit("/", 1)[0] if "/" in new_primary else os.path.dirname(new_primary)
                 if new_dir and old_folder in (old_primary, old_dir):
                     new_folder = new_dir
-            new_nfo = remap(row["nfo_path"] or "")
-            new_poster = remap(row["poster_path"] or "")
-            new_fanart = remap(row["fanart_path"] or "")
+            old_nfo = row["nfo_path"] or ""
+            old_poster = row["poster_path"] or ""
+            old_fanart = row["fanart_path"] or ""
+            new_nfo = _canonical_sidecar(new_folder, "nfo") if old_nfo in qset else remap(old_nfo)
+            new_poster = _canonical_sidecar(new_folder, "poster") if old_poster in qset else remap(old_poster)
+            new_fanart = _canonical_sidecar(new_folder, "fanart") if old_fanart in qset else remap(old_fanart)
             videos = []
             try:
                 videos = json.loads(row["video_files_json"] or "[]")
@@ -189,6 +221,7 @@ def apply_plan(
         report["manifest"] = str(manifest)
 
     path_map: dict[str, str] = {}
+    quarantined_srcs: set[str] = set()
     for action in plan.actions:
         if action.op in ("hold", "skip"):
             report["skipped"] += 1
@@ -201,9 +234,9 @@ def apply_plan(
                     continue
                 if qdir is None:
                     raise OSError("未配置隔离目录")
-                dst = _apply_quarantine(src, qdir)
+                _apply_quarantine(src, qdir)
                 report["quarantined"] += 1
-                path_map[str(src)] = str(dst)
+                quarantined_srcs.add(str(src))
                 continue
             dst = Path(action.dst)
             if not src.exists():
@@ -237,7 +270,7 @@ def apply_plan(
         except Exception as exc:  # noqa: BLE001 - 单条失败要继续
             report["failed"].append({"src": str(src), "reason": f"{exc.__class__.__name__}: {exc}"})
 
-    report["db"] = sync_db_paths(db_path, path_map)
+    report["db"] = sync_db_paths(db_path, path_map, quarantined_srcs=quarantined_srcs)
     if prune_under and plan.mode == "reconcile":
         report["pruned_dirs"] = [str(p) for p in prune_empty_dirs(Path(prune_under))]
     if rescan_fn is not None and plan.mode == "inbox" and (report["moved"] or report["ingested"]):

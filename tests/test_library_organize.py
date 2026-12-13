@@ -352,3 +352,97 @@ def test_health_check_backup_and_quarantine_card_restore_purge(tmp_path: Path):
     _touch(tmp_path / "q" / "20261214" / "junk.txt", 128)
     pres = purge_quarantine(tmp_path / "q", purge_all=True)
     assert pres["deleted"] >= 1 and pres["freed_bytes"] >= 128
+
+
+def test_apply_quarantine_never_leaks_quarantine_path_into_movies_db(tmp_path: Path):
+    """回归：隔离冗余 <code>-poster.jpg 时，DB 应回指同夹规范 poster.jpg，绝不指向隔离区。"""
+    lib = tmp_path / "jav"
+    folder = lib / "MIDA" / "MIDA-100"
+    _touch(folder / "MIDA-100.mp4", 4096)
+    _touch(folder / "poster.jpg", 900)
+    _touch(folder / "MIDA-100-poster.jpg", 600)
+    _touch(folder / "MIDA-100-fanart.jpg", 800)
+
+    db = tmp_path / "album_app.db"
+    conn = sqlite3.connect(db)
+    conn.executescript(
+        """
+        CREATE TABLE movies (
+            movie_id INTEGER PRIMARY KEY, folder_path TEXT UNIQUE, primary_video_path TEXT,
+            nfo_path TEXT, poster_path TEXT, fanart_path TEXT, video_files_json TEXT, updated_at TEXT
+        );
+        CREATE TABLE watch_history (movie_id INTEGER, video_path TEXT, position_sec REAL);
+        """
+    )
+    conn.execute(
+        "INSERT INTO movies VALUES (1, ?, ?, '', ?, ?, '[]', '')",
+        (str(folder), str(folder / "MIDA-100.mp4"), str(folder / "MIDA-100-poster.jpg"), str(folder / "MIDA-100-fanart.jpg")),
+    )
+    conn.commit()
+    conn.close()
+
+    plan = plan_jav_reconcile(lib, library_id="jav", cfg={})
+    qdir = tmp_path / "quarantine"
+    report = apply_plan(plan, db_path=db, backup_dir=tmp_path / "bak", quarantine_dir=qdir)
+    assert not report["failed"]
+
+    conn = sqlite3.connect(db)
+    poster_path, fanart_path = conn.execute("SELECT poster_path, fanart_path FROM movies WHERE movie_id=1").fetchone()
+    conn.close()
+    assert not Path(poster_path).resolve().is_relative_to(qdir.resolve())
+    assert not Path(fanart_path).resolve().is_relative_to(qdir.resolve())
+    assert Path(poster_path) == folder / "poster.jpg"
+    assert Path(fanart_path) == folder / "fanart.jpg"
+
+
+def test_hide_jav_and_watch_history_cleanup_on_card_quarantine(tmp_path: Path):
+    """回归：exclude_jav=True 必须屏蔽 JAV 体检与隔离；删除卡片须同步清理 watch_history。"""
+    db = tmp_path / "album_app.db"
+    jav_dir = tmp_path / "jav" / "MIDA" / "MIDA-200"
+    mov_dir = tmp_path / "mov" / "TestMovie"
+    _touch(jav_dir / "MIDA-200.mp4", 4096)
+    _touch(mov_dir / "TestMovie.mkv", 4096)
+
+    conn = sqlite3.connect(db)
+    conn.executescript(
+        """
+        CREATE TABLE movie_libraries (library_id TEXT PRIMARY KEY, root_path TEXT, category TEXT);
+        CREATE TABLE movies (
+            movie_id INTEGER PRIMARY KEY, library_id TEXT, title TEXT, original_title TEXT, year TEXT,
+            folder_path TEXT, primary_video_path TEXT, poster_path TEXT, fanart_path TEXT, nfo_path TEXT,
+            file_size INTEGER, resolution_tier TEXT, video_files_json TEXT, category_override TEXT, updated_at TEXT
+        );
+        CREATE TABLE watch_history (movie_id INTEGER, video_path TEXT, position_sec REAL);
+        CREATE TABLE playlist_items (movie_id INTEGER, added_at TEXT);
+        """
+    )
+    conn.execute("INSERT INTO movie_libraries VALUES ('lib_jav', ?, 'jav')", (str(tmp_path / "jav"),))
+    conn.execute("INSERT INTO movie_libraries VALUES ('lib_mov', ?, 'movie')", (str(tmp_path / "mov"),))
+    conn.execute(
+        "INSERT INTO movies VALUES (10, 'lib_jav', 'MIDA-200', 'MIDA-200', '', ?, ?, '', '', '', 4096, '', '[]', '', '')",
+        (str(jav_dir), str(jav_dir / "MIDA-200.mp4")),
+    )
+    conn.execute(
+        "INSERT INTO movies VALUES (11, 'lib_mov', 'TestMovie', 'TestMovie', '', ?, ?, '', '', '', 4096, '', '[]', '', '')",
+        (str(mov_dir), str(mov_dir / "TestMovie.mkv")),
+    )
+    conn.execute("INSERT INTO watch_history VALUES (11, ?, 99)", (str(mov_dir / "TestMovie.mkv"),))
+    conn.execute("INSERT INTO playlist_items VALUES (11, '2026-12-14')")
+    conn.commit()
+    conn.close()
+
+    hl = health_check_library(db, None, exclude_jav=True)
+    assert hl["total_checked"] == 1
+    assert all(x["movie_id"] != 10 for x in hl["missing_poster"])
+
+    try:
+        quarantine_movie_card(db, 10, quarantine_dir=tmp_path / "q", exclude_jav=True)
+        assert False, "expected FileNotFoundError when exclude_jav=True"
+    except FileNotFoundError:
+        pass
+
+    quarantine_movie_card(db, 11, quarantine_dir=tmp_path / "q", exclude_jav=True)
+    conn = sqlite3.connect(db)
+    assert conn.execute("SELECT COUNT(*) FROM watch_history WHERE movie_id=11").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM playlist_items WHERE movie_id=11").fetchone()[0] == 0
+    conn.close()
