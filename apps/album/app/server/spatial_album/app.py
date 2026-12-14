@@ -205,7 +205,7 @@ def create_album_app(
 
     app = FastAPI(
         title="飞牛空间相册 API (Spatial Album)",
-        version="1.8.46",
+        version="1.8.47",
         description="独立飞牛 NAS 相册 App：支持默认隐藏同名 RAW、批量管理/回收站、时间线懒加载浏览、以及 3D 模型与视频产物统一读写 API。",
         lifespan=lifespan,
     )
@@ -227,7 +227,7 @@ def create_album_app(
         return {
             "status": "ok",
             "app": "spatial_album",
-            "version": "1.8.46",
+            "version": "1.8.47",
             "data_dir": str(store.data_dir),
             "stats": store.get_stats(),
         }
