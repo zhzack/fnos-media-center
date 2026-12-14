@@ -29,7 +29,7 @@ _FE_IMPORT_RE = re.compile(
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DOMAIN_PACKAGES = ("photo", "cinema", "bangumi", "acquire", "recon")
+DOMAIN_PACKAGES = ("photo", "cinema", "bangumi", "acquire", "recon", "library")
 SUBPACKAGES = ("platform", *DOMAIN_PACKAGES)
 SKIP_DIRS = {"__pycache__", ".pytest_cache", ".mypy_cache", "static"}
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from typing import Any, Callable
 
@@ -27,6 +28,8 @@ from .naming import parse_jav
 from .planner import plan_inbox, plan_jav_reconcile
 from .scrape import scrape_missing
 from .verify import audit_library, repair_watch_paths, verify_library
+
+logger = logging.getLogger("spatial_album.library.routes")
 
 
 def _libraries(movie_store: Any) -> list[dict[str, Any]]:
@@ -336,8 +339,8 @@ def register_library_routes(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         try:
             movie_store.rescan(None)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Post-restore rescan failed: %s", exc)
         return res
 
     @app.post("/api/v1/library/quarantine/purge")

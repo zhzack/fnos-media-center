@@ -94,7 +94,7 @@ jobs:
           bash -n apps/album/scripts/autostart/fnos-apps-autostart.sh
 
   frontend:
-    name: 前端类型检查与构建
+    name: 前端单测、类型检查与构建
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -109,6 +109,9 @@ jobs:
           cache-dependency-path: apps/album/frontend/package-lock.json
 
       - run: npm ci --no-audit --no-fund
+
+      - name: 运行前端单元测试（Vitest + 前后端共享刮削夹具）
+        run: npm test
 
       # build = vue-tsc -b && vite build，已含类型检查；不再单独跑 --noEmit
       - run: npm run build
