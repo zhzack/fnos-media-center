@@ -165,28 +165,25 @@ def configure_logging(level_name: str | None = None) -> logging.Logger:
     return logging.getLogger("spatial_album")
 
 
-def create_album_app(
-    store: AlbumStore | None = None,
-    *,
-    auto_scan_on_startup: bool = True,
-) -> FastAPI:
+def _resolve_app_version() -> str:
+    here = Path(__file__).resolve()
+    for cand in (here.parent / "VERSION", *(p / "VERSION" for p in here.parents[:4])):
+        if cand.is_file():
+            val = cand.read_text(encoding="utf-8").strip()
+            if val:
+                return val
+    return "0.0.0-dev"
+
+
+def create_album_app(store: AlbumStore | None = None, *, auto_scan_on_startup: bool = True) -> FastAPI:
     configure_logging()
+    app_version = _resolve_app_version()
     if store is None:
-        default_data = (
-            Path("/vol1/@appdata/spatial_album")
-            if Path("/vol1").is_dir()
-            else Path("./spatial_album_data")
-        )
+        default_data = Path("/vol1/@appdata/spatial_album") if Path("/vol1").is_dir() else Path("./spatial_album_data")
         data_dir = Path(os.environ.get("SPATIAL_ALBUM_DATA_DIR", str(default_data)))
-        trim_db_str = os.environ.get(
-            "SPATIAL_ALBUM_TRIM_DB", "/usr/local/apps/@appdata/trim.photos/db/photo.db"
-        )
+        trim_db_str = os.environ.get("SPATIAL_ALBUM_TRIM_DB", "/usr/local/apps/@appdata/trim.photos/db/photo.db")
         trim_db = Path(trim_db_str) if Path(trim_db_str).is_file() else None
-        store = AlbumStore(
-            data_dir,
-            default_roots=_default_roots_from_env(),
-            trim_photos_db=trim_db,
-        )
+        store = AlbumStore(data_dir, default_roots=_default_roots_from_env(), trim_photos_db=trim_db)
 
     static_dir = Path(__file__).resolve().parent / "static"
 
@@ -205,7 +202,7 @@ def create_album_app(
 
     app = FastAPI(
         title="飞牛空间相册 API (Spatial Album)",
-        version="1.8.47",
+        version=app_version,
         description="独立飞牛 NAS 相册 App：支持默认隐藏同名 RAW、批量管理/回收站、时间线懒加载浏览、以及 3D 模型与视频产物统一读写 API。",
         lifespan=lifespan,
     )
@@ -227,7 +224,7 @@ def create_album_app(
         return {
             "status": "ok",
             "app": "spatial_album",
-            "version": "1.8.47",
+            "version": app_version,
             "data_dir": str(store.data_dir),
             "stats": store.get_stats(),
         }

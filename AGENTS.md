@@ -39,8 +39,7 @@
    否则向上找同时含 `src/spatial_lab` 与 `viewer/index.html` 的目录（M7b 起不再数层数）。
    `run_studio3d.sh` 用 `$APP_ROOT` 并把同一个值导出给进程。
    **只动其中一个就会 404**（API 仍可用，所以不会在测试里暴露）——`tests/test_app_root.py` 钉住了这条。
-5. **不要手改版本号。** `VERSION`、`manifest`、`app.py`（两处）、`package.json` 由
-   `deploy.py` 的 `sync_version()` 统一写入，手改会被下次部署覆盖。
+5. **不要手改版本号。** 相册版本号由 `deploy.py` 基于 Git Tag（`vX.Y.Z`）自动递增，并在上传归档时注入远端 `spatial_album/VERSION`（`app.py` 运行期动态读取），验证通过后自动打 Tag，不再改脏本地文件或产生额外 `chore(release)` 提交；仅打包 `.fpk` 时用 `deploy.py --sync-files` 同步 `VERSION`/`manifest`/`package.json`。
 6. **不要 `cp` 数据库。** 库在 WAL 模式，直接拷贝会丢最近写入。用
    `sqlite3 ... ".backup"`（见 `docs/14` §6）。
 7. **8765 借用相册的 venv**（`/vol1/@appdata/spatial_album/.venv`）。相册卸载/重装会带走它，

@@ -45,13 +45,15 @@
 
 ```bash
 python apps/album/scripts/deploy.py --check-only   # 只读：枚举模块、比对远端、试导入
-python apps/album/scripts/deploy.py                # 版本+1 → 构建 → 上传 → 重启 → 校验
-python apps/album/scripts/deploy.py --bump none    # 不改版本号，只重新部署
+python apps/album/scripts/deploy.py                # 版本+1（远端注入）→ 构建 → 上传 → 重启 → 校验 → 打 Git Tag vX.Y.Z
+python apps/album/scripts/deploy.py --bump none    # 不升版本、不打 Tag，只重新部署
+python apps/album/scripts/deploy.py --no-tag       # 临时部署，不创建 Git Tag
+python apps/album/scripts/deploy.py --sync-files   # 仅重新打包 .fpk 时顺带写回本地 VERSION/manifest/package.json
 ```
 
 一次完整部署做这些事：
 
-1. `sync_version` 把 `VERSION` 写进 `manifest` / `app.py`（FastAPI + health）/ `package.json`；
+1. 版本号以 Git Tag（`vX.Y.Z`，兼容历史 `VERSION` 基线取较大值）为单一真相源，**默认不改脏本地仓库文件**；打包归档时自动将新版本号注入远端 `spatial_album/VERSION`（`app.py` 运行期动态读取），全部上线校验通过后再给当前 `HEAD` 创建附注 Tag `vX.Y.Z`，彻底消除额外的 `chore(release)` 提交；
 2. `npm run build`，然后 `collect_assets` 只保留 `index.html` 引用到的产物（含 chunk 闭包），历史 hash 就地删除；
 3. 递归收集 `spatial_album/` 与 `packages/*/`（自动发现含 `__init__.py` 的共享包）下所有 `*.py`，连同 `index.html` 及构建产物一起打成单一 `.tar.gz` 上传并在远端解压（上传前自动将 `.py` 的 CRLF 归一为 LF）；
 4. 通过 `find` 按 POSIX 相对路径集合断言远端模块与共享包跟本地完全一致，不一致直接失败；

@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""空间相册（fnOS 应用）一键部署：版本号 -> 构建 -> 上传 -> 官方重启 -> 校验。
+"""空间相册（fnOS 应用）一键部署：Git Tag 版本 -> 构建 -> 远端注入上传 -> 官方重启 -> 校验 -> 打 Tag。
 
 用法：
-    python scripts/deploy.py                 # 默认 patch 版本号 +1，然后部署并重启
-    python scripts/deploy.py --bump minor
-    python scripts/deploy.py --bump none     # 不改版本号，只重新部署
-    python scripts/deploy.py --check-only    # 只读：枚举模块、比对远端、试导入
-    python scripts/deploy.py --no-restart
-    python scripts/deploy.py --install-autostart   # 顺带安装/更新开机自启单元
+    python apps/album/scripts/deploy.py                 # 默认 patch +1，远端注入版本，验证通过后打 vX.Y.Z tag（不改脏本地文件）
+    python apps/album/scripts/deploy.py --bump minor
+    python apps/album/scripts/deploy.py --bump none     # 不升版本、不打 tag，只重新部署
+    python apps/album/scripts/deploy.py --no-tag        # 临时部署，不创建 Git Tag
+    python apps/album/scripts/deploy.py --sync-files    # 仅重新打 .fpk 时顺带写回本地 VERSION/manifest/package.json
+    python apps/album/scripts/deploy.py --check-only    # 只读：枚举模块、比对远端、试导入
+    python apps/album/scripts/deploy.py --no-restart
+    python apps/album/scripts/deploy.py --install-autostart   # 顺带安装/更新开机自启单元
 
 流程严格走 fnOS 应用中心：
     停用/启动都调用 appcenter-cli（官方入口），不直接 kill、不直接起 python。
@@ -95,14 +97,7 @@ def nas_config_path() -> Path:
 
 
 def run(cmd: list[str], *, capture: bool = True, check: bool = True, cwd: Path | None = None) -> str:
-    proc = subprocess.run(
-        cmd,
-        cwd=str(cwd) if cwd else None,
-        stdout=subprocess.PIPE if capture else None,
-        stderr=subprocess.STDOUT if capture else None,
-        text=True,
-        shell=False,
-    )
+    proc = subprocess.run(cmd, cwd=str(cwd) if cwd else None, stdout=subprocess.PIPE if capture else None, stderr=subprocess.STDOUT if capture else None, text=True, shell=False)
     out = (proc.stdout or "").strip() if capture else ""
     if check and proc.returncode != 0:
         fail(f"命令失败（{proc.returncode}）：{' '.join(cmd)}\n{out}")
@@ -114,8 +109,7 @@ def nas() -> tuple[str, str, int]:
     if not cfg.is_file():
         fail(f"缺少 NAS 配置：{cfg}")
     data = json.loads(cfg.read_text(encoding="utf-8"))
-    user = data.get("ssh_user")
-    host = data.get("ssh_host")
+    user, host = data.get("ssh_user"), data.get("ssh_host")
     if not user or not host:
         fail("nas_config.json 缺少 ssh_user / ssh_host")
     return user, host, int(data.get("ssh_port") or 22)
@@ -131,72 +125,80 @@ def ssh(cmd: str) -> str:
 
 def scp_down_up(paths: list[Path], remote_dir: str) -> None:
     user, host, port = nas()
-    run(
-        ["scp", *SSH_OPTS, "-P", str(port), *[str(p) for p in paths], f"{user}@{host}:{remote_dir}"],
-        capture=True,
-    )
+    run(["scp", *SSH_OPTS, "-P", str(port), *[str(p) for p in paths], f"{user}@{host}:{remote_dir}"], capture=True)
 
 
 def root_sh(script: str) -> str:
     """通过 NAS 上的一次性特权容器以 root 执行命令（b1ue 的 sudo 需要密码，docker 组等价 root）。"""
-    inner = (
-        f"docker run --rm --privileged --pid=host -v /:/host {DOCKER_IMAGE} "
-        f"chroot /host /bin/sh -c {shlex.quote(script)}"
-    )
-    return ssh(inner)
+    return ssh(f"docker run --rm --privileged --pid=host -v /:/host {DOCKER_IMAGE} chroot /host /bin/sh -c {shlex.quote(script)}")
 
 
-# ---------------------------------------------------------------- 版本号
+# ---------------------------------------------------------------- 版本号（Git Tag 单一真相源）
+
+TAG_PREFIX = "v"
+_SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
+
+
+def _parse_semver(v: str) -> tuple[int, int, int]:
+    return tuple(int(x) for x in v.split("."))  # type: ignore[return-value]
+
+
+def latest_git_tag_version() -> str | None:
+    """读取仓库内所有 vX.Y.Z Git Tag，返回语义版本最大者；非 Git 环境或无 Tag 返回 None。"""
+    proc = subprocess.run(["git", "tag", "--list", f"{TAG_PREFIX}*"], cwd=str(lab_root()), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, shell=False)
+    if proc.returncode != 0:
+        return None
+    versions = [n[len(TAG_PREFIX):] for raw in (proc.stdout or "").splitlines() if (n := raw.strip()).startswith(TAG_PREFIX) and _SEMVER_RE.fullmatch(n[len(TAG_PREFIX):])]
+    return max(versions, key=_parse_semver) if versions else None
+
+
+def git_tag_exists(tag_name: str) -> bool:
+    proc = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/tags/{tag_name}"], cwd=str(lab_root()), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, shell=False)
+    return proc.returncode == 0
+
+
+def create_release_tag(v: str) -> str:
+    """部署校验通过后给当前 HEAD 创建附注 Tag（vX.Y.Z），避免多余的版本号提交。"""
+    tag = f"{TAG_PREFIX}{v}"
+    if git_tag_exists(tag):
+        fail(f"Git Tag 已存在：{tag}")
+    if run(["git", "status", "--porcelain"], cwd=lab_root(), check=False):
+        log("tag", f"⚠ 当前工作区有未提交修改，{tag} 将标记在当前 HEAD 上")
+    run(["git", "tag", "-a", tag, "-m", f"Release {APP_ID} {tag}"], cwd=lab_root())
+    return tag
+
 
 def read_version() -> str:
-    if not VERSION_FILE.is_file():
-        fail("缺少 VERSION 文件")
-    v = VERSION_FILE.read_text(encoding="utf-8").strip()
-    if not re.fullmatch(r"\d+\.\d+\.\d+", v):
-        fail(f"VERSION 格式不正确：{v}")
-    return v
+    """取最新 Git Tag 与本地 VERSION 文件中的较大语义版本（平滑兼容历史 VERSION 基线）。"""
+    cands = [v for v in (latest_git_tag_version(), VERSION_FILE.read_text(encoding="utf-8").strip() if VERSION_FILE.is_file() else "") if v and _SEMVER_RE.fullmatch(v)]
+    if not cands:
+        fail("未找到有效的 Git Tag (vX.Y.Z) 或 VERSION 文件")
+    return max(cands, key=_parse_semver)
 
 
 def bump_version(v: str, part: str) -> str:
-    major, minor, patch = (int(x) for x in v.split("."))
-    if part == "major":
-        return f"{major + 1}.0.0"
-    if part == "minor":
-        return f"{major}.{minor + 1}.0"
-    return f"{major}.{minor}.{patch + 1}"
+    major, minor, patch = _parse_semver(v)
+    return f"{major + 1}.0.0" if part == "major" else (f"{major}.{minor + 1}.0" if part == "minor" else f"{major}.{minor}.{patch + 1}")
 
 
 def sync_version(v: str) -> list[str]:
-    """把 VERSION 写进 manifest / app.py / package.json，返回改动过的文件。"""
+    """可选：打包 .fpk 时将版本号写回本地 VERSION / manifest / package.json（app.py 运行期读 VERSION）。"""
     changed: list[str] = []
 
     def write(path: Path, text: str, name: str) -> None:
-        old = path.read_text(encoding="utf-8")
-        if old != text:
+        if path.read_text(encoding="utf-8") != text:
             path.write_text(text, encoding="utf-8")
             changed.append(name)
 
     write(VERSION_FILE, f"{v}\n", "VERSION")
-
-    m = MANIFEST.read_text(encoding="utf-8")
-    m2, n = re.subn(r"(?m)^version\s*=.*$", f"version               = {v}", m)
+    m2, n = re.subn(r"(?m)^version\s*=.*$", f"version               = {v}", MANIFEST.read_text(encoding="utf-8"))
     if n != 1:
         fail("manifest 里没找到唯一的 version 行")
     write(MANIFEST, m2, "manifest")
-
-    py = APP_PY.read_text(encoding="utf-8")
-    py2, n1 = re.subn(r'version="\d+\.\d+\.\d+"', f'version="{v}"', py)
-    py2, n2 = re.subn(r'"version": "\d+\.\d+\.\d+"', f'"version": "{v}"', py2)
-    if (n1, n2) != (1, 1):
-        fail(f"app.py 版本号替换数量异常：FastAPI={n1} health={n2}")
-    write(APP_PY, py2, "app.py")
-
-    pkg = PKG_JSON.read_text(encoding="utf-8")
-    pkg2, n3 = re.subn(r'(?m)^(\s*)"version": "\d+\.\d+\.\d+"', rf'\1"version": "{v}"', pkg, count=1)
+    pkg2, n3 = re.subn(r'(?m)^(\s*)"version": "\d+\.\d+\.\d+"', rf'\1"version": "{v}"', PKG_JSON.read_text(encoding="utf-8"), count=1)
     if n3 != 1:
         fail("package.json 版本号替换失败")
     write(PKG_JSON, pkg2, "package.json")
-
     return changed
 
 
@@ -273,14 +275,7 @@ def packages_root() -> Path:
 
 def local_modules() -> list[Path]:
     """递归枚举待发布的后端模块（含子包，跳过缓存与 static 目录）。"""
-    mods = sorted(
-        (
-            p
-            for p in SERVER_DIR.rglob("*.py")
-            if p.is_file() and not _is_skipped(p.relative_to(SERVER_DIR).parts)
-        ),
-        key=lambda p: module_relpath(p, SERVER_DIR),
-    )
+    mods = sorted((p for p in SERVER_DIR.rglob("*.py") if p.is_file() and not _is_skipped(p.relative_to(SERVER_DIR).parts)), key=lambda p: module_relpath(p, SERVER_DIR))
     if not mods:
         fail(f"后端模块目录为空：{SERVER_DIR}")
     empty = [module_relpath(p, SERVER_DIR) for p in mods if p.stat().st_size == 0]
@@ -294,31 +289,18 @@ def local_shared_packages() -> dict[str, list[Path]]:
     pkg_root = packages_root()
     if not pkg_root.is_dir():
         fail(f"缺少共享包目录：{pkg_root}")
-    pkg_dirs = sorted(
-        p
-        for p in pkg_root.iterdir()
-        if p.is_dir() and not _is_skipped((p.name,)) and (p / "__init__.py").is_file()
-    )
+    pkg_dirs = sorted(p for p in pkg_root.iterdir() if p.is_dir() and not _is_skipped((p.name,)) and (p / "__init__.py").is_file())
     if not pkg_dirs:
         fail(f"未发现任何共享包（需含 __init__.py）：{pkg_root}")
-
     out: dict[str, list[Path]] = {}
     for pkg_dir in pkg_dirs:
-        pkg = pkg_dir.name
-        files = sorted(
-            (
-                p
-                for p in pkg_dir.rglob("*.py")
-                if p.is_file() and not _is_skipped(p.relative_to(pkg_dir).parts)
-            ),
-            key=lambda p: module_relpath(p, pkg_dir),
-        )
+        files = sorted((p for p in pkg_dir.rglob("*.py") if p.is_file() and not _is_skipped(p.relative_to(pkg_dir).parts)), key=lambda p: module_relpath(p, pkg_dir))
         if not files:
             fail(f"共享包目录为空：{pkg_dir}")
         empty = [module_relpath(p, pkg_dir) for p in files if p.stat().st_size == 0]
         if empty:
-            fail(f"共享包 {pkg} 存在空模块，拒绝发布：{', '.join(empty)}")
-        out[pkg] = files
+            fail(f"共享包 {pkg_dir.name} 存在空模块，拒绝发布：{', '.join(empty)}")
+        out[pkg_dir.name] = files
     return out
 
 
@@ -338,8 +320,10 @@ def build_payload_archive(
     keep: list[Path],
     mods: list[Path],
     shared_pkgs: dict[str, list[Path]],
+    *,
+    version: str | None = None,
 ) -> tuple[bytes, list[str]]:
-    """把静态产物、后端模块（含子包）与共享包打成单一 .tar.gz，保持 POSIX 路径与 0664 权限。"""
+    """把静态产物、后端模块（含子包）、共享包及远端 VERSION 打成单一 .tar.gz，保持 POSIX 路径与 0664 权限。"""
     buf = io.BytesIO()
     members: list[str] = []
     pkg_root = packages_root()
@@ -361,6 +345,8 @@ def build_payload_archive(
         for p in mods:
             rel = module_relpath(p, SERVER_DIR)
             add_entry(f"spatial_album/{rel}", payload_bytes(p))
+        if version:
+            add_entry("spatial_album/VERSION", f"{version.strip()}\n".encode("utf-8"))
         for pkg, files in sorted(shared_pkgs.items()):
             for p in files:
                 rel = _shared_pkg_relpath(p, pkg, pkg_root)
@@ -369,10 +355,10 @@ def build_payload_archive(
     return buf.getvalue(), members
 
 
-def upload(keep: list[Path], mods: list[Path]) -> None:
+def upload(keep: list[Path], mods: list[Path], *, version: str | None = None) -> None:
     shared_pkgs = local_shared_packages()
     shared_count = sum(len(v) for v in shared_pkgs.values())
-    archive_bytes, members = build_payload_archive(keep, mods, shared_pkgs)
+    archive_bytes, members = build_payload_archive(keep, mods, shared_pkgs, version=version)
     static_count = sum(1 for m in members if m.startswith("spatial_album/static/"))
     log(
         "upload",
@@ -575,12 +561,12 @@ def install_autostart() -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="空间相册一键部署（走 fnOS 应用中心）")
-    ap.add_argument("--bump", choices=["patch", "minor", "major", "none"], default="patch",
-                    help="版本号递增方式，默认 patch")
+    ap.add_argument("--bump", choices=["patch", "minor", "major", "none"], default="patch", help="版本号递增方式，默认 patch")
+    ap.add_argument("--no-tag", action="store_true", help="部署后不创建 Git Tag")
+    ap.add_argument("--sync-files", action="store_true", help="顺带把版本号写回本地 VERSION/manifest/package.json（仅打 .fpk 时需要）")
     ap.add_argument("--skip-build", action="store_true", help="跳过前端构建（只发布后端）")
     ap.add_argument("--no-restart", action="store_true", help="只上传不重启应用")
-    ap.add_argument("--check-only", action="store_true",
-                    help="只读检查：枚举模块、比对远端、试导入，不上传不重启")
+    ap.add_argument("--check-only", action="store_true", help="只读检查：枚举模块、比对远端、试导入，不上传不重启")
     ap.add_argument("--install-autostart", action="store_true", help="同时安装/更新开机自启单元")
     args = ap.parse_args()
 
@@ -598,10 +584,14 @@ def main() -> None:
 
     old = read_version()
     new = old if args.bump == "none" else bump_version(old, args.bump)
-    log("version", f"{old} → {new}")
-    changed = sync_version(new)
-    if changed:
-        log("version", "已同步：" + "、".join(changed))
+    will_tag = args.bump != "none" and not args.no_tag
+    if will_tag and git_tag_exists(f"{TAG_PREFIX}{new}"):
+        fail(f"目标 Git Tag 已存在：{TAG_PREFIX}{new}（可先检查 git tag 或使用 --bump none）")
+    log("version", f"{old} → {new}（远端注入，不改脏本地文件）" if not args.sync_files else f"{old} → {new}")
+    if args.sync_files:
+        changed = sync_version(new)
+        if changed:
+            log("version", "已同步本地文件：" + "、".join(changed))
 
     if not args.skip_build:
         build_frontend()
@@ -609,9 +599,8 @@ def main() -> None:
 
     keep, pruned = collect_assets()
     if pruned:
-        log("cleanup", f"本地清理历史产物 {len(pruned)} 个：{', '.join(pruned[:4])}"
-                       + ("…" if len(pruned) > 4 else ""))
-    upload(keep, mods)
+        log("cleanup", f"本地清理历史产物 {len(pruned)} 个：{', '.join(pruned[:4])}" + ("…" if len(pruned) > 4 else ""))
+    upload(keep, mods, version=new)
     compare_modules(mods)
     compare_shared_packages(strict=True)
     stale = cleanup_remote_assets(keep)
@@ -623,14 +612,16 @@ def main() -> None:
         log("restart", "已跳过（--no-restart）")
     else:
         restart_app()
-
-    if not args.no_restart:
         data = wait_health(new)
         log("verify", f"health version={data.get('version')} data_dir={data.get('data_dir')}")
         verify_assets()
 
     if args.install_autostart:
         install_autostart()
+
+    if will_tag:
+        tag = create_release_tag(new)
+        log("tag", f"已创建 Git Tag：{tag}（可用 git push origin {tag} 推送）")
 
     log("done", f"{new} 部署完成，用时 {time.time() - started:.1f}s")
 

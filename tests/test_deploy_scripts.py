@@ -200,6 +200,45 @@ def test_compare_modules_detects_missing_nested_module(deploy, tmp_path, monkeyp
     deploy.compare_modules(mods, strict=True)
 
 
+def test_build_payload_archive_injects_remote_version_without_touching_repo(deploy, tmp_path, monkeypatch):
+    """传入 version 时把 spatial_album/VERSION 直接注入归档，不修改本地任何仓库文件。"""
+    server_dir = tmp_path / "spatial_album"
+    static_dir = server_dir / "static"
+    pkg_root = tmp_path / "packages"
+    static_dir.mkdir(parents=True)
+    (pkg_root / "media_core").mkdir(parents=True)
+
+    app_py = server_dir / "app.py"
+    app_py.write_text("x = 1\n", encoding="utf-8")
+    pkg_init = pkg_root / "media_core" / "__init__.py"
+    pkg_init.write_text("y = 2\n", encoding="utf-8")
+
+    monkeypatch.setattr(deploy, "SERVER_DIR", server_dir)
+    monkeypatch.setattr(deploy, "STATIC_DIR", static_dir)
+    monkeypatch.setattr(deploy, "packages_root", lambda: pkg_root)
+
+    archive_bytes, members = deploy.build_payload_archive([], [app_py], {"media_core": [pkg_init]}, version="1.8.48")
+    assert "spatial_album/VERSION" in members
+    assert not (server_dir / "VERSION").exists()
+    with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as tf:
+        assert tf.extractfile("spatial_album/VERSION").read() == b"1.8.48\n"
+
+
+def test_read_version_picks_highest_between_git_tag_and_version_file(deploy, tmp_path, monkeypatch):
+    vfile = tmp_path / "VERSION"
+    vfile.write_text("1.8.47\n", encoding="utf-8")
+    monkeypatch.setattr(deploy, "VERSION_FILE", vfile)
+
+    monkeypatch.setattr(deploy, "latest_git_tag_version", lambda: None)
+    assert deploy.read_version() == "1.8.47"
+
+    monkeypatch.setattr(deploy, "latest_git_tag_version", lambda: "1.8.50")
+    assert deploy.read_version() == "1.8.50"
+
+    monkeypatch.setattr(deploy, "latest_git_tag_version", lambda: "1.8.40")
+    assert deploy.read_version() == "1.8.47"
+
+
 # ------------------------------------------------------------ deploy_studio3d.py
 
 def test_studio3d_payload_covers_src_and_viewer(deploy3d):
