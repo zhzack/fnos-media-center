@@ -164,6 +164,58 @@ def test_jav_candidate_passes_auto_gate():
     assert picked is not None and reason == ""
 
 
+def test_shared_cross_language_scrape_scoring_fixture():
+    """与前端 Vitest 共用同一份 JSON 夹具，锁死前后端刮削打分与采纳闸门行为一致。"""
+    import json
+
+    fixture_path = REPO_ROOT / "tests" / "fixtures" / "scrape_scoring_cases.json"
+    data = json.loads(fixture_path.read_text(encoding="utf-8"))
+
+    for item in data["sequel_cases"]:
+        assert extract_sequel_number(item["text"]) == item["expected"], item
+
+    for case in data["pick_cases"]:
+        scored = [
+            _scored(
+                cand,
+                case["queries"],
+                target_year=case.get("target_year", ""),
+                media_hint=case.get("media_hint", "movie"),
+                episode_count=int(case.get("episode_count", 1)),
+            )
+            for cand in case["candidates"]
+        ]
+        scored.sort(key=lambda c: c["match_score"], reverse=True)
+        picked, _ = pick_auto_candidate(
+            scored,
+            target_year=case.get("target_year", ""),
+            media_hint=case.get("media_hint", "movie"),
+            episode_count=int(case.get("episode_count", 1)),
+        )
+        expected = case["expected_title"]
+        if expected is None:
+            assert picked is None, f"Case {case['id']} should reject, got {picked}"
+        else:
+            assert picked is not None and picked["title"] == expected, f"Case {case['id']} expected {expected}, got {picked}"
+
+    for case in data["ranking_cases"]:
+        w = _scored(
+            case["winner"],
+            case["queries"],
+            target_year=case.get("target_year", ""),
+            media_hint=case.get("media_hint", "movie"),
+            episode_count=int(case.get("episode_count", 1)),
+        )
+        l = _scored(
+            case["loser"],
+            case["queries"],
+            target_year=case.get("target_year", ""),
+            media_hint=case.get("media_hint", "movie"),
+            episode_count=int(case.get("episode_count", 1)),
+        )
+        assert w["match_score"] >= l["match_score"] + case["min_margin"], case["id"]
+
+
 def test_artwork_referer_headers_douban_hd_and_save_without_touching_nfo(tmp_path: Path):
     import base64
     import sqlite3

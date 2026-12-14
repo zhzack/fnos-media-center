@@ -1,0 +1,250 @@
+{
+  "description": "Shared cross-language scrape scoring & auto-acceptance fixture verified by both Python (tests/test_scrape_scoring.py) and TypeScript (apps/album/frontend/src/domains/cinema/__tests__/clientScraper.test.ts).",
+  "sequel_cases": [
+    { "text": "功夫熊猫2", "expected": "2" },
+    { "text": "碟中谍4：幽灵协议", "expected": "4" },
+    { "text": "Mission: Impossible II", "expected": "2" },
+    { "text": "John Wick Chapter 4 (2023)", "expected": "4" },
+    { "text": "2001太空漫游", "expected": null },
+    { "text": "Oppenheimer (2023)", "expected": null }
+  ],
+  "pick_cases": [
+    {
+      "id": "oppenheimer_2023_rejects_1980_tv",
+      "queries": ["Oppenheimer"],
+      "target_year": "2023",
+      "media_hint": "movie",
+      "episode_count": 1,
+      "candidates": [
+        {
+          "source": "tvmaze",
+          "source_id": 1001,
+          "media_type": "tv",
+          "title": "Oppenheimer",
+          "original_title": "Oppenheimer",
+          "year": "1980",
+          "overview": "BBC mini-series",
+          "poster_url": "https://img.example/1980.jpg"
+        }
+      ],
+      "expected_title": null
+    },
+    {
+      "id": "oppenheimer_2023_picks_2023_movie_over_1980_tv",
+      "queries": ["Oppenheimer"],
+      "target_year": "2023",
+      "media_hint": "movie",
+      "episode_count": 1,
+      "candidates": [
+        {
+          "source": "tvmaze",
+          "source_id": 1001,
+          "media_type": "tv",
+          "title": "Oppenheimer",
+          "original_title": "Oppenheimer",
+          "year": "1980",
+          "overview": "BBC mini-series",
+          "poster_url": "https://img.example/1980.jpg"
+        },
+        {
+          "source": "tmdb",
+          "source_id": 872585,
+          "media_type": "movie",
+          "title": "奥本海默",
+          "original_title": "Oppenheimer",
+          "year": "2023",
+          "overview": "Christopher Nolan biopic",
+          "poster_url": "https://img.example/2023.jpg"
+        }
+      ],
+      "expected_title": "奥本海默"
+    },
+    {
+      "id": "pride_and_prejudice_2005_rejects_1940",
+      "queries": ["Pride And Prejudice"],
+      "target_year": "2005",
+      "media_hint": "movie",
+      "episode_count": 1,
+      "candidates": [
+        {
+          "source": "douban",
+          "source_id": 2001,
+          "media_type": "movie",
+          "title": "傲慢与偏见",
+          "original_title": "Pride and Prejudice",
+          "year": "1940",
+          "poster_url": "https://img.example/1940.jpg"
+        }
+      ],
+      "expected_title": null
+    },
+    {
+      "id": "paprika_2006_rejects_2018_tv",
+      "queries": ["Paprika"],
+      "target_year": "2006",
+      "media_hint": "movie",
+      "episode_count": 1,
+      "candidates": [
+        {
+          "source": "tvmaze",
+          "source_id": 3001,
+          "media_type": "tv",
+          "title": "Paprika",
+          "original_title": "Paprika",
+          "year": "2018",
+          "poster_url": "https://img.example/2018.jpg"
+        }
+      ],
+      "expected_title": null
+    },
+    {
+      "id": "existenz_1999_rejects_short_title_game",
+      "queries": ["感官游戏"],
+      "target_year": "1999",
+      "media_hint": "movie",
+      "episode_count": 1,
+      "candidates": [
+        {
+          "source": "tmdb",
+          "source_id": 4001,
+          "media_type": "movie",
+          "title": "游戏",
+          "original_title": "JEU",
+          "year": "1999",
+          "poster_url": "https://img.example/jeu.jpg"
+        }
+      ],
+      "expected_title": null
+    },
+    {
+      "id": "children_of_heaven_1997_rejects_single_char_shoe",
+      "queries": ["小鞋子"],
+      "target_year": "1997",
+      "media_hint": "movie",
+      "episode_count": 1,
+      "candidates": [
+        {
+          "source": "tmdb",
+          "source_id": 5001,
+          "media_type": "movie",
+          "title": "鞋",
+          "original_title": "Shoes",
+          "year": "1997"
+        }
+      ],
+      "expected_title": null
+    },
+    {
+      "id": "kung_fu_panda_2_rejects_part_1_only",
+      "queries": ["功夫熊猫2"],
+      "target_year": "",
+      "media_hint": "movie",
+      "episode_count": 1,
+      "candidates": [
+        {
+          "source": "tmdb",
+          "source_id": 9502,
+          "media_type": "movie",
+          "title": "功夫熊猫",
+          "original_title": "Kung Fu Panda",
+          "year": "2008",
+          "poster_url": "https://img.example/kfp1.jpg"
+        }
+      ],
+      "expected_title": null
+    },
+    {
+      "id": "kung_fu_panda_2_picks_part_2_over_part_1",
+      "queries": ["功夫熊猫2"],
+      "target_year": "",
+      "media_hint": "movie",
+      "episode_count": 1,
+      "candidates": [
+        {
+          "source": "tmdb",
+          "source_id": 9502,
+          "media_type": "movie",
+          "title": "功夫熊猫",
+          "original_title": "Kung Fu Panda",
+          "year": "2008",
+          "poster_url": "https://img.example/kfp1.jpg"
+        },
+        {
+          "source": "tmdb",
+          "source_id": 49444,
+          "media_type": "movie",
+          "title": "功夫熊猫2",
+          "original_title": "Kung Fu Panda 2",
+          "year": "2011",
+          "poster_url": "https://img.example/kfp2.jpg"
+        }
+      ],
+      "expected_title": "功夫熊猫2"
+    },
+    {
+      "id": "mission_impossible_2_rejects_knockoff",
+      "queries": ["碟中谍2"],
+      "target_year": "",
+      "media_hint": "movie",
+      "episode_count": 1,
+      "candidates": [
+        {
+          "source": "tmdb",
+          "source_id": 6001,
+          "media_type": "movie",
+          "title": "王牌碟中谍之朝阳群众",
+          "original_title": "",
+          "year": "2016",
+          "poster_url": "https://img.example/knockoff.jpg"
+        }
+      ],
+      "expected_title": null
+    },
+    {
+      "id": "jav_candidate_passes_auto_gate",
+      "queries": ["SONE-760"],
+      "target_year": "",
+      "media_hint": "jav",
+      "episode_count": 1,
+      "candidates": [
+        {
+          "source": "r18.dev",
+          "source_id": "sone00760",
+          "media_type": "jav",
+          "title": "SONE-760 Sample",
+          "original_title": "SONE-760",
+          "year": "2025"
+        }
+      ],
+      "expected_title": "SONE-760 Sample"
+    }
+  ],
+  "ranking_cases": [
+    {
+      "id": "kung_fu_panda_2_beats_part_1_by_30",
+      "queries": ["功夫熊猫2"],
+      "target_year": "",
+      "media_hint": "movie",
+      "episode_count": 1,
+      "winner": {
+        "source": "tmdb",
+        "source_id": 49444,
+        "media_type": "movie",
+        "title": "功夫熊猫2",
+        "original_title": "Kung Fu Panda 2",
+        "year": "2011",
+        "poster_url": "https://img.example/kfp2.jpg"
+      },
+      "loser": {
+        "source": "tmdb",
+        "source_id": 9502,
+        "media_type": "movie",
+        "title": "功夫熊猫",
+        "original_title": "Kung Fu Panda",
+        "year": "2008",
+        "poster_url": "https://img.example/kfp1.jpg"
+      },
+      "min_margin": 30
+    }
+  ]
+}

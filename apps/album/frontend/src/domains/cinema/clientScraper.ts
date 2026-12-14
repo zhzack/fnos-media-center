@@ -7,6 +7,23 @@
  */
 
 import type { ClientScrapeAssets, MovieCandidate } from '@/types';
+import {
+  AUTO_SCRAPE_MIN_SCORE,
+  extractSequelNumber,
+  isAcceptableAutoCandidate,
+  normCompare,
+  pickAutoCandidate,
+  scoreCandidate,
+} from './scrapeScoring';
+
+export {
+  AUTO_SCRAPE_MIN_SCORE,
+  extractSequelNumber,
+  isAcceptableAutoCandidate,
+  normCompare,
+  pickAutoCandidate,
+  scoreCandidate,
+};
 
 const TMDB_API_BASE = 'https://api.themoviedb.org/3';
 const TMDB_IMAGE_POSTER = 'https://image.tmdb.org/t/p/w500';
@@ -140,7 +157,7 @@ function splitQueryVariants(clean: string, raw: string): string[] {
 
 async function fetchJsonWithTimeout(url: string, timeoutMs = 8000, signal?: AbortSignal): Promise<any | null> {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
   const onAbort = () => controller.abort();
   if (signal) {
     if (signal.aborted) {
@@ -298,98 +315,7 @@ async function searchJikan(query: string, year: string, signal?: AbortSignal): P
   return out;
 }
 
-function normCompare(text: string): string {
-  return String(text || '').toLowerCase().replace(/[\W_]+/g, '');
-}
-
-function diceSimilarity(a: string, b: string): number {
-  if (!a || !b) return 0;
-  if (a === b) return 1;
-  if (a.length < 2 || b.length < 2) return a === b ? 1 : 0;
-  const bigrams = new Map<string, number>();
-  for (let i = 0; i < a.length - 1; i += 1) {
-    const bg = a.slice(i, i + 2);
-    bigrams.set(bg, (bigrams.get(bg) || 0) + 1);
-  }
-  let overlap = 0;
-  for (let i = 0; i < b.length - 1; i += 1) {
-    const bg = b.slice(i, i + 2);
-    const cnt = bigrams.get(bg) || 0;
-    if (cnt > 0) {
-      overlap += 1;
-      bigrams.set(bg, cnt - 1);
-    }
-  }
-  return (2 * overlap) / (a.length - 1 + (b.length - 1));
-}
-
-function scoreCandidate(
-  cand: MovieCandidate,
-  variants: string[],
-  targetYear: string,
-  mediaHint: string,
-  episodeCount: number,
-): number {
-  const normCands = [cand.title, cand.original_title].map(normCompare).filter(Boolean);
-  let bestTitle = 0;
-  for (const q of variants) {
-    const nq = normCompare(q);
-    if (!nq) continue;
-    for (const nc of normCands) {
-      if (nq === nc) {
-        bestTitle = Math.max(bestTitle, 65);
-      } else if (nq.length >= 2 && (nq.includes(nc) || nc.includes(nq))) {
-        const ratio = Math.min(nq.length, nc.length) / Math.max(nq.length, nc.length);
-        bestTitle = Math.max(bestTitle, 32 + 24 * ratio);
-      } else {
-        bestTitle = Math.max(bestTitle, 36 * diceSimilarity(nq, nc));
-      }
-    }
-  }
-
-  let score = bestTitle;
-  const hint = mediaHint.trim().toLowerCase();
-  const mtype = String(cand.media_type || '').trim().toLowerCase();
-  const src = String(cand.source || '').trim().toLowerCase();
-  const wantTv = hint === 'series' || hint === 'tv' || episodeCount > 1;
-  const wantMovie = hint === 'movie' && episodeCount <= 1;
-
-  if (wantTv) {
-    if (mtype === 'tv' || mtype === 'series' || mtype === 'anime') score += 22;
-    else if (mtype === 'movie') score -= 22;
-  } else if (wantMovie) {
-    if (mtype === 'movie') score += 20;
-    else if (mtype === 'tv') score -= 20;
-  }
-
-  if (hint === 'anime') {
-    if (mtype === 'anime' || mtype === 'tv') score += 10;
-    if (src === 'bangumi' || src === 'jikan') score += 12;
-  }
-
-  const cy = String(cand.year || '').slice(0, 4);
-  const ty = String(targetYear || '').slice(0, 4);
-  if (/^\d{4}$/.test(cy) && /^\d{4}$/.test(ty)) {
-    const diff = Math.abs(Number(cy) - Number(ty));
-    if (diff === 0) score += 20;
-    else if (diff === 1) score += 10;
-    else if (diff >= 3) score -= 12;
-  }
-
-  const sourceBonus: Record<string, number> = {
-    tmdb: 12,
-    bangumi: 10,
-    tvmaze: 6,
-    jikan: 5,
-  };
-  score += sourceBonus[src] || 0;
-  if (cand.poster_url) score += 5;
-  if (cand.fanart_url) score += 3;
-  if (cand.overview) score += 3;
-  if (Number(cand.rating || 0) > 0) score += 2;
-  if (cand.actors && cand.actors.length) score += 2;
-  return Math.round(score * 100) / 100;
-}
+// Scoring & auto-acceptance live in ./scrapeScoring.ts (shared fixture with backend).
 
 export async function searchCandidatesInBrowser(
   rawQuery: string,
@@ -633,7 +559,7 @@ function blobToBase64(blob: Blob): Promise<string> {
 export async function fetchImageAsBase64(url: string, timeoutMs = 12000, signal?: AbortSignal): Promise<string> {
   if (!url || !/^https?:\/\//i.test(url)) return '';
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
   const onAbort = () => controller.abort();
   if (signal) {
     if (signal.aborted) {
