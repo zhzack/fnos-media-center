@@ -29,6 +29,7 @@ const appSettings = ref<AppSettings>({
   auto_skip_movie_libs: true,
   album_exclude_globs: '',
   jav_organize_inplace: true,
+  client_scrape_enabled: false,
   scraper_sources: ['tmdb', 'bangumi', 'tvmaze', 'jikan', 'itunes', 'douban', 'jav'],
   auto_play_live_photo: true,
   video_default_fullscreen: false,

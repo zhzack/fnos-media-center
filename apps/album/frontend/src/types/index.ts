@@ -510,6 +510,13 @@ export interface MovieMediaInfo {
   }>;
 }
 
+export interface ClientScrapeAssets {
+  poster_b64?: string;
+  fanart_b64?: string;
+  season_posters_b64?: Record<string, string>;
+  fallback_server_download?: boolean;
+}
+
 export interface MovieCandidate {
   source: string;
   source_id: string | number;
@@ -519,11 +526,16 @@ export interface MovieCandidate {
   original_title: string;
   year: string;
   rating: number;
+  runtime_min?: number;
   overview: string;
   poster_url: string;
   fanart_url: string;
+  directors?: string[];
   actors?: string[];
   genres?: string[];
+  country?: string;
+  collection_name?: string;
+  tmdb_seasons?: Array<{ season: number; title: string; year: string; poster_url: string }>;
   match_score?: number;
   match_confidence?: 'high' | 'medium' | 'low' | string;
 }
@@ -635,6 +647,7 @@ export interface AppSettings {
   auto_skip_movie_libs: boolean;
   album_exclude_globs: string;
   jav_organize_inplace: boolean;
+  client_scrape_enabled?: boolean;
   scraper_sources: string[];
   auto_play_live_photo: boolean;
   video_default_fullscreen: boolean;

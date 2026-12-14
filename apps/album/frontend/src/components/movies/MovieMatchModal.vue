@@ -12,6 +12,8 @@ const props = defineProps<{
   applying: boolean;
   hasSearched: boolean;
   fromCache?: boolean;
+  viaClient?: boolean;
+  clientScrapeMode?: boolean;
   candidates: MovieCandidate[];
   history?: ScrapeHistoryItem[];
   hideJav?: boolean;
@@ -22,6 +24,7 @@ const emit = defineEmits<{
   (e: 'update:query', val: string): void;
   (e: 'update:year', val: string): void;
   (e: 'update:source', val: string): void;
+  (e: 'toggle-client-scrape', val: boolean): void;
   (e: 'search', refresh?: boolean): void;
   (e: 'apply', cand: MovieCandidate): void;
   (e: 'load-history', item: ScrapeHistoryItem): void;
@@ -61,7 +64,21 @@ function confidenceLabel(conf?: string) {
     <div class="modal-box" style="max-width: 860px; width: 94vw; max-height: 90vh; display: flex; flex-direction: column; gap: 12px;">
       <div class="modal-header">
         <span>🔍 手动网络匹配 · {{ target.title }}</span>
-        <button class="modal-close" @click="emit('close')">✕</button>
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <label
+            class="chk-lbl"
+            style="font-size: 12px; color: var(--ui-text-soft);"
+            title="开启后直接通过你当前浏览器的网络/代理请求 TMDB、Bangumi、TVMaze、Jikan 并上传海报到 NAS，绕过服务器代理（豆瓣/iTunes/JAV 因浏览器跨域限制仍自动走服务端）"
+          >
+            <input
+              :checked="Boolean(clientScrapeMode)"
+              type="checkbox"
+              @change="emit('toggle-client-scrape', ($event.target as HTMLInputElement).checked)"
+            />
+            <span>🌐 用本机浏览器网络刮削</span>
+          </label>
+          <button class="modal-close" @click="emit('close')">✕</button>
+        </div>
       </div>
 
       <div class="toolbar">
@@ -129,7 +146,8 @@ function confidenceLabel(conf?: string) {
           >
             🎬 填当前片名
           </button>
-          <span v-if="fromCache" class="tag" style="color: var(--brand);">💾 命中数据库缓存</span>
+          <span v-if="viaClient" class="tag" style="color: var(--success);">🌐 本机浏览器网络直连</span>
+          <span v-else-if="fromCache" class="tag" style="color: var(--brand);">💾 命中数据库缓存</span>
           <span v-if="target.has_nfo" style="color: var(--warning);">重新应用后自动清理旧 NFO/旧海报</span>
         </div>
       </div>

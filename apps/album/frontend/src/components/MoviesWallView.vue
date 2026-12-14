@@ -17,6 +17,7 @@ import MoviesSidebar from './movies/MoviesSidebar.vue';
 import MoviesToolbar from './movies/MoviesToolbar.vue';
 import PlaylistQueueModal from './movies/PlaylistQueueModal.vue';
 import CollectionMissingBanner from '@/domains/cinema/components/CollectionMissingBanner.vue';
+import ClientBatchScrapeBar from '@/domains/cinema/components/ClientBatchScrapeBar.vue';
 import PhotoQueuePlayerModal from '@/domains/cinema/components/PhotoQueuePlayerModal.vue';
 import { useCinemaCatalog } from '@/domains/cinema/composables/useCinemaCatalog';
 import { filterDownloadsForWall, filterRacesForWall, useCinemaDownloads } from '@/domains/cinema/composables/useCinemaDownloads';
@@ -274,13 +275,14 @@ onUnmounted(lifecycle.unmount);
             @open-playlist="playback.showPlaylistModal.value = true"
             @enqueue-visible="playback.enqueueAllVisible"
             @play-visible="playback.playAllVisible"
-            @batch-scrape="catalog.handleBatchScrapeUnscraped"
+            @batch-scrape="scrape.clientScrapeMode.value ? scrape.startClientBatchScrape(catalog.category.value) : catalog.handleBatchScrapeUnscraped()"
             @backfill-metadata="catalog.handleBackfillMetadata"
             @batch-organize-jav="catalog.handleBatchOrganizeJav"
             @rescan="catalog.handleRescan(true)"
             @open-libraries="catalog.showLibModal.value = true"
           />
 
+          <ClientBatchScrapeBar :state="scrape.clientBatch.value" @cancel="scrape.cancelClientBatchScrape" />
           <ContinueWatchingStrip
             v-if="catalog.continueList.value.length && !catalog.onlyWatched.value && !catalog.onlyLiked.value && !catalog.query.value"
             :continue-list="catalog.continueList.value"
@@ -468,12 +470,9 @@ onUnmounted(lifecycle.unmount);
       v-model:source="scrape.matchSource.value"
       :loading="scrape.matchLoading.value"
       :applying="scrape.matchApplying.value"
-      :has-searched="scrape.matchHasSearched.value"
-      :from-cache="scrape.matchFromCache.value"
-      :candidates="scrape.matchCandidates.value"
-      :history="scrape.matchHistory.value"
-      :hide-jav="hideJav"
-      @close="scrape.showMatchModal.value = false"
+      :has-searched="scrape.matchHasSearched.value" :from-cache="scrape.matchFromCache.value" :via-client="scrape.matchViaClient.value" :client-scrape-mode="scrape.clientScrapeMode.value"
+      :candidates="scrape.matchCandidates.value" :history="scrape.matchHistory.value" :hide-jav="hideJav"
+      @close="scrape.showMatchModal.value = false" @toggle-client-scrape="scrape.setClientScrapeMode"
       @search="(refresh) => scrape.searchMatchCandidates(Boolean(refresh))"
       @apply="scrape.applyMatchCandidate"
       @load-history="scrape.loadHistoryMatchItem"

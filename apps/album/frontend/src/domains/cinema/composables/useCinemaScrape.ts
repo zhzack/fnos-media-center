@@ -1,6 +1,13 @@
-import { ref, type Ref } from 'vue';
+import { computed, ref, type Ref } from 'vue';
 import { movieApi } from '@/api/movieApi';
 import { categoryLabel } from '@/components/movies/movieUtils';
+import { useSettings } from '@/composables/useSettings';
+import {
+  enrichCandidateInBrowser,
+  fetchCandidateAssetsInBrowser,
+  isSourceBrowserSupported,
+  searchCandidatesInBrowser,
+} from '@/domains/cinema/clientScraper';
 import type { MovieCandidate, MovieItem } from '@/types';
 
 export interface ScrapeDeps {
@@ -22,6 +29,9 @@ export interface ScrapeDeps {
 }
 
 export function useCinemaScrape(deps: ScrapeDeps) {
+  const { appSettings, loadAppSettings, saveAppSettings } = useSettings();
+  const clientScrapeMode = computed(() => Boolean(appSettings.value.client_scrape_enabled));
+
   const showMatchModal = ref(false);
   const matchTarget = ref<MovieItem | null>(null);
   const matchQuery = ref('');
@@ -31,13 +41,52 @@ export function useCinemaScrape(deps: ScrapeDeps) {
   const matchApplying = ref(false);
   const matchHasSearched = ref(false);
   const matchFromCache = ref(false);
+  const matchViaClient = ref(false);
   const matchCandidates = ref<MovieCandidate[]>([]);
   const matchHistory = ref<any[]>([]);
+
+  const clientBatch = ref({
+    running: false,
+    processed: 0,
+    total: 0,
+    ok: 0,
+    failed: 0,
+    skipped: 0,
+    currentTitle: '',
+  });
+  let clientBatchAbort: AbortController | null = null;
 
   const showMergeModal = ref(false);
   const mergePrimary = ref<MovieItem | null>(null);
   const mergeBusy = ref(false);
   const mergeCandidatesPool = ref<MovieItem[]>([]);
+
+  async function setClientScrapeMode(enabled: boolean) {
+    appSettings.value = { ...appSettings.value, client_scrape_enabled: enabled };
+    try {
+      await saveAppSettings({ client_scrape_enabled: enabled });
+      deps.showToast(
+        enabled
+          ? '🌐 已开启「本机浏览器网络刮削」（TMDB / Bangumi / TVMaze / Jikan 将走当前设备网络）'
+          : '已切换回 NAS 服务端刮削模式',
+        'info',
+        2600,
+      );
+    } catch {
+      deps.showToast(
+        enabled ? '🌐 本次会话已启用本机浏览器刮削' : '已切换回 NAS 服务端刮削模式',
+        'info',
+        2200,
+      );
+    }
+  }
+
+  function rawHintForMovie(m: MovieItem): string {
+    const vp = m.videos?.[0]?.name || '';
+    const folderName = (m.folder_path || '').replace(/\\/g, '/').split('/').pop() || '';
+    const raw = (vp && vp.replace(/\.[^.]+$/, '')) || folderName;
+    return raw.replace(/^(?:www\.)?[A-Za-z0-9.-]+@/, '').trim();
+  }
 
   function applyUpdatedMovieToLists(updated: MovieItem) {
     deps.posterBump.value = { ...deps.posterBump.value, [updated.movie_id]: Date.now() };
@@ -78,6 +127,7 @@ export function useCinemaScrape(deps: ScrapeDeps) {
     matchCandidates.value = [];
     matchHasSearched.value = false;
     matchFromCache.value = false;
+    matchViaClient.value = false;
     showMatchModal.value = true;
     void loadMatchHistory(m.movie_id);
   }
@@ -96,10 +146,59 @@ export function useCinemaScrape(deps: ScrapeDeps) {
     }
   }
 
+  async function applyCandidateWithClientNetwork(
+    m: MovieItem,
+    cand: MovieCandidate,
+    opts: { signal?: AbortSignal } = {},
+  ) {
+    const cfg = await loadAppSettings();
+    const tmdbKey = String(cfg.tmdb_api_key || '').trim();
+    const { candidate: enriched } = await enrichCandidateInBrowser(cand, tmdbKey, opts.signal);
+    const clientAssets = await fetchCandidateAssetsInBrowser(enriched, {
+      includeSeasons: enriched.media_type === 'tv',
+      signal: opts.signal,
+    });
+    return movieApi.scrapeMovie(m.movie_id, {
+      mode: 'apply',
+      query: m.title || '',
+      year: enriched.year || m.year || '',
+      source: enriched.source || 'auto',
+      candidate: enriched,
+      skip_enrich: true,
+      client_assets: clientAssets,
+    });
+  }
+
   async function handleAutoScrape(m: MovieItem) {
     deps.scrapingId.value = m.movie_id;
-    deps.showToast(`正在为「${m.title}」联网单部刮削...`, 'info');
+    const useClient = clientScrapeMode.value && m.category !== 'jav';
+    deps.showToast(
+      useClient
+        ? `🌐 正在用本机浏览器网络为「${m.title}」单部刮削...`
+        : `正在为「${m.title}」联网单部刮削...`,
+      'info',
+    );
     try {
+      if (useClient) {
+        const cfg = await loadAppSettings();
+        const hintQuery = m.has_nfo ? rawHintForMovie(m) || m.title : m.title || rawHintForMovie(m);
+        const searched = await searchCandidatesInBrowser(hintQuery, {
+          tmdbApiKey: cfg.tmdb_api_key,
+          mediaHint: m.category || '',
+          yearHint: m.has_nfo ? '' : (m.year || ''),
+          episodeCount: Number(m.episode_count || 1),
+          source: 'auto',
+        });
+        if (!searched.items.length) {
+          throw new Error(
+            searched.warnings[0] || `本机网络未匹配到「${hintQuery}」`,
+          );
+        }
+        const res = await applyCandidateWithClientNetwork(m, searched.items[0]);
+        if (res.movie) applyUpdatedMovieToLists(res.movie);
+        deps.showToast(`🌐 「${res.movie?.title || m.title}」本机网络刮削完成并写入 NFO/海报`, 'ok');
+        return;
+      }
       const res = await movieApi.scrapeMovie(m.movie_id, { mode: 'auto' });
       if (res.movie) applyUpdatedMovieToLists(res.movie);
       deps.showToast(`「${res.movie?.title || m.title}」单部刮削完成并写入 NFO/海报`, 'ok');
@@ -130,9 +229,32 @@ export function useCinemaScrape(deps: ScrapeDeps) {
     if (!matchTarget.value || !matchQuery.value.trim()) return;
     matchLoading.value = true;
     matchHasSearched.value = true;
+    matchViaClient.value = false;
     try {
+      const target = matchTarget.value;
+      const shouldTryBrowser = clientScrapeMode.value && isSourceBrowserSupported(matchSource.value);
+      if (shouldTryBrowser) {
+        const cfg = await loadAppSettings();
+        const res = await searchCandidatesInBrowser(matchQuery.value.trim(), {
+          tmdbApiKey: cfg.tmdb_api_key,
+          year: matchYear.value.trim(),
+          source: matchSource.value,
+          mediaHint: target.category || '',
+          yearHint: target.has_nfo ? '' : (target.year || ''),
+          episodeCount: Number(target.episode_count || 1),
+        });
+        if (res.warnings.length) {
+          deps.showToast(res.warnings[0], 'info', 2800);
+        }
+        if (!res.fallbackRecommended) {
+          matchCandidates.value = res.items;
+          matchFromCache.value = false;
+          matchViaClient.value = true;
+          return;
+        }
+      }
       const res = await movieApi.getMovieCandidates(
-        matchTarget.value.movie_id,
+        target.movie_id,
         matchQuery.value.trim(),
         matchYear.value.trim(),
         matchSource.value,
@@ -140,7 +262,7 @@ export function useCinemaScrape(deps: ScrapeDeps) {
       );
       matchCandidates.value = res.items || [];
       matchFromCache.value = Boolean(res.from_cache);
-      void loadMatchHistory(matchTarget.value.movie_id);
+      void loadMatchHistory(target.movie_id);
     } catch (err: any) {
       deps.showToast('搜索网络候选失败: ' + err.message, 'error');
     } finally {
@@ -152,14 +274,110 @@ export function useCinemaScrape(deps: ScrapeDeps) {
     if (!matchTarget.value) return;
     matchApplying.value = true;
     try {
-      const res = await movieApi.scrapeMovie(matchTarget.value.movie_id, { mode: 'apply', candidate: cand });
+      const target = matchTarget.value;
+      const useClientApply = clientScrapeMode.value && isSourceBrowserSupported(cand.source || '');
+      const res = useClientApply
+        ? await applyCandidateWithClientNetwork(target, cand)
+        : await movieApi.scrapeMovie(target.movie_id, { mode: 'apply', candidate: cand });
       if (res.movie) applyUpdatedMovieToLists(res.movie);
-      deps.showToast(`已成功匹配「${res.movie?.title || cand.title}」并更新 NFO 与海报`, 'ok');
+      deps.showToast(
+        useClientApply
+          ? `🌐 已用本机网络匹配「${res.movie?.title || cand.title}」并同步海报与 NFO`
+          : `已成功匹配「${res.movie?.title || cand.title}」并更新 NFO 与海报`,
+        'ok',
+      );
       showMatchModal.value = false;
     } catch (err: any) {
       deps.showToast('应用匹配结果失败: ' + err.message, 'error');
     } finally {
       matchApplying.value = false;
+    }
+  }
+
+  function cancelClientBatchScrape() {
+    if (clientBatchAbort) {
+      clientBatchAbort.abort();
+      clientBatchAbort = null;
+    }
+  }
+
+  async function startClientBatchScrape(categoryFilter: string = '') {
+    if (clientBatch.value.running) {
+      deps.showToast('浏览器本机批量刮削正在运行中', 'info');
+      return;
+    }
+    const cfg = await loadAppSettings();
+    const res = await movieApi.getMovies({
+      scrape_status: 'unscraped',
+      ...(categoryFilter ? { category: categoryFilter } : {}),
+      limit: '300',
+    });
+    const allItems: MovieItem[] = (res.movies || []).filter((m: MovieItem) => m.category !== 'jav');
+    if (!allItems.length) {
+      deps.showToast('当前筛选范围内没有需要浏览器刮削的未匹配影片（JAV 请使用服务端或本地脚本）', 'info', 3200);
+      return;
+    }
+    clientBatchAbort = new AbortController();
+    const signal = clientBatchAbort.signal;
+    clientBatch.value = {
+      running: true,
+      processed: 0,
+      total: allItems.length,
+      ok: 0,
+      failed: 0,
+      skipped: 0,
+      currentTitle: '',
+    };
+    deps.showToast(`🌐 开始使用本机浏览器网络批量刮削 ${allItems.length} 部未匹配影片（请保持页面打开）`, 'info', 3500);
+
+    try {
+      for (const m of allItems) {
+        if (signal.aborted) break;
+        clientBatch.value.currentTitle = m.title || rawHintForMovie(m);
+        try {
+          const queryText = m.title || rawHintForMovie(m);
+          const searched = await searchCandidatesInBrowser(queryText, {
+            tmdbApiKey: cfg.tmdb_api_key,
+            mediaHint: m.category || '',
+            yearHint: m.year || '',
+            episodeCount: Number(m.episode_count || 1),
+            source: 'auto',
+            signal,
+          });
+          if (signal.aborted) break;
+          if (!searched.items.length) {
+            clientBatch.value.failed += 1;
+          } else {
+            const applied = await applyCandidateWithClientNetwork(m, searched.items[0], { signal });
+            if (applied.movie) applyUpdatedMovieToLists(applied.movie);
+            clientBatch.value.ok += 1;
+          }
+        } catch {
+          if (signal.aborted) break;
+          clientBatch.value.failed += 1;
+        }
+        clientBatch.value.processed += 1;
+        // Brief pacing delay to stay polite with TMDB/Bangumi rate limits
+        if (!signal.aborted && clientBatch.value.processed < allItems.length) {
+          await new Promise((r) => window.setTimeout(r, 220));
+        }
+      }
+    } finally {
+      const wasAborted = signal.aborted;
+      const summary = { ...clientBatch.value };
+      clientBatch.value.running = false;
+      clientBatch.value.currentTitle = '';
+      clientBatchAbort = null;
+      deps.showToast(
+        wasAborted
+          ? `已停止本机批量刮削：完成 ${summary.processed}/${summary.total}（成功 ${summary.ok}，未匹配 ${summary.failed}）`
+          : `🌐 本机批量刮削完成：成功 ${summary.ok} / 共 ${summary.total}（未匹配 ${summary.failed}）`,
+        summary.ok > 0 ? 'ok' : 'warn',
+        4500,
+      );
+      if (summary.ok > 0) {
+        await deps.loadMovies(true);
+      }
     }
   }
 
@@ -289,8 +507,9 @@ export function useCinemaScrape(deps: ScrapeDeps) {
   }
 
   return {
+    clientScrapeMode, setClientScrapeMode, clientBatch, startClientBatchScrape, cancelClientBatchScrape,
     showMatchModal, matchTarget, matchQuery, matchYear, matchSource,
-    matchLoading, matchApplying, matchHasSearched, matchFromCache,
+    matchLoading, matchApplying, matchHasSearched, matchFromCache, matchViaClient,
     matchCandidates, matchHistory, showMergeModal, mergePrimary,
     mergeBusy, mergeCandidatesPool,
     applyUpdatedMovieToLists, handleOrganizeJav, handleAutoScrape,

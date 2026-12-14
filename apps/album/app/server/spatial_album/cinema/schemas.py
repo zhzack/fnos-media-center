@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class MovieLibCreateReq(BaseModel):
@@ -22,12 +22,21 @@ class WatchProgressReq(BaseModel):
     completed: bool | None = None
 
 
+class ClientScrapeAssets(BaseModel):
+    poster_b64: str = ""
+    fanart_b64: str = ""
+    season_posters_b64: dict[str, str] = Field(default_factory=dict)
+    fallback_server_download: bool = False
+
+
 class MovieScrapeReq(BaseModel):
     mode: str = "auto"
     query: str = ""
     year: str = ""
     source: str = "auto"
     candidate: dict[str, Any] | None = None
+    skip_enrich: bool = False
+    client_assets: ClientScrapeAssets | None = None
 
 
 class MovieCategoryReq(BaseModel):

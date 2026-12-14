@@ -407,14 +407,9 @@ async function triggerBatchJavOrganize() {
       </div>
 
       <div style="display: flex; flex-wrap: wrap; gap: 16px;">
-        <label class="chk-lbl">
-          <input v-model="appSettings.auto_skip_movie_libs" type="checkbox" />
-          <span>相册扫描自动跳过影视目录与含 .nfo 目录</span>
-        </label>
-        <label v-if="!appSettings.hide_jav" class="chk-lbl">
-          <input v-model="appSettings.jav_organize_inplace" type="checkbox" />
-          <span>JAV 整理时自动按「前缀/番号/」规整子文件夹并裁切双封面</span>
-        </label>
+        <label class="chk-lbl" title="开启后，电影/剧集/动漫的搜刮与海报下载直接通过当前访问网页的电脑/手机网络发起，由 NAS 仅负责落盘，可完全绕过 NAS 服务器代理问题"><input v-model="appSettings.client_scrape_enabled" type="checkbox" /><span>🌐 优先使用用户浏览器网络刮削（绕过服务器代理 · 支持 TMDB / Bangumi / TVMaze / Jikan）</span></label>
+        <label class="chk-lbl"><input v-model="appSettings.auto_skip_movie_libs" type="checkbox" /><span>相册扫描自动跳过影视目录与含 .nfo 目录</span></label>
+        <label v-if="!appSettings.hide_jav" class="chk-lbl"><input v-model="appSettings.jav_organize_inplace" type="checkbox" /><span>JAV 整理时自动按「前缀/番号/」规整子文件夹并裁切双封面</span></label>
       </div>
 
       <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted);">

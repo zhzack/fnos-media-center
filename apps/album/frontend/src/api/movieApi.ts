@@ -166,7 +166,20 @@ export const movieApi = {
 
   scrapeMovie: (
     movieId: number,
-    payload: { mode: 'auto' | 'apply'; query?: string; year?: string; source?: string; candidate?: any }
+    payload: {
+      mode: 'auto' | 'apply';
+      query?: string;
+      year?: string;
+      source?: string;
+      candidate?: any;
+      skip_enrich?: boolean;
+      client_assets?: {
+        poster_b64?: string;
+        fanart_b64?: string;
+        season_posters_b64?: Record<string, string>;
+        fallback_server_download?: boolean;
+      };
+    }
   ) => postJson<{ ok: boolean; movie: any }>(`/api/v1/movies/${movieId}/scrape`, payload),
 
   setMovieCategory: (movieId: number, category: string) =>

@@ -248,6 +248,7 @@ class AlbumStore:
         "auto_skip_movie_libs": True,
         "album_exclude_globs": "",
         "jav_organize_inplace": True,
+        "client_scrape_enabled": False,
         "scraper_sources": ["tmdb", "bangumi", "tvmaze", "jikan", "itunes", "douban", "jav"],
         "auto_play_live_photo": True,
         "video_default_fullscreen": False,
