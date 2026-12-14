@@ -28,8 +28,10 @@ from spatial_album.scraper_and_subs import (
     ScraperConfig,
     apply_candidate_to_folder,
     extract_embedded_subtitle_vtt,
+    extract_year_hint,
     list_subtitles_for_dir,
     organize_jav_movie,
+    pick_auto_candidate,
     render_subtitle_as_vtt,
 )
 
@@ -318,29 +320,29 @@ def register_cinema_media_routes(
         scraper_cfg = scraper_config()
 
         candidate = req.candidate
-        used_query = req.query.strip() or (raw_hint if movie.get("has_nfo") and raw_hint else (movie.get("title") or raw_hint))
+        used_query = req.query.strip() or (raw_hint if raw_hint else (movie.get("title") or ""))
         if req.mode != "apply" or not candidate:
+            m_cat = movie.get("category") or ""
+            ep_cnt = int(movie.get("episode_count") or 1)
+            y_hint = req.year.strip() or extract_year_hint(used_query) or ("" if movie.get("has_nfo") else (movie.get("year") or ""))
             cands, _ = search_candidates_cached(
-                used_query,
-                year=req.year.strip(),
-                source=req.source,
-                media_hint=movie.get("category") or "",
-                year_hint="" if movie.get("has_nfo") else (movie.get("year") or ""),
-                episode_count=int(movie.get("episode_count") or 1),
-                config=scraper_cfg,
+                used_query, year=req.year.strip(), source=req.source, media_hint=m_cat,
+                year_hint=y_hint, episode_count=ep_cnt, config=scraper_cfg,
             )
-            if not cands and movie.get("title") and used_query != movie.get("title"):
-                cands, _ = search_candidates_cached(
-                    str(movie.get("title")),
-                    year=req.year.strip(),
-                    source=req.source,
-                    media_hint=movie.get("category") or "",
-                    episode_count=int(movie.get("episode_count") or 1),
-                    config=scraper_cfg,
+            picked, reject = pick_auto_candidate(cands, target_year=y_hint, media_hint=m_cat, episode_count=ep_cnt)
+            if not picked and movie.get("title") and used_query != movie.get("title"):
+                cands2, _ = search_candidates_cached(
+                    str(movie.get("title")), year=req.year.strip(), source=req.source,
+                    media_hint=m_cat, year_hint=y_hint, episode_count=ep_cnt, config=scraper_cfg,
                 )
-            if not cands:
-                raise HTTPException(status_code=404, detail=f"未从网络匹配到「{used_query}」的刮削结果，可尝试手动搜索更精确的关键词或番号")
-            candidate = cands[0]
+                picked, reject2 = pick_auto_candidate(cands2, target_year=y_hint, media_hint=m_cat, episode_count=ep_cnt)
+                reject = reject2 or reject
+            if not picked:
+                raise HTTPException(
+                    status_code=422 if cands else 404,
+                    detail=f"未找到「{used_query}」的高置信度刮削结果（{reject}），请改用手动匹配选择正确条目",
+                )
+            candidate = picked
 
         meta = apply_candidate_to_folder(
             folder,
@@ -349,6 +351,8 @@ def register_cinema_media_routes(
             is_root_file=is_root_file,
             previous_nfo=prev_nfo,
             config=scraper_cfg,
+            skip_enrich=bool(req.skip_enrich),
+            client_assets=req.client_assets.model_dump() if req.client_assets is not None else None,
         )
         updated = movie_store.update_movie_metadata(movie_id, meta)
         movie_store.record_scrape_history(
@@ -534,45 +538,37 @@ def register_cinema_media_routes(
                     folder, vp, is_root = resolve_movie_folder_and_video(movie_store, mid, 0)
                     raw_row = movie_store.get_raw_movie_row(mid)
                     prev_nfo = str(raw_row["nfo_path"] or "") if raw_row else ""
+                    # 优先用目录名/文件名搜索，防止历史错刮标题自我强化
+                    raw_hint = vp.stem if is_root else folder.name
+                    primary_q = raw_hint or q
+                    m_cat = movie.get("category") or ""
+                    ep_cnt = int(movie.get("episode_count") or 1)
+                    y_hint = extract_year_hint(primary_q) or (movie.get("year") or "")
                     cands, from_cache = search_candidates_cached(
-                        q,
-                        source="auto",
-                        media_hint=movie.get("category") or "",
-                        year_hint=movie.get("year") or "",
-                        episode_count=int(movie.get("episode_count") or 1),
-                        config=scraper_cfg,
+                        primary_q, source="auto", media_hint=m_cat, year_hint=y_hint, episode_count=ep_cnt, config=scraper_cfg,
                     )
-                    if not cands:
-                        raw_hint = vp.stem if is_root else folder.name
-                        if raw_hint and raw_hint != q:
-                            cands, from_cache = search_candidates_cached(
-                                raw_hint,
-                                source="auto",
-                                media_hint=movie.get("category") or "",
-                                episode_count=int(movie.get("episode_count") or 1),
-                                config=scraper_cfg,
-                            )
-                    if not cands:
-                        missed.append(q)
-                        ctx.log(f"❌ 未匹配: {q}")
+                    picked, reject = pick_auto_candidate(cands, target_year=y_hint, media_hint=m_cat, episode_count=ep_cnt)
+                    if not picked and q and q != primary_q:
+                        cands2, from_cache = search_candidates_cached(
+                            q, source="auto", media_hint=m_cat, year_hint=y_hint, episode_count=ep_cnt, config=scraper_cfg,
+                        )
+                        picked, reject2 = pick_auto_candidate(cands2, target_year=y_hint, media_hint=m_cat, episode_count=ep_cnt)
+                        reject = reject2 or reject
+                    if not picked:
+                        missed.append(f"{primary_q}（{reject}）")
+                        ctx.log(f"⏭️ 跳过 {primary_q}: {reject}")
                         continue
-                    meta = apply_candidate_to_folder(folder, vp, cands[0], is_root_file=is_root, previous_nfo=prev_nfo, config=scraper_cfg)
+                    meta = apply_candidate_to_folder(folder, vp, picked, is_root_file=is_root, previous_nfo=prev_nfo, config=scraper_cfg)
                     movie_store.update_movie_metadata(mid, meta)
                     movie_store.record_scrape_history(
-                        movie_id=mid,
-                        folder_path=str(movie.get("folder_path") or ""),
-                        query=q,
-                        year=str(cands[0].get("year") or ""),
-                        source=str(cands[0].get("source") or "auto"),
-                        action="batch_scrape",
-                        matched_title=str(meta.get("title") or ""),
-                        matched_source=str(cands[0].get("source") or ""),
-                        matched_source_id=str(cands[0].get("source_id") or ""),
-                        candidates=[cands[0]],
-                        is_jav=(str(movie.get("category") or "").lower() == "jav"),
+                        movie_id=mid, folder_path=str(movie.get("folder_path") or ""),
+                        query=primary_q, year=str(picked.get("year") or ""), source=str(picked.get("source") or "auto"),
+                        action="batch_scrape", matched_title=str(meta.get("title") or ""),
+                        matched_source=str(picked.get("source") or ""), matched_source_id=str(picked.get("source_id") or ""),
+                        candidates=[picked], is_jav=(m_cat.lower() == "jav"),
                     )
                     ok_cnt += 1
-                    ctx.log(f"✅ {q} -> {meta.get('title')} ({cands[0].get('source')}{' · 缓存' if from_cache else ''})")
+                    ctx.log(f"✅ {primary_q} -> {meta.get('title')} ({picked.get('source')}{' · 缓存' if from_cache else ''})")
                 except Exception as exc:
                     missed.append(f"{q}: {exc}")
                     ctx.log(f"⚠️ 错误 {q}: {exc}")

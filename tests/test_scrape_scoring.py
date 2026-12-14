@@ -1,0 +1,164 @@
+"""刮削打分、源分流与自动采纳闸门回归测试（全部取材于 NAS 线上真实错刮案例）。"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+ALBUM_SERVER_DIR = REPO_ROOT / "apps" / "album" / "app" / "server"
+if str(ALBUM_SERVER_DIR) not in sys.path:
+    sys.path.insert(0, str(ALBUM_SERVER_DIR))
+
+from spatial_album import scraper_and_subs  # noqa: E402
+from spatial_album.scrape_scoring import (  # noqa: E402
+    extract_sequel_number,
+    extract_year_hint,
+    pick_auto_candidate,
+    score_scrape_candidate,
+)
+
+
+def _scored(cand: dict, queries: list[str], *, target_year: str = "", media_hint: str = "movie", episode_count: int = 1) -> dict:
+    sc = score_scrape_candidate(
+        cand,
+        queries,
+        target_year=target_year,
+        media_hint=media_hint,
+        episode_count=episode_count,
+    )
+    return {**cand, "match_score": sc}
+
+
+def test_extract_sequel_number_and_year_hint():
+    assert extract_sequel_number("功夫熊猫2") == "2"
+    assert extract_sequel_number("碟中谍4：幽灵协议") == "4"
+    assert extract_sequel_number("Mission: Impossible II") == "2"
+    assert extract_sequel_number("John Wick Chapter 4 (2023)") == "4"
+    assert extract_sequel_number("2001太空漫游") is None
+    assert extract_sequel_number("Oppenheimer (2023)") is None
+    assert extract_year_hint("Oppenheimer (2023)") == "2023"
+    assert extract_year_hint("Pride And Prejudice (2005)") == "2005"
+
+
+def test_rejects_wrong_year_and_tv_candidates_for_movie_library():
+    # 案例 1：Oppenheimer (2023) 拒绝 1980 BBC 老剧
+    bad_opp = _scored(
+        {"source": "tvmaze", "media_type": "tv", "title": "Oppenheimer", "original_title": "Oppenheimer", "year": "1980", "overview": "x", "poster_url": "p"},
+        ["Oppenheimer"],
+        target_year="2023",
+        media_hint="movie",
+    )
+    picked, reason = pick_auto_candidate([bad_opp], target_year="2023", media_hint="movie")
+    assert picked is None and ("类型冲突" in reason or "年份" in reason)
+
+    # 案例 2：Pride And Prejudice (2005) 拒绝 1940 黑白老版
+    bad_pp = _scored(
+        {"source": "douban", "media_type": "movie", "title": "傲慢与偏见", "original_title": "Pride and Prejudice", "year": "1940", "poster_url": "p"},
+        ["Pride And Prejudice"],
+        target_year="2005",
+        media_hint="movie",
+    )
+    picked, reason = pick_auto_candidate([bad_pp], target_year="2005", media_hint="movie")
+    assert picked is None and "年份" in reason
+
+    # 案例 3：Paprika (2006) 拒绝 2018 幼儿动画剧
+    bad_pap = _scored(
+        {"source": "tvmaze", "media_type": "tv", "title": "Paprika", "original_title": "Paprika", "year": "2018", "poster_url": "p"},
+        ["Paprika"],
+        target_year="2006",
+        media_hint="movie",
+    )
+    picked, _ = pick_auto_candidate([bad_pap], target_year="2006", media_hint="movie")
+    assert picked is None
+
+    # 正例：Oppenheimer (2023) 真正电影候选应高分通过
+    good_opp = _scored(
+        {"source": "tmdb", "media_type": "movie", "title": "奥本海默", "original_title": "Oppenheimer", "year": "2023", "poster_url": "p", "overview": "x"},
+        ["Oppenheimer"],
+        target_year="2023",
+        media_hint="movie",
+    )
+    picked, reason = pick_auto_candidate([bad_opp, good_opp], target_year="2023", media_hint="movie")
+    assert picked is not None and picked["year"] == "2023" and reason == ""
+
+
+def test_rejects_short_substring_and_wrong_sequel_matches():
+    # 案例 4：感官游戏 (1999) 不能被 2 字短标题「游戏」冒充
+    bad_game = _scored(
+        {"source": "tmdb", "media_type": "movie", "title": "游戏", "original_title": "JEU", "year": "1999", "poster_url": "p"},
+        ["感官游戏"],
+        target_year="1999",
+        media_hint="movie",
+    )
+    picked, _ = pick_auto_candidate([bad_game], target_year="1999", media_hint="movie")
+    assert picked is None
+
+    # 案例 5：小鞋子 (1997) 不能被单字「鞋」冒充
+    bad_shoe = _scored(
+        {"source": "tmdb", "media_type": "movie", "title": "鞋", "original_title": "Shoes", "year": "1997"},
+        ["小鞋子"],
+        target_year="1997",
+        media_hint="movie",
+    )
+    picked, _ = pick_auto_candidate([bad_shoe], target_year="1997", media_hint="movie")
+    assert picked is None
+
+    # 案例 6：功夫熊猫2 优先选第 2 部；若只返回第 1 部应拒写
+    kfp1 = _scored(
+        {"source": "tmdb", "media_type": "movie", "title": "功夫熊猫", "original_title": "Kung Fu Panda", "year": "2008", "poster_url": "p"},
+        ["功夫熊猫2"],
+        media_hint="movie",
+    )
+    kfp2 = _scored(
+        {"source": "tmdb", "media_type": "movie", "title": "功夫熊猫2", "original_title": "Kung Fu Panda 2", "year": "2011", "poster_url": "p"},
+        ["功夫熊猫2"],
+        media_hint="movie",
+    )
+    assert kfp2["match_score"] > kfp1["match_score"] + 30
+    picked_only_1, _ = pick_auto_candidate([kfp1], media_hint="movie")
+    assert picked_only_1 is None
+    picked_both, _ = pick_auto_candidate([kfp2, kfp1], media_hint="movie")
+    assert picked_both is not None and picked_both["title"] == "功夫熊猫2"
+
+    # 案例 7：碟中谍2 拒绝网大「王牌碟中谍之朝阳群众」
+    bad_mi2 = _scored(
+        {"source": "tmdb", "media_type": "movie", "title": "王牌碟中谍之朝阳群众", "original_title": "", "year": "2016", "poster_url": "p"},
+        ["碟中谍2"],
+        media_hint="movie",
+    )
+    picked_mi2, _ = pick_auto_candidate([bad_mi2], media_hint="movie")
+    assert picked_mi2 is None
+
+
+def test_movie_auto_search_skips_tvmaze_and_bangumi(monkeypatch):
+    called: list[str] = []
+
+    def _rec(name: str, result: list[dict] | None = None):
+        def _fn(*args, **kwargs):
+            called.append(name)
+            return list(result or [])
+        return _fn
+
+    monkeypatch.setattr(scraper_and_subs, "_search_tmdb", _rec("tmdb"))
+    monkeypatch.setattr(scraper_and_subs, "_search_bangumi", _rec("bangumi"))
+    monkeypatch.setattr(scraper_and_subs, "_search_tvmaze", _rec("tvmaze"))
+    monkeypatch.setattr(scraper_and_subs, "_search_douban", _rec("douban"))
+    monkeypatch.setattr(scraper_and_subs, "_search_itunes", _rec("itunes"))
+    monkeypatch.setattr(scraper_and_subs, "_search_jikan", _rec("jikan"))
+
+    # 电影库自动搜索不调用 tvmaze / bangumi / jikan
+    scraper_and_subs.search_network_candidates("Oppenheimer (2023)", source="auto", media_hint="movie")
+    assert "tmdb" in called and "douban" in called
+    assert "tvmaze" not in called and "bangumi" not in called and "jikan" not in called
+
+    # 番剧/剧集仍正常调用 bangumi / tvmaze / jikan
+    called.clear()
+    scraper_and_subs.search_network_candidates("Frieren", source="auto", media_hint="anime", episode_count=12)
+    assert "bangumi" in called and "tvmaze" in called and "jikan" in called
+
+
+def test_jav_candidate_passes_auto_gate():
+    jav = {"source": "r18.dev", "media_type": "jav", "code": "SONE-760", "title": "SONE-760 Sample"}
+    picked, reason = pick_auto_candidate([jav], media_hint="jav")
+    assert picked is not None and reason == ""
