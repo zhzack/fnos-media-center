@@ -454,19 +454,23 @@ export async function searchCandidatesInBrowser(
   } else if (source === 'jikan') {
     jobs.push({ name: 'jikan', run: () => searchJikan(primaryQ, explicitYear, opts.signal) });
   } else {
+    const wantMovieOnly = hint === 'movie' && epCount <= 1;
+    const autoTmdbEp: 'multi' | 'movie' = wantMovieOnly ? 'movie' : 'multi';
     if (tmdbKey) {
-      jobs.push({ name: 'tmdb', run: () => searchTmdb(primaryQ, tmdbKey, explicitYear, 'multi', opts.signal) });
+      jobs.push({ name: 'tmdb', run: () => searchTmdb(primaryQ, tmdbKey, explicitYear, autoTmdbEp, opts.signal) });
       if (altQ && altQ !== primaryQ) {
-        jobs.push({ name: 'tmdb_alt', run: () => searchTmdb(altQ, tmdbKey, explicitYear, 'multi', opts.signal) });
+        jobs.push({ name: 'tmdb_alt', run: () => searchTmdb(altQ, tmdbKey, explicitYear, autoTmdbEp, opts.signal) });
       }
     } else {
       warnings.push('未配置 TMDB API Key，本次仅通过 Bangumi / TVMaze / Jikan 检索');
     }
-    jobs.push({ name: 'bangumi', run: () => searchBangumi(primaryQ, explicitYear, opts.signal) });
-    if (altQ && altQ !== primaryQ) {
-      jobs.push({ name: 'bangumi_alt', run: () => searchBangumi(altQ, explicitYear, opts.signal) });
+    if (!wantMovieOnly) {
+      jobs.push({ name: 'bangumi', run: () => searchBangumi(primaryQ, explicitYear, opts.signal) });
+      if (altQ && altQ !== primaryQ) {
+        jobs.push({ name: 'bangumi_alt', run: () => searchBangumi(altQ, explicitYear, opts.signal) });
+      }
+      jobs.push({ name: 'tvmaze', run: () => searchTvmaze(primaryQ, explicitYear, opts.signal) });
     }
-    jobs.push({ name: 'tvmaze', run: () => searchTvmaze(primaryQ, explicitYear, opts.signal) });
     if (hint === 'anime' || hint === 'series' || hint === 'tv' || epCount > 1) {
       jobs.push({ name: 'jikan', run: () => searchJikan(altQ || primaryQ, explicitYear, opts.signal) });
     }

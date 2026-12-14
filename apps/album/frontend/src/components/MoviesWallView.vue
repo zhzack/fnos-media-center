@@ -276,6 +276,7 @@ onUnmounted(lifecycle.unmount);
             @enqueue-visible="playback.enqueueAllVisible"
             @play-visible="playback.playAllVisible"
             @batch-scrape="scrape.clientScrapeMode.value ? scrape.startClientBatchScrape(catalog.category.value) : catalog.handleBatchScrapeUnscraped()"
+            @backfill-posters="scrape.startMissingPosterBackfill(catalog.category.value)"
             @backfill-metadata="catalog.handleBackfillMetadata"
             @batch-organize-jav="catalog.handleBatchOrganizeJav"
             @rescan="catalog.handleRescan(true)"

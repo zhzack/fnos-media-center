@@ -39,6 +39,13 @@ class MovieScrapeReq(BaseModel):
     client_assets: ClientScrapeAssets | None = None
 
 
+class MovieArtworkReq(BaseModel):
+    poster_url: str = ""
+    fanart_url: str = ""
+    client_assets: ClientScrapeAssets | None = None
+    fallback_video_frame: bool = False
+
+
 class MovieCategoryReq(BaseModel):
     category: str
 

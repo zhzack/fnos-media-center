@@ -182,6 +182,24 @@ export const movieApi = {
     }
   ) => postJson<{ ok: boolean; movie: any }>(`/api/v1/movies/${movieId}/scrape`, payload),
 
+  saveMovieArtwork: (
+    movieId: number,
+    payload: {
+      poster_url?: string;
+      fanart_url?: string;
+      client_assets?: {
+        poster_b64?: string;
+        fanart_b64?: string;
+        fallback_server_download?: boolean;
+      };
+      fallback_video_frame?: boolean;
+    }
+  ) =>
+    postJson<{ ok: boolean; poster_ok: boolean; fanart_ok: boolean; movie: any }>(
+      `/api/v1/movies/${movieId}/artwork`,
+      payload
+    ),
+
   setMovieCategory: (movieId: number, category: string) =>
     postJson<{ ok: boolean; movie: any }>(`/api/v1/movies/${movieId}/category`, { category }),
 

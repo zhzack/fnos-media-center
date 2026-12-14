@@ -44,7 +44,7 @@ from media_core.titles import (
     strip_ad_prefix,
     suggest_clean_video_filename,
 )
-from spatial_album.cinema.art_sync import sync_art
+from spatial_album.cinema.art_sync import artwork_candidate_urls, artwork_request_headers, sync_art
 from spatial_album.scrape_scoring import (
     AUTO_SCRAPE_MIN_SCORE,
     extract_year_hint,
@@ -413,27 +413,28 @@ def _http_download(
         except OSError:
             cache_file = None
 
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/125.0 Safari/537.36"}
     proxies = (cfg.http_proxy, None) if cfg.http_proxy else (None,)
-    for proxy in proxies:
-        try:
-            with httpx.Client(timeout=15.0, proxy=proxy, follow_redirects=True) as cli:
-                r = cli.get(url, headers=headers)
-                if r.status_code == 200 and len(r.content) > 1024:
-                    if cache_file is not None:
-                        try:
-                            tmp = cache_file.with_suffix(cache_file.suffix + ".tmp")
-                            tmp.write_bytes(r.content)
-                            tmp.replace(cache_file)
-                        except OSError:
-                            pass
-                    if dst.is_file() and hashlib.sha1(dst.read_bytes()).digest() == hashlib.sha1(r.content).digest():
+    for target_url in artwork_candidate_urls(url):
+        headers = artwork_request_headers(target_url)
+        for proxy in proxies:
+            try:
+                with httpx.Client(timeout=15.0, proxy=proxy, follow_redirects=True) as cli:
+                    r = cli.get(target_url, headers=headers)
+                    if r.status_code == 200 and len(r.content) > 1024:
+                        if cache_file is not None:
+                            try:
+                                tmp = cache_file.with_suffix(cache_file.suffix + ".tmp")
+                                tmp.write_bytes(r.content)
+                                tmp.replace(cache_file)
+                            except OSError:
+                                pass
+                        if dst.is_file() and hashlib.sha1(dst.read_bytes()).digest() == hashlib.sha1(r.content).digest():
+                            return True
+                        dst.write_bytes(r.content)
                         return True
-                    dst.write_bytes(r.content)
-                    return True
-        except Exception as exc:
-            logger.debug("Download failed via proxy=%s url=%s: %s", proxy or "direct", url, exc)
-            continue
+            except Exception as exc:
+                logger.debug("Download failed via proxy=%s url=%s: %s", proxy or "direct", target_url, exc)
+                continue
     logger.warning("Artwork download failed after retries: %s", url)
     return False
 

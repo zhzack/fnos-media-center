@@ -149,6 +149,10 @@ def list_movies(store: Any,
         clauses.append("m.nfo_path != ''")
     elif scrape_status == "unscraped":
         clauses.append("m.nfo_path = ''")
+    elif scrape_status == "missing_poster":
+        clauses.append("m.poster_path = ''")
+    elif scrape_status == "incomplete":
+        clauses.append("(m.nfo_path = '' OR m.poster_path = '')")
     if year:
         clauses.append("m.year = ?")
         params.append(year)

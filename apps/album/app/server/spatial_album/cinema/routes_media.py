@@ -9,12 +9,14 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
 
 from media_asset import get_or_build_video_stream, iter_live_remux_mp4
+from spatial_album.cinema.art_sync import save_movie_artwork
 from spatial_album.cinema.routes_hls import register_hls_routes
 from media_clients.tmdb import TmdbClient
 from spatial_album.cinema.schemas import (
     BatchScrapeReq,
     JavBatchReq,
     JavOrganizeReq,
+    MovieArtworkReq,
     MovieCategoryReq,
     MovieClearScrapeReq,
     MovieMarksReq,
@@ -26,6 +28,7 @@ from spatial_album.cinema.schemas import (
 from spatial_album.platform.http_utils import stream_file_with_range
 from spatial_album.scraper_and_subs import (
     ScraperConfig,
+    _http_download,
     apply_candidate_to_folder,
     extract_embedded_subtitle_vtt,
     extract_year_hint,
@@ -369,6 +372,20 @@ def register_cinema_media_routes(
             is_jav=(str(movie.get("category") or "").lower() == "jav" or str(candidate.get("media_type") or "").lower() == "jav"),
         )
         return {"ok": True, "movie": updated}
+
+    @app.post("/api/v1/movies/{movie_id}/artwork")
+    def save_single_movie_artwork(movie_id: int, req: MovieArtworkReq) -> dict[str, Any]:
+        get_visible_movie(movie_id)
+        folder, video_path, is_root_file = resolve_movie_folder_and_video(movie_store, movie_id, 0)
+        cfg = scraper_config()
+        res = save_movie_artwork(
+            movie_store, movie_id, folder, video_path, is_root_file=is_root_file,
+            poster_url=req.poster_url, fanart_url=req.fanart_url,
+            client_assets=req.client_assets.model_dump() if req.client_assets else None,
+            fallback_video_frame=req.fallback_video_frame,
+            download_fn=lambda u, d, sub: _http_download(u, d, config=cfg, cache_subdir=sub),
+        )
+        return {"ok": bool(res["poster_ok"] or res["fanart_ok"]), **res, "movie": movie_store.get_movie(movie_id)}
 
     @app.post("/api/v1/movies/{movie_id}/category")
     def set_movie_category(movie_id: int, req: MovieCategoryReq) -> dict[str, Any]:

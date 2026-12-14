@@ -162,3 +162,58 @@ def test_jav_candidate_passes_auto_gate():
     jav = {"source": "r18.dev", "media_type": "jav", "code": "SONE-760", "title": "SONE-760 Sample"}
     picked, reason = pick_auto_candidate([jav], media_hint="jav")
     assert picked is not None and reason == ""
+
+
+def test_artwork_referer_headers_douban_hd_and_save_without_touching_nfo(tmp_path: Path):
+    import base64
+    import sqlite3
+    from spatial_album.cinema.art_sync import (
+        artwork_candidate_urls,
+        artwork_request_headers,
+        save_movie_artwork,
+    )
+
+    # 1. 豆瓣/DMM/Bangumi 自动补 Referer 与豆瓣高清图升级
+    db_hdr = artwork_request_headers("https://img9.doubanio.com/view/photo/s_ratio_poster/public/p123.jpg")
+    assert db_hdr["Referer"] == "https://movie.douban.com/"
+    urls = artwork_candidate_urls("https://img9.doubanio.com/view/photo/s_ratio_poster/public/p123.jpg")
+    assert urls[0].endswith("/l_ratio_poster/public/p123.jpg") and urls[1].endswith("/s_ratio_poster/public/p123.jpg")
+    assert artwork_request_headers("https://pics.dmm.co.jp/digital/video/abc/abcpl.jpg")["Referer"] == "https://www.dmm.co.jp/"
+    assert artwork_request_headers("https://lain.bgm.tv/pic/cover/l/12/34.jpg")["Referer"] == "https://bgm.tv/"
+
+    # 2. save_movie_artwork 仅写入封面并更新 DB，绝不触碰已有 movie.nfo
+    folder = tmp_path / "少数派报告"
+    folder.mkdir()
+    video = folder / "少数派报告.mkv"
+    video.write_bytes(b"0" * 1024)
+    nfo = folder / "movie.nfo"
+    nfo_orig = "<movie><title>少数派报告</title></movie>"
+    nfo.write_text(nfo_orig, encoding="utf-8")
+
+    db = tmp_path / "album_app.db"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE movies (movie_id INTEGER PRIMARY KEY, poster_path TEXT, fanart_path TEXT, updated_at TEXT)")
+    conn.execute("INSERT INTO movies VALUES (78, '', '', '')")
+    conn.commit()
+    conn.close()
+
+    class _DummyStore:
+        db_path = db
+
+    fake_jpg = b"\xff\xd8\xff\xe0" + b"A" * 1024
+    res = save_movie_artwork(
+        _DummyStore(),
+        78,
+        folder,
+        video,
+        is_root_file=False,
+        client_assets={"poster_b64": base64.b64encode(fake_jpg).decode("ascii")},
+    )
+    assert res["poster_ok"] is True
+    assert (folder / "poster.jpg").read_bytes() == fake_jpg
+    assert nfo.read_text(encoding="utf-8") == nfo_orig
+
+    conn = sqlite3.connect(db)
+    p_path = conn.execute("SELECT poster_path FROM movies WHERE movie_id=78").fetchone()[0]
+    conn.close()
+    assert Path(p_path) == folder / "poster.jpg"

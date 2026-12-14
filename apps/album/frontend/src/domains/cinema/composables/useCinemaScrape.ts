@@ -88,6 +88,24 @@ export function useCinemaScrape(deps: ScrapeDeps) {
     return raw.replace(/^(?:www\.)?[A-Za-z0-9.-]+@/, '').trim();
   }
 
+  function pickSafeCandidate(
+    items: MovieCandidate[],
+    opts: { targetYear?: string; mediaHint?: string; episodeCount?: number; requirePoster?: boolean } = {},
+  ): MovieCandidate | null {
+    const ty = (opts.targetYear || '').trim().slice(0, 4);
+    const hint = (opts.mediaHint || '').trim().toLowerCase();
+    const epCnt = Number(opts.episodeCount || 1);
+    for (const c of items || []) {
+      if (opts.requirePoster && !c.poster_url) continue;
+      if (hint === 'movie' && epCnt <= 1 && String(c.media_type || '').toLowerCase() === 'tv') continue;
+      const cy = String(c.year || '').trim().slice(0, 4);
+      if (/^\d{4}$/.test(ty) && /^\d{4}$/.test(cy) && Math.abs(Number(cy) - Number(ty)) >= 3) continue;
+      if (c.match_score !== undefined && Number(c.match_score) < 58) continue;
+      return c;
+    }
+    return null;
+  }
+
   function applyUpdatedMovieToLists(updated: MovieItem) {
     deps.posterBump.value = { ...deps.posterBump.value, [updated.movie_id]: Date.now() };
     const idx = deps.movies.value.findIndex((x) => x.movie_id === updated.movie_id);
@@ -335,7 +353,7 @@ export function useCinemaScrape(deps: ScrapeDeps) {
         if (signal.aborted) break;
         clientBatch.value.currentTitle = m.title || rawHintForMovie(m);
         try {
-          const queryText = m.title || rawHintForMovie(m);
+          const queryText = rawHintForMovie(m) || m.title;
           const searched = await searchCandidatesInBrowser(queryText, {
             tmdbApiKey: cfg.tmdb_api_key,
             mediaHint: m.category || '',
@@ -345,10 +363,15 @@ export function useCinemaScrape(deps: ScrapeDeps) {
             signal,
           });
           if (signal.aborted) break;
-          if (!searched.items.length) {
+          const picked = pickSafeCandidate(searched.items, {
+            targetYear: m.year || '',
+            mediaHint: m.category || '',
+            episodeCount: Number(m.episode_count || 1),
+          });
+          if (!picked) {
             clientBatch.value.failed += 1;
           } else {
-            const applied = await applyCandidateWithClientNetwork(m, searched.items[0], { signal });
+            const applied = await applyCandidateWithClientNetwork(m, picked, { signal });
             if (applied.movie) applyUpdatedMovieToLists(applied.movie);
             clientBatch.value.ok += 1;
           }
@@ -378,6 +401,151 @@ export function useCinemaScrape(deps: ScrapeDeps) {
       if (summary.ok > 0) {
         await deps.loadMovies(true);
       }
+    }
+  }
+
+  async function startMissingPosterBackfill(categoryFilter: string = '') {
+    if (clientBatch.value.running) {
+      deps.showToast('批量任务正在运行中', 'info');
+      return;
+    }
+    const cfg = await loadAppSettings();
+    const res = await movieApi.getMovies({
+      scrape_status: 'missing_poster',
+      ...(categoryFilter ? { category: categoryFilter } : {}),
+      limit: '300',
+    });
+    const useClientDefault = Boolean(clientScrapeMode.value);
+    const allItems: MovieItem[] = (res.movies || []).filter(
+      (m: MovieItem) => !(deps.hideJav.value && m.category === 'jav'),
+    );
+    if (!allItems.length) {
+      deps.showToast('当前筛选范围内没有缺少封面的影片', 'ok', 2800);
+      return;
+    }
+    clientBatchAbort = new AbortController();
+    const signal = clientBatchAbort.signal;
+    clientBatch.value = {
+      running: true,
+      processed: 0,
+      total: allItems.length,
+      ok: 0,
+      failed: 0,
+      skipped: 0,
+      currentTitle: '',
+    };
+    deps.showToast(
+      `🖼️ 开始为 ${allItems.length} 部缺封面影片补齐海报（保留已有 NFO${useClientDefault ? ' · 走本机浏览器网络' : ''}）`,
+      'info',
+      3500,
+    );
+
+    try {
+      for (const m of allItems) {
+        if (signal.aborted) break;
+        const label = m.title || rawHintForMovie(m);
+        clientBatch.value.currentTitle = `补封面: ${label}`;
+        try {
+          const isJav = m.category === 'jav';
+          const qPrimary = m.has_nfo && m.title ? m.title : (rawHintForMovie(m) || m.title);
+          const qAlt = rawHintForMovie(m);
+          let savedOk = false;
+
+          if (useClientDefault && !isJav) {
+            const searched = await searchCandidatesInBrowser(qPrimary, {
+              tmdbApiKey: cfg.tmdb_api_key,
+              mediaHint: m.category || '',
+              yearHint: m.year || '',
+              episodeCount: Number(m.episode_count || 1),
+              source: 'auto',
+              signal,
+            });
+            let picked = pickSafeCandidate(searched.items, {
+              targetYear: m.year || '',
+              mediaHint: m.category || '',
+              episodeCount: Number(m.episode_count || 1),
+              requirePoster: true,
+            });
+            if (!picked && qAlt && qAlt !== qPrimary && !signal.aborted) {
+              const s2 = await searchCandidatesInBrowser(qAlt, {
+                tmdbApiKey: cfg.tmdb_api_key,
+                mediaHint: m.category || '',
+                yearHint: m.year || '',
+                episodeCount: Number(m.episode_count || 1),
+                source: 'auto',
+                signal,
+              });
+              picked = pickSafeCandidate(s2.items, {
+                targetYear: m.year || '',
+                mediaHint: m.category || '',
+                episodeCount: Number(m.episode_count || 1),
+                requirePoster: true,
+              });
+            }
+            if (picked && !signal.aborted) {
+              const assets = await fetchCandidateAssetsInBrowser(picked, { includeSeasons: false, signal });
+              if (assets.poster_b64 || assets.fanart_b64) {
+                const artRes = await movieApi.saveMovieArtwork(m.movie_id, {
+                  poster_url: picked.poster_url || '',
+                  fanart_url: picked.fanart_url || picked.poster_url || '',
+                  client_assets: {
+                    poster_b64: assets.poster_b64,
+                    fanart_b64: assets.fanart_b64,
+                    fallback_server_download: false,
+                  },
+                });
+                if (artRes.movie) applyUpdatedMovieToLists(artRes.movie);
+                savedOk = Boolean(artRes.poster_ok);
+              }
+            }
+          } else {
+            const cRes = await movieApi.getMovieCandidates(
+              m.movie_id,
+              qPrimary,
+              m.year || '',
+              isJav ? 'jav' : 'auto',
+              false,
+            );
+            const picked = pickSafeCandidate(cRes.items || [], {
+              targetYear: m.year || '',
+              mediaHint: m.category || '',
+              episodeCount: Number(m.episode_count || 1),
+              requirePoster: true,
+            });
+            if (picked && picked.poster_url) {
+              const artRes = await movieApi.saveMovieArtwork(m.movie_id, {
+                poster_url: picked.poster_url,
+                fanart_url: picked.fanart_url || picked.poster_url,
+              });
+              if (artRes.movie) applyUpdatedMovieToLists(artRes.movie);
+              savedOk = Boolean(artRes.poster_ok);
+            }
+          }
+          if (savedOk) clientBatch.value.ok += 1;
+          else clientBatch.value.failed += 1;
+        } catch {
+          if (signal.aborted) break;
+          clientBatch.value.failed += 1;
+        }
+        clientBatch.value.processed += 1;
+        if (!signal.aborted && clientBatch.value.processed < allItems.length) {
+          await new Promise((r) => window.setTimeout(r, 180));
+        }
+      }
+    } finally {
+      const wasAborted = signal.aborted;
+      const summary = { ...clientBatch.value };
+      clientBatch.value.running = false;
+      clientBatch.value.currentTitle = '';
+      clientBatchAbort = null;
+      deps.showToast(
+        wasAborted
+          ? `已停止补封面：完成 ${summary.processed}/${summary.total}（成功 ${summary.ok}，失败 ${summary.failed}）`
+          : `🖼️ 补封面完成：成功 ${summary.ok} / 共 ${summary.total}（未拉到 ${summary.failed}）`,
+        summary.ok > 0 ? 'ok' : 'warn',
+        4500,
+      );
+      if (summary.ok > 0) await deps.loadMovies(true);
     }
   }
 
@@ -507,7 +675,7 @@ export function useCinemaScrape(deps: ScrapeDeps) {
   }
 
   return {
-    clientScrapeMode, setClientScrapeMode, clientBatch, startClientBatchScrape, cancelClientBatchScrape,
+    clientScrapeMode, setClientScrapeMode, clientBatch, startClientBatchScrape, startMissingPosterBackfill, cancelClientBatchScrape,
     showMatchModal, matchTarget, matchQuery, matchYear, matchSource,
     matchLoading, matchApplying, matchHasSearched, matchFromCache, matchViaClient,
     matchCandidates, matchHistory, showMergeModal, mergePrimary,

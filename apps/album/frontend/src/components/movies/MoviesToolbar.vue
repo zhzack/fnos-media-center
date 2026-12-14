@@ -60,6 +60,7 @@ const emit = defineEmits<{
   (e: 'enqueue-visible'): void;
   (e: 'play-visible'): void;
   (e: 'batch-scrape'): void;
+  (e: 'backfill-posters'): void;
   (e: 'backfill-metadata'): void;
   (e: 'batch-organize-jav'): void;
   (e: 'rescan'): void;
@@ -433,26 +434,17 @@ const currentHeading = computed(() => {
         <span class="mw-f-label">匹配状态</span>
         <div class="mw-f-chips">
           <button
+            v-for="opt in [
+              { key: 'all', label: '全部' },
+              { key: 'unscraped', label: '未匹配 / 待刮削' },
+              { key: 'missing_poster', label: '🖼️ 缺封面' },
+              { key: 'scraped', label: '已匹配 (NFO)' },
+            ]"
+            :key="opt.key"
             class="mw-f-chip"
-            :class="{ active: scrapeStatus === 'all' }"
-            @click="emit('update:scrapeStatus', 'all'); emit('filter-change')"
-          >
-            全部
-          </button>
-          <button
-            class="mw-f-chip"
-            :class="{ active: scrapeStatus === 'unscraped' }"
-            @click="emit('update:scrapeStatus', 'unscraped'); emit('filter-change')"
-          >
-            未匹配 / 待刮削
-          </button>
-          <button
-            class="mw-f-chip"
-            :class="{ active: scrapeStatus === 'scraped' }"
-            @click="emit('update:scrapeStatus', 'scraped'); emit('filter-change')"
-          >
-            已匹配 (读取 NFO)
-          </button>
+            :class="{ active: scrapeStatus === opt.key }"
+            @click="emit('update:scrapeStatus', opt.key); emit('filter-change')"
+          >{{ opt.label }}</button>
         </div>
       </div>
 
@@ -513,6 +505,7 @@ const currentHeading = computed(() => {
         <button class="btn-sm" title="清空待播清单并从当前筛选第一部连播" @click="emit('play-visible')">▶ 连播本页</button>
         <button class="btn-sm" title="把当前筛选结果加入待播清单" @click="emit('enqueue-visible')">➕ 全部待播</button>
         <button class="btn-sm" title="将未刮削作品加入后台队列批量刮削" @click="emit('batch-scrape')">✨ 批量刮削</button>
+        <button class="btn-sm" title="仅补齐缺少封面的影片海报（保留已有 NFO；开启本机浏览器刮削时直接走本机网络）" @click="emit('backfill-posters')">🖼️ 补齐缺封面</button>
         <button class="btn-sm" title="为已刮削作品无损补全国家/地区与系列合集信息" @click="emit('backfill-metadata')">🌍 补全地区/系列</button>
         <button
           v-if="!hideJav && (category === 'jav' || category === '')"
