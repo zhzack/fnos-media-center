@@ -10,6 +10,7 @@ import PlayerSettingsPanel, { type PlayerSettingsTab } from './player/PlayerSett
 import { formatSec } from './player/playerUtils';
 import { useHlsAttachment } from './player/useHlsAttachment';
 import { SPLIT_CHROME, usePaneControl } from '../domains/cinema/composables/usePaneControl';
+import { createStageClickController } from '../domains/cinema/composables/useStageClick';
 
 const { showToast } = useToast();
 const { appSettings } = useSettings();
@@ -178,7 +179,6 @@ const speedOptions = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
 const { nativeSrc, destroyHls } = useHlsAttachment({ videoRef, src: computed(() => props.src), streamType: computed(() => props.streamType), autoplay: computed(() => props.autoplay), onFatalError: (c, m) => emit('media-error', c, m) });
 let noticeTimer: number | null = null;
 let controlsTimer: number | null = null;
-let clickTimer: number | null = null;
 let didInitialSeek = false;
 // Long enough to read the bar, short enough that a paused wall goes quiet.
 const CONTROLS_HOLD_MS = 2600;
@@ -552,39 +552,37 @@ function onMediaError() {
   emit('media-error', code, mediaErrorText.value);
 }
 
-function togglePlay() {
+function togglePlay(silent = false) {
   const v = videoRef.value;
   if (!v) return;
   if (v.paused) {
     v.play().catch(() => {});
-    flashOsd('▶ 播放');
+    if (!silent) flashOsd('▶ 播放');
   } else {
     v.pause();
-    flashOsd('⏸ 暂停');
+    if (!silent) flashOsd('⏸ 暂停');
   }
 }
 
 // The split host can pause/resume every pane at once; inert outside a split.
 usePaneControl({ video: videoRef, playing: isPlaying, muted: effMuted, id: props.paneId || undefined });
 
-function onStageClick() {
-  closeContextMenu();
-  controlBarRef.value?.closePopovers();  if (clickTimer !== null) clearTimeout(clickTimer);
-  clickTimer = window.setTimeout(() => {
-    clickTimer = null;
-    togglePlay();
-  }, 180);
-}
-
-function onStageDblClick() {
-  if (clickTimer !== null) {
-    clearTimeout(clickTimer);
-    clickTimer = null;
-  }
-  if (props.dblclickMode === 'none') return;
-  if (props.dblclickMode === 'solo') emit('request-solo');
-  else void toggleFullscreen();
-}
+const stageClick = createStageClickController({
+  dismissOverlay: () => {
+    const hadOverlay = contextMenu.value.visible || settingsOpen.value;
+    closeContextMenu();
+    controlBarRef.value?.closePopovers();
+    if (settingsOpen.value) settingsOpen.value = false;
+    return hadOverlay;
+  },
+  onSingleClick: () => togglePlay(false),
+  onRollbackSingleClick: () => { togglePlay(true); notice.value = ''; },
+  onDoubleClick: () => {
+    if (props.dblclickMode === 'none') return;
+    if (props.dblclickMode === 'solo') emit('request-solo');
+    else void toggleFullscreen();
+  },
+});
 
 function seekRelative(delta: number) {
   const v = videoRef.value;
@@ -1003,7 +1001,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('webkitfullscreenchange', updateFullscreenState);
   syncWebFullscreenClass(false);
   clearControlsTimer();
-  if (clickTimer !== null) clearTimeout(clickTimer);
+  stageClick.dispose();
   if (noticeTimer !== null) clearTimeout(noticeTimer);
   clearUploadedSubtitles();
   destroyHls();
@@ -1067,7 +1065,7 @@ defineExpose({
     @pointermove.passive="onPointerActivity"
     @contextmenu.capture.prevent="openContextMenu"
   >
-    <div class="pvp-stage" @click="onStageClick" @dblclick.stop="onStageDblClick">
+    <div class="pvp-stage" @click="stageClick.onClick($event)" @dblclick.stop="stageClick.onDblClick()">
       <video
         ref="videoRef"
         :key="src"
