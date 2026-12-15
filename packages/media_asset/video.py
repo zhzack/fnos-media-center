@@ -321,7 +321,7 @@ def _build_remux_cmd(
     if not ffmpeg:
         raise RuntimeError("服务器未安装 ffmpeg，无法启用实时转封装")
     cfg = hw if hw is not None else resolve_hwaccel()
-    cmd = [ffmpeg, "-hide_banner", "-v", "error"]
+    cmd = [ffmpeg, "-hide_banner", "-v", "error", "-fflags", "+genpts"]
     if network_reconnect:
         cmd.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
     if transcode_video:
@@ -331,9 +331,9 @@ def _build_remux_cmd(
         # the same file used the iGPU.
         cmd.extend(decode_args(cfg))
     if start_sec > 0.5:
-        if not transcode_video:
-            # Keep audio re-encode aligned with the copied video keyframe (avoid 2-8s A/V gap/desync)
-            cmd.append("-noaccurate_seek")
+        # Use FFmpeg's default accurate seek (NOT -noaccurate_seek): with -c:v copy +
+        # -c:a aac, -noaccurate_seek copies from an earlier keyframe while trimming
+        # audio at start_sec, introducing 0.8-5s A/V desync on MKV/TrueHD streams.
         cmd.extend(["-ss", f"{start_sec:.2f}"])
     cmd.extend(["-i", source_input, "-map", "0:v:0", "-map", f"0:a:{max(0, int(audio_index))}?"])
     if transcode_video:
@@ -349,9 +349,11 @@ def _build_remux_cmd(
         if str(source_vcodec or "").lower() in ("hevc", "h265"):
             cmd.extend(["-tag:v", "hvc1"])
     cmd.extend([
+        "-af", "aresample=async=1:min_hard_comp=0.100000",
         "-c:a", "aac",
         "-ac", "2",
         "-b:a", "192k",
+        "-max_muxing_queue_size", "1024",
         "-avoid_negative_ts", "make_zero",
         "-movflags", "frag_keyframe+empty_moov+default_base_moof",
         "-f", "mp4",

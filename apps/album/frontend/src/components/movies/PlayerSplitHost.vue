@@ -398,10 +398,10 @@ function onPresetChange(ev: Event) {
 .psh-root { position: relative; width: 100%; height: 100%; overflow: hidden; background: #000; }
 /* Fullscreen hands the element the whole screen; the split height would
    otherwise win and leave the wall as a strip in the middle. */
-.psh-root:fullscreen {
-  width: 100vw !important;
-  height: 100vh !important;
-}
+.psh-root:fullscreen, .psh-root:-webkit-full-screen { width: 100vw !important; height: 100vh !important; }
+.psh-root:fullscreen .psh-cell.single, .psh-root:-webkit-full-screen .psh-cell.single { height: 100% !important; }
+.psh-root:fullscreen .psh-cell :deep(.pvp-root), .psh-root:-webkit-full-screen .psh-cell :deep(.pvp-root) { height: 100% !important; border: none; border-radius: 0; }
+.psh-root:fullscreen .psh-cell :deep(.pvp-stage), .psh-root:-webkit-full-screen .psh-cell :deep(.pvp-stage) { flex: 1 1 0 !important; height: auto !important; min-height: 0 !important; }
 .psh-root.is-split {
   /* Panes are absolutely positioned, so the container needs a definite height:
      in split mode there is no player to give one, so anchor to the viewport. */

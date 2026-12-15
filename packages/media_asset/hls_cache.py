@@ -90,7 +90,7 @@ def build_hls_cmd(
     # Video copy must not run through a hardware decoder (ffmpeg cannot copy
     # vaapi/qsv surfaces), so decode flags only apply to the transcode path.
     hw_decode = decode_args(cfg) if cfg.enabled and (prof == "transcode" or universal) else []
-    cmd = [ffmpeg, "-hide_banner", "-v", "error", "-y", *hw_decode]
+    cmd = [ffmpeg, "-hide_banner", "-v", "error", "-y", "-fflags", "+genpts", *hw_decode]
     if start_sec > 0.5:
         # Accurate seek before input: HLS cache is a full-file artifact built in
         # the background, so a slow pre-input seek is acceptable and keeps A/V sync.
@@ -115,7 +115,10 @@ def build_hls_cmd(
             cmd.extend(["-tag:v", "hvc1"])
 
     cmd.extend([
+        "-af", "aresample=async=1:min_hard_comp=0.100000",
         "-c:a", "aac", "-ac", "2", "-b:a", "192k",
+        "-max_muxing_queue_size", "1024",
+        "-avoid_negative_ts", "make_zero",
         "-f", "hls",
         "-hls_time", "6",
         "-hls_list_size", "0",

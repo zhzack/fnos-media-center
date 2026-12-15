@@ -253,7 +253,7 @@ def test_mkv_mime_hvc1_remux_and_incomplete_scanner_guard(tmp_path: Path, monkey
 
     cmd_hevc = ma_video._build_remux_cmd("/tmp/a.mkv", transcode_video=False, source_vcodec="hevc", start_sec=120.0)
     assert "-tag:v" in cmd_hevc and "hvc1" in cmd_hevc
-    assert "-noaccurate_seek" in cmd_hevc and "-avoid_negative_ts" in cmd_hevc
+    assert "-noaccurate_seek" not in cmd_hevc and "-avoid_negative_ts" in cmd_hevc and "-af" in cmd_hevc
     cmd_h264 = ma_video._build_remux_cmd("/tmp/a.mkv", transcode_video=False, source_vcodec="h264")
     assert "-tag:v" not in cmd_h264 and "-noaccurate_seek" not in cmd_h264
     cmd_x264 = ma_video._build_remux_cmd("/tmp/a.mkv", transcode_video=True, start_sec=120.0)

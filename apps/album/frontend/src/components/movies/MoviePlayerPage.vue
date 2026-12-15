@@ -910,14 +910,11 @@ defineExpose({
   border-radius: 0;
 }
 
-.mpp-stage:fullscreen :deep(.psh-root.is-split), .mpp-stage:-webkit-full-screen :deep(.psh-root.is-split) { height: 100%; }
+.mpp-stage:fullscreen :deep(.psh-root), .mpp-stage:-webkit-full-screen :deep(.psh-root),
+.mpp-stage:fullscreen :deep(.psh-cell.single), .mpp-stage:-webkit-full-screen :deep(.psh-cell.single) { height: 100% !important; }
 
-.mpp-stage:fullscreen :deep(.pvp-root),
-.mpp-stage:-webkit-full-screen :deep(.pvp-root),
-.mpp-stage:fullscreen :deep(.pvp-stage),
-.mpp-stage:-webkit-full-screen :deep(.pvp-stage) {
-  height: 100% !important;
-}
+.mpp-stage:fullscreen :deep(.pvp-root), .mpp-stage:-webkit-full-screen :deep(.pvp-root) { height: 100% !important; }
+.mpp-stage:fullscreen :deep(.pvp-stage), .mpp-stage:-webkit-full-screen :deep(.pvp-stage) { flex: 1 1 0 !important; min-height: 0 !important; height: auto !important; }
 .mpp-stage.stage-idle,
 .mpp-stage.stage-idle :deep(.pvp-stage),
 .mpp-stage.stage-idle :deep(.pvp-video) {
