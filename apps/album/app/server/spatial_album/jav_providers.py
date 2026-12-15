@@ -414,6 +414,20 @@ def organize_jav_movie(
                 if dst_s.resolve() != sub.resolve() and not dst_s.exists():
                     shutil.move(str(sub), str(dst_s))
 
+    # When relocating a dedicated folder, carry along existing NFO/artwork sidecars so offline organize never loses them
+    if not same_dir and not is_root_file and folder.is_dir() and folder.resolve() != lib_root.resolve():
+        for sidecar in list(folder.iterdir()):
+            if not sidecar.is_file():
+                continue
+            low = sidecar.name.lower()
+            if low.endswith((".nfo", ".jpg", ".jpeg", ".png", ".webp")):
+                dst_sc = target_dir / sidecar.name
+                if not dst_sc.exists():
+                    try:
+                        shutil.move(str(sidecar), str(dst_sc))
+                    except OSError:
+                        pass
+
     # Clean up empty leftover source folder if not root
     if not same_dir and not is_root_file and folder.is_dir() and folder.resolve() != lib_root.resolve():
         try:
@@ -423,6 +437,47 @@ def organize_jav_movie(
             pass
 
     eff_primary = new_video_paths[0] if new_video_paths else (target_dir / suggest_clean_video_filename(primary.name))
+
+    # Safeguard: if online lookup failed and target_dir already has an NFO, NEVER overwrite it with an empty stub
+    if not cands:
+        existing_nfo = next(
+            (p for p in (target_dir / "movie.nfo", target_dir / f"{eff_primary.stem}.nfo", target_dir / f"{code}.nfo") if p.is_file()),
+            None,
+        )
+        if existing_nfo is None:
+            existing_nfo = next((p for p in sorted(target_dir.glob("*.nfo")) if p.is_file()), None)
+        if existing_nfo is not None:
+            from spatial_album.cinema.parsing import parse_nfo
+
+            kept = parse_nfo(existing_nfo)
+            poster_f = next((target_dir / n for n in ("poster.jpg", "poster.png", "folder.jpg", "cover.jpg") if (target_dir / n).is_file()), None)
+            fanart_f = next((target_dir / n for n in ("fanart.jpg", "fanart.png", "backdrop.jpg") if (target_dir / n).is_file()), None)
+            logger.info("Online JAV lookup missed for %s; preserving existing NFO %s", code, existing_nfo)
+            meta = {
+                "title": kept.get("title") or code,
+                "original_title": kept.get("original_title") or code,
+                "year": kept.get("year") or "",
+                "rating": float(kept.get("rating") or 0.0),
+                "runtime_min": int(kept.get("runtime_min") or 0),
+                "plot": kept.get("plot") or "",
+                "genres": kept.get("genres") or [],
+                "country": kept.get("country") or "",
+                "collection_name": kept.get("collection_name") or "",
+                "director": kept.get("director") or "",
+                "actors": kept.get("actors") or [],
+                "poster_path": str(poster_f) if poster_f else "",
+                "fanart_path": str(fanart_f) if fanart_f else "",
+                "nfo_path": str(existing_nfo),
+            }
+            return {
+                "series": series,
+                "code": code,
+                "matched_online": False,
+                "target_dir": str(target_dir),
+                "video_paths": [str(p) for p in new_video_paths],
+                "meta": meta,
+            }
+
     if apply_candidate_fn is None:
         from spatial_album.scraper_and_subs import apply_candidate_to_folder
 

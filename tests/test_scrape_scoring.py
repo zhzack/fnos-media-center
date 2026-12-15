@@ -269,3 +269,42 @@ def test_artwork_referer_headers_douban_hd_and_save_without_touching_nfo(tmp_pat
     p_path = conn.execute("SELECT poster_path FROM movies WHERE movie_id=78").fetchone()[0]
     conn.close()
     assert Path(p_path) == folder / "poster.jpg"
+
+
+def test_organize_jav_movie_preserves_existing_nfo_when_offline(tmp_path: Path):
+    """在线 JAV 查询失败时，organize_jav_movie 必须保留已有 NFO（含演员/完整片名/年份），绝不用空壳覆盖。"""
+    from spatial_album.jav_providers import organize_jav_movie
+
+    lib_root = tmp_path / "jav_lib"
+    src_dir = lib_root / "ABF" / "ABF-188"
+    src_dir.mkdir(parents=True)
+    video = src_dir / "ABF-188.mp4"
+    video.write_bytes(b"0" * 1024)
+    poster = src_dir / "poster.jpg"
+    poster.write_bytes(b"\xff\xd8\xff\xe0" + b"P" * 256)
+    rich_nfo = """<?xml version="1.0" encoding="utf-8"?>
+<movie>
+  <title>ABF-188 完整片名测试</title>
+  <originaltitle>ABF-188</originaltitle>
+  <year>2025</year>
+  <actor><name>凉森玲梦</name></actor>
+  <genre>单体作品</genre>
+</movie>
+"""
+    nfo = src_dir / "movie.nfo"
+    nfo.write_text(rich_nfo, encoding="utf-8")
+
+    res = organize_jav_movie(
+        src_dir,
+        [video],
+        lib_root,
+        is_root_file=False,
+        organize_inplace=True,
+        search_jav_fn=lambda *a, **kw: [],
+    )
+    assert res["matched_online"] is False
+    assert res["series"] == "ABF" and res["code"] == "ABF-188"
+    assert nfo.read_text(encoding="utf-8") == rich_nfo
+    assert res["meta"]["actors"] == ["凉森玲梦"]
+    assert res["meta"]["year"] == "2025"
+    assert res["meta"]["title"] == "ABF-188 完整片名测试"
