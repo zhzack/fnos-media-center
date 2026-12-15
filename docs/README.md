@@ -18,6 +18,7 @@
 |---|---|---|
 | [`09-fnos-album-app-and-api.md`](09-fnos-album-app-and-api.md) | 相册 App 的能力、HTTP API、打包部署、**运行时拓扑（实测）** | API 契约以 §3 为准 |
 | [`15-data-ownership.md`](15-data-ownership.md) | 25 张表归谁、`migrations.py` 怎么用、跨域为什么不许读表 | 改表结构前必读 |
+| [`DESIGN.md`](DESIGN.md) | 媒体中心前端设计系统契约、语义令牌规范、双链接卡片与全屏交互铁律 | **权威（v2.2）** |
 | [`21-video-playback-performance.md`](21-video-playback-performance.md) | 视频播放性能诊断、VAAPI 硬解、落盘 HLS 缓存与播放器内分屏视频墙实现 | 权威（现状） |
 | [`22-media-library-layout.md`](22-media-library-layout.md) | 媒体库目录规范（电影/剧集/JAV）、历史迁移记录与收件箱自动整理流水线 | 权威（现状） |
 | [`08-nas-photos-and-history.md`](08-nas-photos-and-history.md) | 3D 侧直连 NAS 照片（SMB / 飞牛 `photo.db`）、产物映射、生成历史库 | 旧路径，计划 M4 收口为适配层 |
@@ -73,5 +74,7 @@
 | `.github/workflows/ci.yml` | pytest（py3.11 + 3.12）、前端类型检查与构建、文档链接与换行符 |
 | `scripts/check_doc_links.py` | 检查 Markdown 相对链接（跳过代码块与 http 链接） |
 | `scripts/check_schema_registry.py` | 新增 `CREATE TABLE` 必须登记归属，否则 CI 失败 |
+| `scripts/check_ui_tokens.py` | 前端 `.vue` 硬编码色值与内联颜色样式基线门禁（只降不升） |
+| `.agents/skills/` | 项目级架构与 UI 设计 Skill（`media-center-architecture` / `media-center-ui-design`） |
 | `scripts/deploy_studio3d.py --check` | 8765 源码同步的只读比对 |
 | `apps/album/scripts/deploy.py --check-only` | 8810 模块枚举与远端导入自检 |
