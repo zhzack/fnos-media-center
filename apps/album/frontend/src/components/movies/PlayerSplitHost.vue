@@ -418,11 +418,11 @@ function onPresetChange(ev: Event) {
    dropping it on the "2" trades the two films. z-index sits above the pane's own
    title bar, so the pane chrome starts after it (see wpp-top padding). */
 .psh-badge { position: absolute; top: 4px; left: 4px; z-index: 20; padding: 0 5px; font-size: 10px; line-height: 17px; color: rgba(226, 232, 240, 0.9); white-space: nowrap; cursor: grab; touch-action: none; background: rgba(0, 0, 0, 0.62); border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 4px; }
-.psh-main-close { position: absolute; top: 4px; right: 4px; z-index: 21; width: 20px; height: 19px; padding: 0; font-size: 10px; color: #dbe3ee; cursor: pointer; background: rgba(0, 0, 0, 0.62); border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 4px; }
-.psh-main-close:hover { color: #fff; background: rgba(239, 68, 68, 0.8); }
-.psh-badge:hover { background: rgba(124, 92, 255, 0.6); }
+.psh-main-close { position: absolute; top: 4px; right: 4px; z-index: 21; width: 20px; height: 19px; padding: 0; font-size: 10px; color: var(--fg-default); cursor: pointer; background: rgba(0, 0, 0, 0.62); border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 4px; }
+.psh-main-close:hover { color: #fff; background: var(--danger); }
+.psh-badge:hover { background: var(--domain-cinema); }
 .psh-badge:active { cursor: grabbing; }
-.psh-badge.audible { color: #d7f8e4; border-color: rgba(52, 211, 153, 0.55); }
+.psh-badge.audible { color: var(--success); border-color: var(--success); }
 .psh-root.is-split .psh-cell:not(.main) :deep(.wpp-top) { padding-left: 46px; }
 .psh-cell.dragging { opacity: 0.55; }
 .psh-bar {
@@ -454,7 +454,7 @@ function onPresetChange(ev: Event) {
   opacity: 1;
   background: var(--domain-cinema, #7c5cff);
 }
-.psh-tools { position: absolute; top: 8px; right: 8px; max-width: calc(100% - 16px); overflow-x: auto; z-index: 12; display: flex; align-items: center; gap: 4px; padding: 3px 5px; font-size: 11px; color: #dbe3ee; background: rgba(8, 12, 20, 0.72); border: 1px solid rgba(148, 163, 184, 0.22); border-radius: 7px; opacity: 0; pointer-events: none; transition: opacity 0.18s; }
+.psh-tools { position: absolute; top: 8px; right: 8px; max-width: calc(100% - 16px); overflow-x: auto; z-index: 12; display: flex; align-items: center; gap: 4px; padding: 3px 5px; font-size: 11px; color: var(--fg-default); background: rgba(8, 12, 20, 0.72); border: 1px solid rgba(148, 163, 184, 0.22); border-radius: 7px; opacity: 0; pointer-events: none; transition: opacity 0.18s; }
 .psh-root:hover .psh-tools,
 .psh-tools:focus-within {
   opacity: 1;
@@ -464,19 +464,19 @@ function onPresetChange(ev: Event) {
 .psh-tools button {
   padding: 2px 7px;
   font-size: 11px;
-  color: #dbe3ee;
+  color: #fff;
   cursor: pointer;
-  background: rgba(124, 92, 255, 0.18);
+  background: rgba(168, 146, 224, 0.22);
   border: 0;
   border-radius: 5px;
 }
 .psh-tools button:hover {
-  background: rgba(124, 92, 255, 0.42);
+  background: var(--domain-cinema);
 }
-.psh-tools .psh-all { color: #d7f8e4; white-space: nowrap; background: rgba(52, 211, 153, 0.2); }
-.psh-tools .psh-all:hover { background: rgba(52, 211, 153, 0.42); }
-.psh-count { padding: 0 3px; color: rgba(148, 163, 184, 0.85); }
-.psh-audio { padding: 0 3px; color: #a7f3d0; white-space: nowrap; }
-.psh-select { padding: 1px 4px; font-size: 11px; color: #dbe3ee; cursor: pointer; background: rgba(16, 22, 32, 0.9); border: 1px solid rgba(148, 163, 184, 0.28); border-radius: 5px; }
-.psh-notice { position: absolute; left: 50%; bottom: 12px; z-index: 12; padding: 4px 12px; font-size: 12px; color: #fde68a; background: rgba(0, 0, 0, 0.7); border-radius: 6px; transform: translateX(-50%); }
+.psh-tools .psh-all { color: var(--success); white-space: nowrap; background: var(--success-surface); }
+.psh-tools .psh-all:hover { background: var(--success); color: var(--fg-inverse); }
+.psh-count { padding: 0 3px; color: var(--fg-muted); }
+.psh-audio { padding: 0 3px; color: var(--success); white-space: nowrap; }
+.psh-select { padding: 1px 4px; font-size: 11px; color: var(--fg-default); cursor: pointer; background: var(--bg-raised); border: 1px solid var(--border-default); border-radius: 5px; }
+.psh-notice { position: absolute; left: 50%; bottom: 12px; z-index: 12; padding: 4px 12px; font-size: 12px; color: var(--warning); background: rgba(0, 0, 0, 0.72); border-radius: 6px; transform: translateX(-50%); }
 </style>

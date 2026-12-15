@@ -21,6 +21,43 @@
 .mw-sentinel {
   text-align: center;
   padding: 20px;
-  color: var(--muted);
+  color: var(--fg-muted);
   font-size: 13px;
+}
+
+/* Shared semantic cinema badges (dual-theme safe via tokens.css) */
+.tag-rating {
+  background: var(--warning);
+  color: var(--fg-inverse);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.tag-user-score {
+  background: var(--brand);
+  color: var(--fg-inverse);
+  font-weight: 700;
+}
+.tag-liked {
+  background: var(--danger);
+  color: #fff;
+}
+.tag-watched {
+  background: var(--success);
+  color: #fff;
+}
+.tag-pending {
+  background: var(--warning);
+  color: var(--fg-inverse);
+}
+.tag-downloadable {
+  background: var(--info);
+  color: #fff;
+}
+.tag-success-soft {
+  background: var(--success-surface);
+  color: var(--success);
+  border-color: var(--success);
+}
+.tag-seeder {
+  color: var(--success);
 }

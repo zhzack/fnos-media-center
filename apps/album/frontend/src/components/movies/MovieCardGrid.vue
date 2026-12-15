@@ -133,7 +133,7 @@ function cardSubtitle(m: MovieItem): string {
           <img v-if="race.poster_url" :src="race.poster_url" class="race-thumb" />
           <div style="min-width: 0;">
             <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-              <strong style="color: var(--ui-text-bright); font-size: 13.5px;">
+              <strong class="race-title">
                 {{ race.target_movie_id ? '🔄 换源洗版' : '🏁 多源竞速' }} · {{ race.title }}
               </strong>
               <span class="tag art">
@@ -203,7 +203,7 @@ function cardSubtitle(m: MovieItem): string {
                         : `${Math.round(t.progress || 0)}% · ${t.speed_str || '准备中'}`
                 }}
               </span>
-              <span v-if="t.size_total" style="font-size: 11px; color: var(--muted);">
+              <span v-if="t.size_total" class="race-task-size">
                 {{ t.size_done ? `${t.size_done} / ${t.size_total}` : t.size_total }}
               </span>
             </div>
@@ -364,12 +364,12 @@ function cardSubtitle(m: MovieItem): string {
             <div class="badges-tl">
               <span v-if="m.rating > 0" class="tag tag-rating">{{ m.rating.toFixed(1) }}</span>
               <span v-else class="tag">{{ categoryLabel(m.category) }}</span>
-              <span v-if="m.user_rating && m.user_rating > 0" class="tag" style="background: rgba(56,189,248,0.92); color: var(--ui-bg);">我 {{ m.user_rating }}</span>
+              <span v-if="m.user_rating && m.user_rating > 0" class="tag tag-user-score">我 {{ m.user_rating }}</span>
             </div>
             <div class="badges-tr">
-              <span v-if="m.liked" class="tag" style="background: rgba(239,68,68,0.92); color: #fff;">♥</span>
-              <span v-if="m.watched || m.watch?.completed" class="tag" style="background: rgba(16,185,129,0.9); color: #fff;">✓</span>
-              <span v-if="!m.has_nfo" class="tag" style="background: rgba(245,158,11,0.92); color: var(--ui-bg);">待刮削</span>
+              <span v-if="m.liked" class="tag tag-liked">♥</span>
+              <span v-if="m.watched || m.watch?.completed" class="tag tag-watched">✓</span>
+              <span v-if="!m.has_nfo" class="tag tag-pending">待刮削</span>
             </div>
             <div v-if="resPillLabel(m)" class="badge-res-br">
               {{ resPillLabel(m) }}
@@ -530,12 +530,8 @@ function cardSubtitle(m: MovieItem): string {
   display: block;
 }
 
-.tag-rating {
-  background: rgba(245, 158, 11, 0.94);
-  color: #111827;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
+.race-title { color: var(--fg-default); font-size: 13.5px; }
+.race-task-size { font-size: 11px; color: var(--fg-muted); }
 
 .badge-res-br {
   position: absolute;
@@ -547,7 +543,7 @@ function cardSubtitle(m: MovieItem): string {
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.03em;
-  color: #f8fafc;
+  color: #fff;
   background: rgba(15, 23, 42, 0.78);
   border: 1px solid rgba(148, 163, 184, 0.4);
   backdrop-filter: blur(4px);
@@ -748,32 +744,32 @@ function cardSubtitle(m: MovieItem): string {
 
 .poster-dl-arc {
   fill: none;
-  stroke: #38bdf8;
+  stroke: var(--brand);
   stroke-width: 5;
   stroke-linecap: round;
   transition: stroke-dashoffset 0.35s ease;
 }
 
 .poster-dl-arc.done {
-  stroke: #10b981;
+  stroke: var(--success);
 }
 
 .poster-dl-pct {
   position: absolute;
   font-size: 13px;
   font-weight: 700;
-  color: #f8fafc;
+  color: #fff;
   font-variant-numeric: tabular-nums;
 }
 
 .poster-dl-status-txt {
   font-size: 11px;
   font-weight: 600;
-  color: #e2e8f0;
+  color: #fff;
   background: rgba(15, 23, 42, 0.8);
   padding: 2px 8px;
   border-radius: 999px;
-  border: 1px solid rgba(56, 189, 248, 0.35);
+  border: 1px solid var(--brand);
   max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
@@ -789,7 +785,7 @@ function cardSubtitle(m: MovieItem): string {
   height: 24px;
   border-radius: 50%;
   background: rgba(15, 23, 42, 0.85);
-  color: #cbd5e1;
+  color: #fff;
   border: 1px solid rgba(148, 163, 184, 0.3);
   font-size: 11px;
   line-height: 1;

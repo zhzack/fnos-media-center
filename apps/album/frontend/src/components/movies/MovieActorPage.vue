@@ -639,16 +639,12 @@ watch(
                 <span class="map-play-fab">▶</span>
               </a>
               <div class="badges-tl">
-                <span v-if="m.rating > 0" class="tag" style="background: rgba(245, 158, 11, 0.92); color: #0b101b;">
-                  {{ m.rating }}
-                </span>
-                <span v-if="m.user_rating && m.user_rating > 0" class="tag" style="background: rgba(56, 189, 248, 0.9); color: #0b101b;">
-                  我 {{ m.user_rating }}
-                </span>
+                <span v-if="m.rating > 0" class="tag tag-rating">{{ m.rating }}</span>
+                <span v-if="m.user_rating && m.user_rating > 0" class="tag tag-user-score">我 {{ m.user_rating }}</span>
               </div>
               <div class="badges-tr">
-                <span v-if="m.liked" class="tag" style="background: rgba(239, 68, 68, 0.9); color: #fff;">♥</span>
-                <span v-if="m.watched || m.watch?.completed" class="tag" style="background: rgba(16, 185, 129, 0.88); color: #fff;">✓</span>
+                <span v-if="m.liked" class="tag tag-liked">♥</span>
+                <span v-if="m.watched || m.watch?.completed" class="tag tag-watched">✓</span>
               </div>
             </div>
             <a :href="movieDetailHref(m.movie_id)" class="map-poster-meta map-link" @click="onActorDetailClick($event, m)">
@@ -715,16 +711,12 @@ watch(
                 <span class="map-play-fab">▶</span>
               </a>
               <div class="badges-tl">
-                <span v-if="m.rating > 0" class="tag" style="background: rgba(245, 158, 11, 0.92); color: #0b101b;">
-                  {{ m.rating }}
-                </span>
-                <span v-if="m.user_rating && m.user_rating > 0" class="tag" style="background: rgba(56, 189, 248, 0.9); color: #0b101b;">
-                  我 {{ m.user_rating }}
-                </span>
+                <span v-if="m.rating > 0" class="tag tag-rating">{{ m.rating }}</span>
+                <span v-if="m.user_rating && m.user_rating > 0" class="tag tag-user-score">我 {{ m.user_rating }}</span>
               </div>
               <div class="badges-tr">
-                <span v-if="m.liked" class="tag" style="background: rgba(239, 68, 68, 0.9); color: #fff;">♥</span>
-                <span v-if="m.watched || m.watch?.completed" class="tag" style="background: rgba(16, 185, 129, 0.88); color: #fff;">✓</span>
+                <span v-if="m.liked" class="tag tag-liked">♥</span>
+                <span v-if="m.watched || m.watch?.completed" class="tag tag-watched">✓</span>
               </div>
             </div>
             <a :href="movieDetailHref(m.movie_id)" class="map-poster-meta map-link" @click="onActorDetailClick($event, m)">
@@ -773,26 +765,12 @@ watch(
               <img v-if="rw.poster_url" :src="rw.poster_url" loading="lazy" :alt="rw.title" />
               <div v-else class="map-remote-placeholder">🎬</div>
               <div class="badges-tl">
-                <span v-if="rw.rating > 0" class="tag" style="background: rgba(245, 158, 11, 0.92); color: #0b101b;">
-                  {{ rw.rating.toFixed(1) }}
-                </span>
+                <span v-if="rw.rating > 0" class="tag tag-rating">{{ rw.rating.toFixed(1) }}</span>
                 <span class="tag">{{ rw.media_type === 'tv' ? '剧集' : '电影' }}</span>
               </div>
               <div class="badges-tr">
-                <span
-                  v-if="rw.in_library"
-                  class="tag"
-                  style="background: rgba(16, 185, 129, 0.92); color: #fff;"
-                >
-                  ✓ 已在库
-                </span>
-                <span
-                  v-else
-                  class="tag"
-                  style="background: rgba(37, 99, 235, 0.9); color: #fff;"
-                >
-                  可下载
-                </span>
+                <span v-if="rw.in_library" class="tag tag-watched">✓ 已在库</span>
+                <span v-else class="tag tag-downloadable">可下载</span>
               </div>
             </div>
             <div class="map-poster-meta">
@@ -887,7 +865,7 @@ watch(
 
         <div class="map-dl-results">
           <div v-if="dlLoading" class="map-dl-empty">⏳ 正在跨站检索高清片源（SolidTorrents / TPB / Nyaa / Jackett）...</div>
-          <div v-else-if="dlError" class="map-dl-empty" style="color: #fca5a5;">⚠️ {{ dlError }}</div>
+          <div v-else-if="dlError" class="map-dl-empty map-dl-err">⚠️ {{ dlError }}</div>
           <div v-else-if="!dlResults.length" class="map-dl-empty">
             未找到匹配种源，可尝试点击上方「🔤 用原名搜」或去掉年份后重新搜索。
           </div>
@@ -898,13 +876,13 @@ watch(
           >
             <div class="map-dl-info">
               <div class="map-dl-title">
-                <span v-if="item.recommended || idx === 0" class="tag" style="background: rgba(16,185,129,0.22); color: #34d399; margin-right: 6px;">⚡ 智能优选</span>
+                <span v-if="item.recommended || idx === 0" class="tag tag-success-soft map-dl-pick">⚡ 智能优选</span>
                 {{ item.title }}
               </div>
               <div class="map-dl-meta">
                 <span v-if="item.resolution && item.resolution !== 'Unknown'" class="tag">{{ item.resolution }}</span>
                 <span v-if="item.size" class="tag">{{ item.size }}</span>
-                <span class="tag" style="color: #34d399;">🌱 做种 {{ item.seeders || 0 }}</span>
+                <span class="tag tag-seeder">🌱 做种 {{ item.seeders || 0 }}</span>
                 <span v-if="item.source" class="tag">{{ item.source }}</span>
                 <span v-for="tg in (item.tags || []).slice(0, 3)" :key="tg" class="tag">{{ tg }}</span>
               </div>
@@ -1073,7 +1051,7 @@ watch(
 .map-poster-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 14px; }
 .map-poster-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; cursor: pointer; transition: border-color 0.15s ease, transform 0.15s ease; }
 .map-poster-card:hover { border-color: var(--accent); transform: translateY(-2px); }
-.map-poster-wrap { position: relative; width: 100%; aspect-ratio: 2 / 3; background: #0d131f; overflow: hidden; }
+.map-poster-wrap { position: relative; width: 100%; aspect-ratio: 2 / 3; background: var(--bg-sunken); overflow: hidden; }
 .map-poster-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .map-poster-meta { padding: 8px 10px 9px; }
 .map-poster-title { font-size: 13px; font-weight: 600; color: var(--ui-text-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1273,6 +1251,8 @@ watch(
 .map-list-thumb-link { display: block; flex-shrink: 0; }
 .map-list-btns { display: flex; gap: 6px; flex-shrink: 0; align-items: center; }
 .map-btn-link { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
+.map-dl-err { color: var(--danger); }
+.map-dl-pick { margin-right: 6px; }
 @media (max-width: 680px) {
   .map-poster-grid {
     grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));

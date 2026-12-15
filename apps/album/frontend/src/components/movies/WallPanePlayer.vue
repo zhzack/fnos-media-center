@@ -277,7 +277,7 @@ onBeforeUnmount(() => {
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  background: #05080d;
+  background: #000;
 }
 .wpp-root > :deep(.pvp-root) {
   flex: 1 1 0;
@@ -292,7 +292,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #05080d;
+  background: #000;
 }
 .wpp-cover img {
   width: 100%;
@@ -304,7 +304,7 @@ onBeforeUnmount(() => {
   position: absolute;
   padding: 4px 10px;
   font-size: 12px;
-  color: #cbd5e1;
+  color: #fff;
   text-align: center;
   background: rgba(0, 0, 0, 0.6);
   border-radius: 999px;
@@ -322,7 +322,7 @@ onBeforeUnmount(() => {
   gap: 6px;
   padding: 5px 8px;
   font-size: 11px;
-  color: #e5eaf2;
+  color: #fff;
   pointer-events: none;
   background: linear-gradient(180deg, rgba(0, 0, 0, 0.7), transparent);
 }
@@ -333,14 +333,14 @@ onBeforeUnmount(() => {
 }
 .wpp-ep {
   flex: none;
-  color: #94a3b8;
+  color: var(--fg-muted);
 }
 .wpp-btn {
   flex: none;
   margin-left: auto;
   padding: 2px 6px;
   font-size: 10px;
-  color: #dbe3ee;
+  color: #fff;
   cursor: pointer;
   pointer-events: auto;
   background: rgba(0, 0, 0, 0.5);
@@ -362,7 +362,7 @@ onBeforeUnmount(() => {
   padding: 3px 8px;
   margin: 0;
   font-size: 11px;
-  color: #fde68a;
+  color: var(--warning);
   pointer-events: none;
   background: rgba(0, 0, 0, 0.62);
   border-radius: 6px;
