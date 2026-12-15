@@ -11,10 +11,10 @@ import PlayerStageOverlay from './PlayerStageOverlay.vue';
 import { withPosterBust } from './movieUtils';
 import { fmtOnlineBytes, useOnlineCinema } from '../../domains/cinema/composables/useOnlineCinema';
 import { useHlsCache } from '../../domains/cinema/composables/useHlsCache';
-import { MAIN_SLOT_ID, toggleSolo, useVideoWall } from '../../domains/cinema/composables/useVideoWall';
+import { MAIN_SLOT_ID, resolveDblclickMode, toggleSolo, useVideoWall } from '../../domains/cinema/composables/useVideoWall';
 
 const { showToast } = useToast();
-const { slots: wallSlots, soloId: wallSoloId, activeId: wallActiveId, activate: focusPane, removeSlot: removePane } = useVideoWall();
+const { slots: wallSlots, soloId: wallSoloId, activeId: wallActiveId, isSplit: wallIsSplit, activate: focusPane, removeSlot: removePane } = useVideoWall();
 const online = useOnlineCinema();
 const isOnline = computed(() => props.movie.source_mode === 'online' || props.movie.movie_id <= 0);
 
@@ -415,12 +415,12 @@ defineExpose({
     <!-- 顶部飞牛风格极简导航栏：左 ← 片名 + 右 ⓘ 播放与媒体信息卡片开关 -->
     <div class="mpp-topbar">
       <div class="mpp-top-left">
-        <button class="mpp-back-btn" title="返回详情页" @click="theaterMode = false; emit('back-detail')">
-          <span>←</span>
+        <button class="mpp-back-btn" title="收起播放器（回到海报详情头）" @click="theaterMode = false; emit('back-detail')">
+          <span>⌃</span>
           <span class="mpp-top-title">{{ displayTitle }}</span>
         </button>
-        <button class="btn-sm mpp-lib-btn" title="直接返回影视墙 (Esc)" @click="emit('close-library')">
-          影视库
+        <button class="btn-sm mpp-lib-btn" title="返回影视墙 (Esc)" @click="emit('close-library')">
+          ← 影视墙
         </button>
       </div>
 
@@ -638,6 +638,7 @@ defineExpose({
         <PlayerSplitHost
           v-else
           :main-aspect="mainAspect"
+          :stage-fullscreen="stageFullscreen"
           @update:main-keyboard="mainKeyboard = $event"
           @close-main="onCloseMain"
         >
@@ -653,8 +654,8 @@ defineExpose({
             :poster="isOnline ? (movie.fanart_url || movie.poster_url) : withPosterBust(movie.fanart_url || movie.poster_url, movie.movie_id, posterBump)"
             :title="movie.title"
             :autoplay="true"
-            fullscreen-target-id="player-split-stage"
-            dblclick-mode="solo"
+            fullscreen-target-id="movie-player-stage"
+            :dblclick-mode="resolveDblclickMode(wallIsSplit)"
             @request-solo="toggleSolo(MAIN_SLOT_ID)"
             :keyboard-muted="!mainKeyboard"
             :silent="Boolean(wallSoloId) && wallSoloId !== MAIN_SLOT_ID"
@@ -708,8 +709,8 @@ defineExpose({
           >
             🔀 {{ shuffleEnabled ? '随机' : '顺序' }}
           </button>
-          <button class="btn-sm" title="返回影片详情" @click="theaterMode = false; emit('back-detail')">
-            📝 详情页
+          <button class="btn-sm" title="收起播放器并展开横版海报详情头" @click="theaterMode = false; emit('back-detail')">
+            ⌃ 收起播放器
           </button>
           <label class="chk-lbl">
             <input
@@ -719,19 +720,6 @@ defineExpose({
             />
             连播
           </label>
-        </div>
-
-        <div class="mpp-summary-card">
-          <div class="mpp-summary-head">
-            <h2>{{ displayTitle }}</h2>
-            <div class="mpp-summary-tags">
-              <span v-if="movie.year">{{ movie.year }}</span>
-              <span v-if="movie.rating > 0" class="gold">★ {{ movie.rating }}</span>
-              <span v-if="movie.user_rating && movie.user_rating > 0" class="sky">我 {{ movie.user_rating }} 分</span>
-              <span v-for="g in movie.genres.slice(0, 4)" :key="g" class="tag">{{ g }}</span>
-            </div>
-          </div>
-          <p v-if="movie.plot" class="mpp-summary-plot">{{ movie.plot }}</p>
         </div>
       </div>
 
@@ -767,7 +755,7 @@ defineExpose({
 </template>
 
 <style scoped>
-.mpp-shell { margin: -14px -18px 0; min-height: calc(100vh - 60px); background: var(--bg-app); color: var(--fg-default); position: relative; display: flex; flex-direction: column; }
+.mpp-shell { margin: -14px -18px 0; background: var(--bg-app); color: var(--fg-default); position: relative; display: flex; flex-direction: column; }
 .mpp-topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 20px; background: var(--bg-surface); border-bottom: 1px solid var(--border-subtle); }
 .mpp-top-left, .mpp-top-right { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .mpp-back-btn { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border-default); background: var(--bg-sunken); color: var(--fg-default); font-size: 14px; font-weight: 600; max-width: 55vw; }
@@ -800,7 +788,7 @@ defineExpose({
     'video'
     'below';
   gap: 14px;
-  padding: 12px 20px 28px;
+  padding: 12px 20px 14px;
   flex: 1;
   align-content: start;
 }
@@ -873,16 +861,6 @@ defineExpose({
 }
 
 .mpp-nav-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; border-radius: var(--radius-md); background: var(--bg-surface); border: 1px solid var(--border-subtle); }
-.mpp-summary-card {
-  padding: 12px 14px; border-radius: var(--radius-md); background: var(--bg-surface);
-  border: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 6px;
-}
-.mpp-summary-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.mpp-summary-head h2 { margin: 0; font-size: 16px; color: var(--fg-default); }
-.mpp-summary-tags { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--fg-muted); }
-.mpp-summary-tags .gold { color: var(--warning); font-weight: 600; }
-.mpp-summary-tags .sky { color: var(--brand); font-weight: 600; }
-.mpp-summary-plot { margin: 0; font-size: 13px; line-height: 1.6; color: var(--fg-muted); }
 .mpp-pl-counter { font-size: 12px; color: var(--brand); padding: 0 4px; }
 
 /* 原生全屏模式：铺满 100vw × 100vh，隐藏下方栏 */
@@ -919,6 +897,10 @@ defineExpose({
 .mpp-stage.stage-idle :deep(.pvp-stage),
 .mpp-stage.stage-idle :deep(.pvp-video) {
   cursor: none !important;
+}
+.mpp-stage.stage-idle :deep(.psh-tools) {
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
 .mpp-stage:fullscreen .mpp-side-col,

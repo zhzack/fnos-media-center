@@ -189,3 +189,46 @@ export function buildMovieSections(
   }
   return list;
 }
+
+/** Hash route URL to open a movie's detail page (supports right-click / middle-click new tab). */
+export function movieDetailHref(movieId: number): string {
+  return `#/movies?movieId=${movieId}`;
+}
+
+/** Hash route URL to open and immediately start playing a movie (supports right-click / middle-click new tab). */
+export function moviePlayHref(movieId: number, epIdx?: number): string {
+  const base = `#/movies?movieId=${movieId}&play=1`;
+  return epIdx && epIdx > 0 ? `${base}&ep=${epIdx}` : base;
+}
+
+/** True only for an unmodified primary (left) click that SPA handlers should intercept. */
+export function isPlainLeftClick(ev: Pick<MouseEvent, 'button' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>): boolean {
+  return ev.button === 0 && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && !ev.altKey;
+}
+
+/**
+ * Build a deduplicated ordered movie queue from a context list (filtered wall, group, or actor works)
+ * centered around `targetMovie` when capped by `maxCount`.
+ */
+export function buildContextQueueMovies<T extends Pick<MovieItem, 'movie_id'>>(
+  targetMovie: T,
+  contextList: T[],
+  maxCount = 60,
+): T[] {
+  const unique: T[] = [];
+  const seen = new Set<number>();
+  for (const item of contextList) {
+    if (!item || item.movie_id <= 0 || seen.has(item.movie_id)) continue;
+    seen.add(item.movie_id);
+    unique.push(item);
+  }
+  if (targetMovie && targetMovie.movie_id > 0 && !seen.has(targetMovie.movie_id)) {
+    unique.unshift(targetMovie);
+  }
+  if (maxCount <= 0 || unique.length <= maxCount) return unique;
+  const idx = unique.findIndex((m) => m.movie_id === targetMovie.movie_id);
+  if (idx < 0) return unique.slice(0, maxCount);
+  const lead = Math.min(10, Math.floor(maxCount / 6));
+  const start = Math.max(0, Math.min(idx - lead, unique.length - maxCount));
+  return unique.slice(start, start + maxCount);
+}

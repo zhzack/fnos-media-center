@@ -1,7 +1,16 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { DownloadRaceItem, MovieDownloadItem, MovieItem, MovieLibrary } from '../../types';
-import { buildMovieSections, cardCoverUrl, categoryLabel, type CoverOrientation, type MovieSection } from './movieUtils';
+import {
+  buildMovieSections,
+  cardCoverUrl,
+  categoryLabel,
+  isPlainLeftClick,
+  movieDetailHref,
+  moviePlayHref,
+  type CoverOrientation,
+  type MovieSection,
+} from './movieUtils';
 import { addMovieToWall } from '../../domains/cinema/composables/useVideoWall';
 
 const props = defineProps<{
@@ -21,7 +30,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'open-movie', movie: MovieItem): void;
-  (e: 'play-movie', movie: MovieItem): void;
+  (e: 'play-movie', movie: MovieItem, contextMovies?: MovieItem[]): void;
   (e: 'open-actor', actor: string): void;
   (e: 'toggle-like', movie: MovieItem): void;
   (e: 'toggle-watched', movie: MovieItem): void;
@@ -40,24 +49,24 @@ const emit = defineEmits<{
 }>();
 
 function detailHref(m: MovieItem): string {
-  return `#/movies?movieId=${m.movie_id}`;
+  return movieDetailHref(m.movie_id);
 }
 
 function playHref(m: MovieItem): string {
-  return `#/movies?movieId=${m.movie_id}&play=1`;
+  return moviePlayHref(m.movie_id);
 }
 
 function onDetailLinkClick(e: MouseEvent, m: MovieItem) {
-  if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+  if (!isPlainLeftClick(e)) return;
   e.preventDefault();
   emit('open-movie', m);
 }
 
-function onPlayLinkClick(e: MouseEvent, m: MovieItem) {
-  if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+function onPlayLinkClick(e: MouseEvent, m: MovieItem, contextMovies?: MovieItem[]) {
+  if (!isPlainLeftClick(e)) return;
   e.preventDefault();
   e.stopPropagation();
-  emit('play-movie', m);
+  emit('play-movie', m, contextMovies);
 }
 
 function ringOffset(progress: number): number {
@@ -328,26 +337,26 @@ function cardSubtitle(m: MovieItem): string {
           class="poster-card"
         >
           <div class="poster-wrap">
-            <!-- 封面详情链接（独立 <a>，不嵌套其他链接，支持中键/Ctrl/右键新标签页） -->
+            <!-- 封面直播链接（左键直接播放并带入当前列表，中键/Ctrl/右键可新标签页播放） -->
             <a
-              :href="detailHref(m)"
+              :href="playHref(m)"
               class="poster-cover-link"
-              :title="`查看「${m.title}」详情（中键/Ctrl 可新标签页打开）`"
-              @click="onDetailLinkClick($event, m)"
+              :title="`直接播放「${m.title}」（中键/Ctrl/右键可在新标签页播放）`"
+              @click="onPlayLinkClick($event, m, sec.movies)"
             >
               <img :src="cardCoverUrl(m, coverOrientation, posterBump)" loading="lazy" />
             </a>
 
-            <!-- 中央悬浮快捷播放按钮（直接播放，支持中键/Ctrl新标签页播放） -->
+            <!-- 中央悬浮快捷播放按钮（直接播放，支持中键/Ctrl/右键新标签页播放） -->
             <a
               :href="playHref(m)"
               class="poster-play-fab"
               :title="
                 m.watch?.position_sec > 5 && !m.watch?.completed
-                  ? '继续上次播放（中键/Ctrl 可在新标签页播放）'
-                  : '直接播放（剧集默认从头播 / 中键可新标签页播放）'
+                  ? '继续上次播放（中键/右键可在新标签页播放）'
+                  : '直接播放（中键/右键可在新标签页播放）'
               "
-              @click="onPlayLinkClick($event, m)"
+              @click="onPlayLinkClick($event, m, sec.movies)"
             >
               <span class="poster-play-tri">▶</span>
             </a>

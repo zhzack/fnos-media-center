@@ -25,6 +25,13 @@ export const useShellStore = defineStore('shell', () => {
   const lightboxVisible = ref(false);
   const lightboxPhotos = ref<Photo[]>([]);
   const lightboxIndex = ref(0);
+  const tabResetSeq = ref(0);
+  const lastResetTab = ref('');
+
+  function requestTabReset(tab: string): void {
+    lastResetTab.value = tab;
+    tabResetSeq.value += 1;
+  }
 
   function toggleSidebar(): void {
     sidebarCollapsed.value = !sidebarCollapsed.value;
@@ -69,9 +76,12 @@ export const useShellStore = defineStore('shell', () => {
     lightboxVisible,
     lightboxPhotos,
     lightboxIndex,
+    tabResetSeq,
+    lastResetTab,
     toggleSidebar,
     refreshStats,
     openLightbox,
     closeLightbox,
+    requestTabReset,
   };
 });

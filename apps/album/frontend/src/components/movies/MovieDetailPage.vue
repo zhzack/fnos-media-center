@@ -4,7 +4,7 @@ import { movieApi } from '../../api/movieApi';
 import { useToast } from '../../composables/useToast';
 import { formatBytes, formatDuration } from '../../composables/useFormat';
 import type { EpisodeMetaItem, MovieItem, MovieMediaInfo } from '../../types';
-import { categoryLabel, withPosterBust } from './movieUtils';
+import { categoryLabel, isPlainLeftClick, movieDetailHref, moviePlayHref, withPosterBust } from './movieUtils';
 import OnlineSourceStrip from './OnlineSourceStrip.vue';
 import { prewarmHls } from '../../domains/cinema/composables/useHlsPrewarm';
 
@@ -19,6 +19,7 @@ const props = defineProps<{
   actorMovies: MovieItem[];
   actorMoviesLoading: boolean;
   hideJav?: boolean;
+  inlinePlaying?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -38,6 +39,7 @@ const emit = defineEmits<{
   (e: 'show-actor', actor: string): void;
   (e: 'clear-actor'): void;
   (e: 'open-actor-movie', movie: MovieItem): void;
+  (e: 'play-actor-movie', movie: MovieItem, list: MovieItem[]): void;
   (e: 'remove-episode', movie: MovieItem, epPath: string, epIdx: number, deleteFile: boolean): void;
   (e: 'open-merge', movie: MovieItem): void;
   (e: 'unmerge-movie', movie: MovieItem): void;
@@ -320,12 +322,29 @@ watch(
 );
 
 onBeforeUnmount(stopFanartTimer);
+
+function onPosterPlayClick(ev: MouseEvent) {
+  if (!isPlainLeftClick(ev)) return;
+  ev.preventDefault();
+  emit('play-episode', props.activeEpIdx);
+}
+function onActorCardPlay(ev: MouseEvent, am: MovieItem) {
+  if (!isPlainLeftClick(ev)) return;
+  ev.preventDefault();
+  emit('play-actor-movie', am, props.actorMovies);
+}
+function onActorCardDetail(ev: MouseEvent, am: MovieItem) {
+  if (!isPlainLeftClick(ev)) return;
+  ev.preventDefault();
+  emit('open-actor-movie', am);
+}
 </script>
 
 <template>
-  <div class="mdp-shell" @click="moreMenuOpen = false; ratingOpen = false; extMenuOpen = false">
+  <div class="mdp-shell" :class="{ 'inline-playing': inlinePlaying }" @click="moreMenuOpen = false; ratingOpen = false; extMenuOpen = false">
     <!-- 全宽横版背景海报舞台（类似飞牛影视全屏页头 + 多张轮播） -->
     <section
+      v-if="!inlinePlaying"
       class="mdp-hero"
       @mouseenter="fanartHovered = true"
       @mouseleave="fanartHovered = false"
@@ -372,8 +391,17 @@ onBeforeUnmount(stopFanartTimer);
       <!-- 下方叠加标题与片源主信息 -->
       <div class="mdp-hero-bottom">
         <div class="mdp-container mdp-hero-title-wrap">
-          <div class="mdp-poster-side">
-            <img v-if="isOnline ? movie.poster_url : true" :src="isOnline ? movie.poster_url : withPosterBust(movie.poster_url, movie.movie_id, posterBump)" :alt="movie.title" />
+          <a
+            v-if="!isOnline"
+            :href="moviePlayHref(movie.movie_id, activeEpIdx)"
+            class="mdp-poster-side"
+            title="点击直接播放（中键/右键可新标签页播放）"
+            @click="onPosterPlayClick"
+          >
+            <img :src="withPosterBust(movie.poster_url, movie.movie_id, posterBump)" :alt="movie.title" />
+          </a>
+          <div v-else class="mdp-poster-side">
+            <img v-if="movie.poster_url" :src="movie.poster_url" :alt="movie.title" />
           </div>
           <div class="mdp-title-block">
             <div class="mdp-title-eyebrow">
@@ -399,10 +427,14 @@ onBeforeUnmount(stopFanartTimer);
 
     <!-- 主内容区：操作条 + 元数据 + 简介 + 演职人员 + 选集 + 文件信息 -->
     <div class="mdp-container mdp-content">
+      <div v-if="inlinePlaying" class="mdp-inline-head">
+        <h2>{{ movie.title }}</h2>
+        <span v-if="movie.original_title && movie.original_title !== movie.title" class="mdp-inline-orig">{{ movie.original_title }}</span>
+      </div>
       <!-- Feiniu 风格操作栏与右侧技术规格徽章 -->
       <div class="mdp-action-bar">
         <div class="mdp-action-left">
-          <button class="mdp-play-cta" :disabled="isOnline && !movie.videos.length" @click="emit('play-episode', activeEpIdx)">
+          <button v-if="!inlinePlaying" class="mdp-play-cta" :disabled="isOnline && !movie.videos.length" @click="emit('play-episode', activeEpIdx)">
             <span class="cta-icon">▶</span>
             <span>{{ isOnline ? (movie.videos.length ? `在线播放 · ${playCtaLabel}` : '⏳ 正在寻源...') : playCtaLabel }}</span>
           </button>
@@ -625,15 +657,11 @@ onBeforeUnmount(stopFanartTimer);
           <div v-if="actorMoviesLoading" class="mdp-actor-empty">加载中...</div>
           <div v-else-if="!actorMovies.length" class="mdp-actor-empty">暂无相关作品</div>
           <div v-else class="mdp-actor-grid">
-            <div
-              v-for="am in actorMovies"
-              :key="am.movie_id"
-              class="mdp-actor-card"
-              :title="am.title"
-              @click="emit('open-actor-movie', am)"
-            >
-              <img :src="withPosterBust(am.poster_url, am.movie_id, posterBump)" loading="lazy" />
-              <div class="mdp-actor-card-title">{{ am.title }}</div>
+            <div v-for="am in actorMovies" :key="am.movie_id" class="mdp-actor-card" :title="am.title">
+              <a :href="moviePlayHref(am.movie_id)" title="点击直接播放（右键可新标签页播放）" @click="onActorCardPlay($event, am)">
+                <img :src="withPosterBust(am.poster_url, am.movie_id, posterBump)" loading="lazy" />
+              </a>
+              <a :href="movieDetailHref(am.movie_id)" class="mdp-actor-card-title" @click="onActorCardDetail($event, am)">{{ am.title }}</a>
               <div class="mdp-actor-card-sub">{{ am.year || '未知年份' }} · {{ categoryLabel(am.category) }}</div>
             </div>
           </div>
@@ -856,13 +884,11 @@ onBeforeUnmount(stopFanartTimer);
 </template>
 
 <style scoped>
-.mdp-shell {
-  margin: -14px -18px 0;
-  min-height: calc(100vh - 60px);
-  background: var(--bg-app);
-  color: var(--fg-default);
-  padding-bottom: 64px;
-}
+.mdp-shell { margin: -14px -18px 0; min-height: calc(100vh - 60px); background: var(--bg-app); color: var(--fg-default); padding-bottom: 64px; }
+.mdp-shell.inline-playing { margin: 0 -18px 0; min-height: auto; border-top: 1px solid var(--border-subtle); }
+.mdp-inline-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.mdp-inline-head h2 { margin: 0; font-size: 20px; color: var(--fg-default); }
+.mdp-inline-orig { font-size: 13px; color: var(--fg-muted); }
 
 .mdp-container {
   max-width: 1420px;
@@ -1767,76 +1793,17 @@ onBeforeUnmount(stopFanartTimer);
   background: rgba(255, 255, 255, 0.22);
 }
 
-.mdp-ep-prog-fill {
-  height: 100%;
-  background: #38bdf8;
-}
-
-.mdp-ep-rich-body {
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.mdp-ep-rich-title {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.mdp-ep-rich-num {
-  color: var(--brand);
-  flex-shrink: 0;
-}
-
-.mdp-ep-rich-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.mdp-ep-rich-ov {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--fg-muted);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.mdp-ep-rich-meta {
-  display: flex;
-  justify-content: space-between;
-  font-size: 11px;
-  color: var(--fg-muted);
-}
-
+.mdp-ep-prog-fill { height: 100%; background: #38bdf8; }
+.mdp-ep-rich-body { padding: 10px 12px; display: flex; flex-direction: column; gap: 5px; }
+.mdp-ep-rich-title { display: flex; align-items: baseline; gap: 6px; font-size: 13px; font-weight: 600; }
+.mdp-ep-rich-num { color: var(--brand); flex-shrink: 0; }
+.mdp-ep-rich-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mdp-ep-rich-ov { margin: 0; font-size: 12px; line-height: 1.45; color: var(--fg-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.mdp-ep-rich-meta { display: flex; justify-content: space-between; font-size: 11px; color: var(--fg-muted); }
 .mdp-ep-pill { position: relative; overflow: hidden; }
 .mdp-ep-pill.watched { border-color: var(--success); color: var(--success); }
-
-.mdp-pill-done {
-  margin-left: 4px;
-  font-size: 11px;
-  color: var(--success);
-}
-
-.mdp-pill-prog {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2.5px;
-  background: var(--bg-sunken);
-}
-
-.mdp-pill-prog > span {
-  display: block;
-  height: 100%;
-  background: var(--brand);
-}
+.mdp-pill-done { margin-left: 4px; font-size: 11px; color: var(--success); }
+.mdp-pill-prog { position: absolute; left: 0; right: 0; bottom: 0; height: 2.5px; background: var(--bg-sunken); }
+.mdp-pill-prog > span { display: block; height: 100%; background: var(--brand); }
+.mdp-actor-card a { color: inherit; text-decoration: none; display: block; }
 </style>

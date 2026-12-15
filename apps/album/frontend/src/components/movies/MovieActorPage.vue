@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { hubApi, movieApi } from '../../api/client';
 import { useToast } from '../../composables/useToast';
 import type { ActorProfile, ActorRemoteWork, MovieItem } from '../../types';
-import { categoryLabel, withPosterBust } from './movieUtils';
+import { categoryLabel, isPlainLeftClick, movieDetailHref, moviePlayHref, withPosterBust } from './movieUtils';
 import { pickBestTorrent, rankTorrentResults } from './torrentSmartPick';
 import { useOnlineCinema } from '@/domains/cinema/composables/useOnlineCinema';
 
@@ -16,10 +16,24 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'back'): void;
   (e: 'open-movie', movie: MovieItem): void;
+  (e: 'play-movie', movie: MovieItem, contextMovies: MovieItem[]): void;
   (e: 'open-movie-id', movieId: number): void;
   (e: 'play-group', movies: MovieItem[]): void;
   (e: 'download-started'): void;
 }>();
+
+function onActorPlayClick(ev: MouseEvent, m: MovieItem, list: MovieItem[]) {
+  if (!isPlainLeftClick(ev)) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  emit('play-movie', m, list);
+}
+function onActorDetailClick(ev: MouseEvent, m: MovieItem) {
+  if (!isPlainLeftClick(ev)) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  emit('open-movie', m);
+}
 
 const { showToast } = useToast();
 const onlineCinema = useOnlineCinema();
@@ -579,18 +593,20 @@ watch(
         </div>
 
         <div v-if="viewMode === 'list'" class="map-list">
-          <div
-            v-for="m in profile.acted_movies"
-            :key="`acted-list-${m.movie_id}`"
-            class="map-list-row"
-            @click="emit('open-movie', m)"
-          >
-            <img :src="withPosterBust(m.poster_url, m.movie_id, posterBump)" class="map-list-thumb" loading="lazy" />
+          <div v-for="m in profile.acted_movies" :key="`acted-list-${m.movie_id}`" class="map-list-row">
+            <a
+              :href="moviePlayHref(m.movie_id)"
+              class="map-list-thumb-link"
+              title="点击直接播放并载入演员作品列表（右键可新标签页播放）"
+              @click="onActorPlayClick($event, m, profile.acted_movies)"
+            >
+              <img :src="withPosterBust(m.poster_url, m.movie_id, posterBump)" class="map-list-thumb" loading="lazy" />
+            </a>
             <div class="map-list-body">
-              <div class="map-list-title">
+              <a :href="movieDetailHref(m.movie_id)" class="map-list-title map-link" @click="onActorDetailClick($event, m)">
                 <strong>{{ m.title }}</strong>
                 <span v-if="m.original_title && m.original_title !== m.title" class="map-list-orig">{{ m.original_title }}</span>
-              </div>
+              </a>
               <div class="map-list-meta">
                 <span>{{ categoryLabel(m.category) }}</span>
                 <span v-if="m.year">{{ m.year }}</span>
@@ -603,19 +619,25 @@ watch(
               </div>
               <p v-if="m.plot" class="map-list-plot">{{ m.plot }}</p>
             </div>
-            <button class="primary btn-sm map-list-play" @click.stop="emit('open-movie', m)">查看 / 播放</button>
+            <div class="map-list-btns">
+              <a :href="moviePlayHref(m.movie_id)" class="primary btn-sm map-list-play map-btn-link" @click="onActorPlayClick($event, m, profile.acted_movies)">▶ 播放</a>
+              <a :href="movieDetailHref(m.movie_id)" class="btn-sm map-list-play map-btn-link" @click="onActorDetailClick($event, m)">详情</a>
+            </div>
           </div>
         </div>
 
         <div v-else class="map-poster-grid">
-          <div
-            v-for="m in profile.acted_movies"
-            :key="`acted-${m.movie_id}`"
-            class="map-poster-card"
-            @click="emit('open-movie', m)"
-          >
+          <div v-for="m in profile.acted_movies" :key="`acted-${m.movie_id}`" class="map-poster-card">
             <div class="map-poster-wrap">
-              <img :src="withPosterBust(m.poster_url, m.movie_id, posterBump)" loading="lazy" />
+              <a
+                :href="moviePlayHref(m.movie_id)"
+                class="map-cover-link"
+                :title="`直接播放「${m.title}」并加入演员播放列表（中键/右键可新标签页播放）`"
+                @click="onActorPlayClick($event, m, profile.acted_movies)"
+              >
+                <img :src="withPosterBust(m.poster_url, m.movie_id, posterBump)" loading="lazy" />
+                <span class="map-play-fab">▶</span>
+              </a>
               <div class="badges-tl">
                 <span v-if="m.rating > 0" class="tag" style="background: rgba(245, 158, 11, 0.92); color: #0b101b;">
                   {{ m.rating }}
@@ -629,12 +651,12 @@ watch(
                 <span v-if="m.watched || m.watch?.completed" class="tag" style="background: rgba(16, 185, 129, 0.88); color: #fff;">✓</span>
               </div>
             </div>
-            <div class="map-poster-meta">
+            <a :href="movieDetailHref(m.movie_id)" class="map-poster-meta map-link" @click="onActorDetailClick($event, m)">
               <div class="map-poster-title" :title="m.title">{{ m.title }}</div>
               <div class="map-poster-sub">
                 <span>{{ m.year || categoryLabel(m.category) }}</span>
               </div>
-            </div>
+            </a>
           </div>
         </div>
       </section>
@@ -647,18 +669,20 @@ watch(
         </div>
 
         <div v-if="viewMode === 'list'" class="map-list">
-          <div
-            v-for="m in profile.directed_movies"
-            :key="`dir-list-${m.movie_id}`"
-            class="map-list-row"
-            @click="emit('open-movie', m)"
-          >
-            <img :src="withPosterBust(m.poster_url, m.movie_id, posterBump)" class="map-list-thumb" loading="lazy" />
+          <div v-for="m in profile.directed_movies" :key="`dir-list-${m.movie_id}`" class="map-list-row">
+            <a
+              :href="moviePlayHref(m.movie_id)"
+              class="map-list-thumb-link"
+              title="点击直接播放并载入导演作品列表（右键可新标签页播放）"
+              @click="onActorPlayClick($event, m, profile.directed_movies)"
+            >
+              <img :src="withPosterBust(m.poster_url, m.movie_id, posterBump)" class="map-list-thumb" loading="lazy" />
+            </a>
             <div class="map-list-body">
-              <div class="map-list-title">
+              <a :href="movieDetailHref(m.movie_id)" class="map-list-title map-link" @click="onActorDetailClick($event, m)">
                 <strong>{{ m.title }}</strong>
                 <span v-if="m.original_title && m.original_title !== m.title" class="map-list-orig">{{ m.original_title }}</span>
-              </div>
+              </a>
               <div class="map-list-meta">
                 <span>{{ categoryLabel(m.category) }}</span>
                 <span v-if="m.year">{{ m.year }}</span>
@@ -671,19 +695,25 @@ watch(
               </div>
               <p v-if="m.plot" class="map-list-plot">{{ m.plot }}</p>
             </div>
-            <button class="primary btn-sm map-list-play" @click.stop="emit('open-movie', m)">查看 / 播放</button>
+            <div class="map-list-btns">
+              <a :href="moviePlayHref(m.movie_id)" class="primary btn-sm map-list-play map-btn-link" @click="onActorPlayClick($event, m, profile.directed_movies)">▶ 播放</a>
+              <a :href="movieDetailHref(m.movie_id)" class="btn-sm map-list-play map-btn-link" @click="onActorDetailClick($event, m)">详情</a>
+            </div>
           </div>
         </div>
 
         <div v-else class="map-poster-grid">
-          <div
-            v-for="m in profile.directed_movies"
-            :key="`dir-${m.movie_id}`"
-            class="map-poster-card"
-            @click="emit('open-movie', m)"
-          >
+          <div v-for="m in profile.directed_movies" :key="`dir-${m.movie_id}`" class="map-poster-card">
             <div class="map-poster-wrap">
-              <img :src="withPosterBust(m.poster_url, m.movie_id, posterBump)" loading="lazy" />
+              <a
+                :href="moviePlayHref(m.movie_id)"
+                class="map-cover-link"
+                :title="`直接播放「${m.title}」并加入导演播放列表（中键/右键可新标签页播放）`"
+                @click="onActorPlayClick($event, m, profile.directed_movies)"
+              >
+                <img :src="withPosterBust(m.poster_url, m.movie_id, posterBump)" loading="lazy" />
+                <span class="map-play-fab">▶</span>
+              </a>
               <div class="badges-tl">
                 <span v-if="m.rating > 0" class="tag" style="background: rgba(245, 158, 11, 0.92); color: #0b101b;">
                   {{ m.rating }}
@@ -697,12 +727,12 @@ watch(
                 <span v-if="m.watched || m.watch?.completed" class="tag" style="background: rgba(16, 185, 129, 0.88); color: #fff;">✓</span>
               </div>
             </div>
-            <div class="map-poster-meta">
+            <a :href="movieDetailHref(m.movie_id)" class="map-poster-meta map-link" @click="onActorDetailClick($event, m)">
               <div class="map-poster-title" :title="m.title">{{ m.title }}</div>
               <div class="map-poster-sub">
                 <span>{{ m.year || categoryLabel(m.category) }}</span>
               </div>
-            </div>
+            </a>
           </div>
         </div>
       </section>
@@ -1236,6 +1266,13 @@ watch(
   flex-shrink: 0;
 }
 
+.map-link { color: inherit; text-decoration: none; display: block; }
+.map-cover-link { position: relative; display: block; width: 100%; height: 100%; color: inherit; text-decoration: none; }
+.map-play-fab { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(0.92); width: 44px; height: 44px; border-radius: 999px; background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(255, 255, 255, 0.28); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 16px; opacity: 0; transition: opacity 0.16s ease, transform 0.16s ease; pointer-events: none; }
+.map-poster-card:hover .map-play-fab { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+.map-list-thumb-link { display: block; flex-shrink: 0; }
+.map-list-btns { display: flex; gap: 6px; flex-shrink: 0; align-items: center; }
+.map-btn-link { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
 @media (max-width: 680px) {
   .map-poster-grid {
     grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));

@@ -24,6 +24,8 @@ import { filterDownloadsForWall, filterRacesForWall, useCinemaDownloads } from '
 import { useCinemaPlayback } from '@/domains/cinema/composables/useCinemaPlayback';
 import { useCinemaScrape } from '@/domains/cinema/composables/useCinemaScrape';
 import { useOnlineCinema } from '@/domains/cinema/composables/useOnlineCinema';
+import { useShellStore } from '@/app/shellStore';
+import { resetSessionSplit } from '@/domains/cinema/composables/useVideoWall';
 import { usePlayerFullscreenStage } from '@/domains/cinema/composables/usePlayerFullscreenStage';
 import type { MovieItem } from '@/types';
 import '@/domains/cinema/cinemaWall.css';
@@ -31,6 +33,7 @@ import '@/domains/cinema/cinemaWall.css';
 const emit = defineEmits<{ (e: 'open-tasks'): void }>();
 
 const router = useRouter();
+const shell = useShellStore();
 const onlineCinema = useOnlineCinema();
 const { showToast } = useToast();
 const { appSettings } = useSettings();
@@ -182,9 +185,14 @@ async function handleCloseMovie() {
   await playback.closeMovie();
   if (ret) void router.push(ret);
 }
+watch(() => shell.tabResetSeq, () => {
+  if (shell.lastResetTab !== 'movies') return;
+  if (activeMovie.value?.source_mode === 'online') onlineCinema.cleanupSession();
+  void playback.resetToWallHome();
+});
 
 onMounted(lifecycle.mount);
-onUnmounted(lifecycle.unmount);
+onUnmounted(() => { resetSessionSplit(); lifecycle.unmount(); });
 </script>
 
 <template>
@@ -232,6 +240,7 @@ onUnmounted(lifecycle.unmount);
           :hide-jav="hideJav"
           @back="playback.backFromActorPage"
           @open-movie="playback.openMovie($event, false)"
+          @play-movie="(m, list) => playback.playFromList(m, list)"
           @open-movie-id="playback.openMovieById"
           @play-group="playback.playGroupMovies"
           @download-started="downloads.loadDownloads"
@@ -321,7 +330,7 @@ onUnmounted(lifecycle.unmount);
             :poster-bump="catalog.posterBump.value"
             :hide-jav="hideJav"
             @open-movie="playback.openMovie($event, false)"
-            @play-movie="playback.playMovieDirectly"
+            @play-movie="(m, list) => playback.playFromList(m, list || catalog.movies.value)"
             @open-actor="playback.openActorPage($event, null)"
             @remove-download="downloads.handleRemoveDownload"
             @rescan-downloads="downloads.handleRescanDownloads"
@@ -348,78 +357,48 @@ onUnmounted(lifecycle.unmount);
       </div>
     </div>
 
-    <MovieDetailPage
-      v-else-if="activeMovie && !isPlaying"
-      :movie="activeMovie"
-      :active-ep-idx="activeEpIdx"
-      v-model:auto-play-next="playback.autoPlayNext.value"
-      :poster-bump="catalog.posterBump.value"
-      :scraping-id="catalog.scrapingId.value"
-      :organizing-id="catalog.organizingId.value"
-      :active-actor="catalog.activeActor.value"
-      :actor-movies="catalog.actorMovies.value"
-      :actor-movies-loading="catalog.actorMoviesLoading.value"
-      :hide-jav="hideJav"
-      @back="handleCloseMovie"
-      @play-episode="playback.playEpisode"
-      @play-whole-movie="playback.playWholeMovie"
-      @add-to-queue="playback.addMovieToQueue"
-      @auto-scrape="scrape.handleAutoScrape"
-      @manual-match="scrape.openManualMatch"
-      @replace-movie="downloads.openReplaceModal"
-      @organize-jav="scrape.handleOrganizeJav"
-      @set-category="scrape.handleSetMovieCategory"
-      @set-marks="scrape.handleSetMarks"
-      @clear-scrape="scrape.handleClearScrape"
-      @clean-filenames="scrape.handleCleanFilenames"
-      @delete-movie="scrape.handleDeleteMovie"
-      @show-actor="playback.openActorPage($event, activeMovie)"
-      @clear-actor="catalog.activeActor.value = ''; catalog.actorMovies.value = []"
-      @open-actor-movie="playback.openMovie($event, false)"
-      @remove-episode="(m, p, idx, del) => playback.handleRemoveEpisode(m, p, idx, del, scrape.applyUpdatedMovieToLists)"
-      @open-merge="scrape.openMergeModal"
-      @unmerge-movie="scrape.handleUnmergeMovie"
-      @switch-local="playback.switchOnlineToLocal"
-    />
-
-    <MoviePlayerPage
-      v-else-if="activeMovie && isPlaying"
-      :ref="(el) => { playback.playerPageRef.value = el as any; }"
-      :movie="activeMovie"
-      :active-ep-idx="activeEpIdx"
-      :initial-seek-time="playback.initialSeekTime.value"
-      :stage-fullscreen="playback.stageFullscreen.value"
-      :show-player-playlist="playback.showPlayerPlaylist.value"
-      :queue-position-label="playback.queuePositionLabel.value"
-      :repeat-label="playback.repeatLabel.value"
-      :shuffle-enabled="playback.shuffleEnabled.value"
-      v-model:auto-play-next="playback.autoPlayNext.value"
-      :playlist="playback.playlist.value"
-      :current-key="playback.currentKey.value"
-      :current-entries-count="playback.currentEntries.value.length"
-      :visible-history="playback.visibleHistory.value"
-      v-model:history-expanded="playback.historyExpanded.value"
-      v-model:history-category="playback.historyCategory.value"
-      :history-categories="playback.historyCategories.value"
-      :poster-bump="catalog.posterBump.value"
-      @back-detail="playback.showMovieDetails"
-      @close-library="handleCloseMovie"
-      @timeupdate="playback.onPlayerTimeUpdate"
-      @pause="playback.onPlayerPause"
-      @ended="playback.onPlayerEnded"
-      @prev="playback.playPrev"
-      @next="playback.playNext()"
-      @toggle-playlist="playback.togglePlayerPlaylist"
-      @cycle-repeat="playback.cycleRepeatMode"
-      @toggle-shuffle="playback.toggleShuffle"
-      @play-episode="playback.playEpisode"
-      @play-playlist-item="playback.playPlaylistItem"
-      @move-playlist-item="playback.movePlaylistItem"
-      @remove-playlist-item="playback.removePlaylistItem"
-      @play-history-movie="playback.playHistoryMovie"
-      @switch-local="playback.switchOnlineToLocal"
-      @promote-pane="(id, ep) => playback.promotePane(id, ep)"
-    />
+    <div v-else-if="activeMovie" class="mw-movie-unified">
+      <MoviePlayerPage
+        v-if="isPlaying"
+        :ref="(el) => { playback.playerPageRef.value = el as any; }"
+        :movie="activeMovie" :active-ep-idx="activeEpIdx" :initial-seek-time="playback.initialSeekTime.value"
+        :stage-fullscreen="playback.stageFullscreen.value" :show-player-playlist="playback.showPlayerPlaylist.value"
+        :queue-position-label="playback.queuePositionLabel.value" :repeat-label="playback.repeatLabel.value"
+        :shuffle-enabled="playback.shuffleEnabled.value" v-model:auto-play-next="playback.autoPlayNext.value"
+        :playlist="playback.playlist.value" :current-key="playback.currentKey.value"
+        :current-entries-count="playback.currentEntries.value.length" :visible-history="playback.visibleHistory.value"
+        v-model:history-expanded="playback.historyExpanded.value" v-model:history-category="playback.historyCategory.value"
+        :history-categories="playback.historyCategories.value" :poster-bump="catalog.posterBump.value"
+        @back-detail="playback.showMovieDetails" @close-library="handleCloseMovie"
+        @timeupdate="playback.onPlayerTimeUpdate" @pause="playback.onPlayerPause" @ended="playback.onPlayerEnded"
+        @prev="playback.playPrev" @next="playback.playNext()" @toggle-playlist="playback.togglePlayerPlaylist"
+        @cycle-repeat="playback.cycleRepeatMode" @toggle-shuffle="playback.toggleShuffle"
+        @play-episode="playback.playEpisode" @play-playlist-item="playback.playPlaylistItem"
+        @move-playlist-item="playback.movePlaylistItem" @remove-playlist-item="playback.removePlaylistItem"
+        @play-history-movie="playback.playHistoryMovie" @switch-local="playback.switchOnlineToLocal"
+        @promote-pane="(id, ep) => playback.promotePane(id, ep)"
+      />
+      <MovieDetailPage
+        :movie="activeMovie" :active-ep-idx="activeEpIdx" :inline-playing="isPlaying"
+        v-model:auto-play-next="playback.autoPlayNext.value" :poster-bump="catalog.posterBump.value"
+        :scraping-id="catalog.scrapingId.value" :organizing-id="catalog.organizingId.value"
+        :active-actor="catalog.activeActor.value" :actor-movies="catalog.actorMovies.value"
+        :actor-movies-loading="catalog.actorMoviesLoading.value" :hide-jav="hideJav"
+        @back="handleCloseMovie" @play-episode="playback.playEpisode" @play-whole-movie="playback.playWholeMovie"
+        @add-to-queue="playback.addMovieToQueue" @auto-scrape="scrape.handleAutoScrape"
+        @manual-match="scrape.openManualMatch" @replace-movie="downloads.openReplaceModal"
+        @organize-jav="scrape.handleOrganizeJav" @set-category="scrape.handleSetMovieCategory"
+        @set-marks="scrape.handleSetMarks" @clear-scrape="scrape.handleClearScrape"
+        @clean-filenames="scrape.handleCleanFilenames" @delete-movie="scrape.handleDeleteMovie"
+        @show-actor="playback.openActorPage($event, activeMovie)"
+        @clear-actor="catalog.activeActor.value = ''; catalog.actorMovies.value = []"
+        @open-actor-movie="playback.openMovie($event, false)"
+        @play-actor-movie="(m, list) => playback.playFromList(m, list)"
+        @remove-episode="(m, p, idx, del) => playback.handleRemoveEpisode(m, p, idx, del, scrape.applyUpdatedMovieToLists)"
+        @open-merge="scrape.openMergeModal" @unmerge-movie="scrape.handleUnmergeMovie"
+        @switch-local="playback.switchOnlineToLocal"
+      />
+    </div>
 
     <MovieLibraryModal
       :visible="catalog.showLibModal.value"

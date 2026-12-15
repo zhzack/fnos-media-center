@@ -14,7 +14,7 @@ import {
 import { useSplitDrop } from '../../domains/cinema/composables/useSplitDrop';
 import { useWallPicker } from '../../domains/cinema/composables/useWallPicker';
 
-const props = defineProps<{ mainAspect?: number }>();
+const props = defineProps<{ mainAspect?: number; stageFullscreen?: boolean }>();
 const emit = defineEmits<{
   (e: 'update:mainKeyboard', value: boolean): void;
   (e: 'close-main', slotId: string): void;
@@ -63,7 +63,6 @@ const rects = computed(() =>
     ? layout.value.rects.map((r) => (r.slotId === soloId.value ? { ...r, x: 0, y: 0, w: 1, h: 1 } : r))
     : layout.value.rects
 );
-const fsActive = ref(false);
 /** A pane may never be squeezed below this, otherwise its controls are unusable. */
 const MIN_PANE_PX = 110;
 
@@ -219,20 +218,6 @@ function activate(id: string) {
   activeId.value = id;
 }
 
-/** Whole-wall fullscreen. Every pane's own fullscreen button and F key target
- *  this same element, so the bar of any pane means the same thing. */
-async function toggleStageFullscreen() {
-  if (document.fullscreenElement) {
-    await document.exitFullscreen().catch(() => {});
-    return;
-  }
-  await rootRef.value?.requestFullscreen?.().catch(() => {});
-}
-
-function onFsChange() {
-  fsActive.value = document.fullscreenElement === rootRef.value;
-}
-
 // The main player listens on `window` in the capture phase, so it has to be
 // told when a side pane owns the keyboard, otherwise every keypress would
 // pause / seek the main film as well.
@@ -262,13 +247,11 @@ onMounted(() => {
   });
   observer.observe(el);
   window.addEventListener('keydown', onHotkey, true);
-  document.addEventListener('fullscreenchange', onFsChange);
 });
 
 onBeforeUnmount(() => {
   observer?.disconnect();
   window.removeEventListener('keydown', onHotkey, true);
-  document.removeEventListener('fullscreenchange', onFsChange);
   window.removeEventListener('pointermove', onBarMove);
   window.removeEventListener('pointerup', onBarUp);
 });
@@ -347,15 +330,13 @@ function onPresetChange(ev: Event) {
       @dblclick="autoFill"
     ></div>
 
-    <div class="psh-tools">
+    <div v-if="isSplit" class="psh-tools">
       <span class="psh-count">{{ tileCount + 1 }} 格</span>
       <span
-        v-if="isSplit"
         class="psh-audio"
         title="每一格的声音互不影响，可同时出声；点格内音量按钮即可静音某格"
       >{{ audibleIds.length ? `🔊 ${audibleIds.length}` : '🔇' }}</span>
       <button
-        v-if="isSplit"
         type="button"
         class="psh-all"
         :title="(allPaused ? '让所有画面继续播放' : '暂停所有画面') + '（Shift+Space）'"
@@ -366,9 +347,11 @@ function onPresetChange(ev: Event) {
       </select>
       <button type="button" title="按画面宽高比重排，尽量少留黑边" @click="autoFill">⛶ 填充</button>
       <button type="button" title="再开一格" @click="openPicker">+ 分屏</button>
-      <button v-if="isSplit" type="button" title="回到单画面" @click="clearSlots">退出分屏</button>
+      <button type="button" title="回到单画面" @click="clearSlots">退出分屏</button>
       <button v-if="soloId" type="button" class="psh-solo" title="还原分屏布局（Esc）" @click="clearSolo">▣ 还原</button>
-      <button type="button" title="整墙全屏 / 退出全屏（F）" @click="toggleStageFullscreen">{{ fsActive ? '⤢ 退出全屏' : '⛶ 全屏' }}</button>
+    </div>
+    <div v-else-if="!stageFullscreen" class="psh-tools psh-tools-compact">
+      <button type="button" title="添加分屏窗口同屏播放" @click="openPicker">+ 分屏</button>
     </div>
 
     <p v-if="notice" class="psh-notice">{{ notice }}</p>
@@ -471,11 +454,13 @@ function onPresetChange(ev: Event) {
   opacity: 1;
   background: var(--domain-cinema, #7c5cff);
 }
-.psh-tools { position: absolute; top: 8px; right: 8px; max-width: calc(100% - 16px); overflow-x: auto; z-index: 12; display: flex; align-items: center; gap: 4px; padding: 3px 5px; font-size: 11px; color: #dbe3ee; background: rgba(8, 12, 20, 0.72); border: 1px solid rgba(148, 163, 184, 0.22); border-radius: 7px; opacity: 0.35; transition: opacity 0.18s; }
+.psh-tools { position: absolute; top: 8px; right: 8px; max-width: calc(100% - 16px); overflow-x: auto; z-index: 12; display: flex; align-items: center; gap: 4px; padding: 3px 5px; font-size: 11px; color: #dbe3ee; background: rgba(8, 12, 20, 0.72); border: 1px solid rgba(148, 163, 184, 0.22); border-radius: 7px; opacity: 0; pointer-events: none; transition: opacity 0.18s; }
 .psh-root:hover .psh-tools,
 .psh-tools:focus-within {
   opacity: 1;
+  pointer-events: auto;
 }
+.psh-tools-compact { padding: 2px 3px; background: rgba(8, 12, 20, 0.56); }
 .psh-tools button {
   padding: 2px 7px;
   font-size: 11px;

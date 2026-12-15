@@ -37,44 +37,48 @@ export interface WallSlot {
  *  last extra pane simply returns the player to full width. */
 export const MAIN_SLOT_ID = 'main';
 
-const STORAGE_KEY = 'spatial_album_player_split_v2';
+const PRESET_STORAGE_KEY = 'spatial_album_player_split_preset_v1';
+const LEGACY_STORAGE_KEY = 'spatial_album_player_split_v2';
+const VALID_PRESETS: LayoutPreset[] = ['auto', 'grid', 'leftBig', 'topBig', 'rows', 'columns'];
 
-interface StoredState {
-  slots: WallSlot[];
-  tree: LayoutNode;
-  preset: LayoutPreset;
-  manual: boolean;
-}
-
-function readStored(): StoredState | null {
+function getStorage(): Storage | null {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as StoredState;
-    if (!parsed || !Array.isArray(parsed.slots) || !parsed.tree) return null;
-    const slots = parsed.slots
-      .filter((s) => s && typeof s.movieId === 'number' && s.movieId > 0)
-      .map((s) => ({ ...s, episodes: Array.isArray(s.episodes) ? s.episodes : [] }));
-    return {
-      slots,
-      tree: parsed.tree,
-      preset: (parsed.preset as LayoutPreset) || 'auto',
-      manual: Boolean(parsed.manual),
-    };
+    return typeof globalThis !== 'undefined' && 'localStorage' in globalThis ? globalThis.localStorage : null;
   } catch {
     return null;
   }
 }
 
-const stored = readStored();
+function readStoredPreset(): LayoutPreset {
+  const store = getStorage();
+  if (!store) return 'auto';
+  try {
+    const saved = store.getItem(PRESET_STORAGE_KEY) as LayoutPreset | null;
+    if (saved && VALID_PRESETS.includes(saved)) return saved;
+    // One-time migration: preserve layout preset preference, drop stale split slots
+    const legacyRaw = store.getItem(LEGACY_STORAGE_KEY);
+    if (legacyRaw) {
+      store.removeItem(LEGACY_STORAGE_KEY);
+      const parsed = JSON.parse(legacyRaw) as { preset?: LayoutPreset };
+      if (parsed?.preset && VALID_PRESETS.includes(parsed.preset)) {
+        store.setItem(PRESET_STORAGE_KEY, parsed.preset);
+        return parsed.preset;
+      }
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+  return 'auto';
+}
 
-// Module-level so collapsing the player and coming back keeps the same panes.
-const slots = ref<WallSlot[]>(stored?.slots ?? []);
-const tree = ref<LayoutNode>(stored?.tree ?? { kind: 'leaf', slotId: MAIN_SLOT_ID });
-const preset = ref<LayoutPreset>(stored?.preset ?? 'auto');
+// Split panes are session-scoped (memory only): exiting playback or reloading
+// must never resurrect old split windows when opening a new movie.
+const slots = ref<WallSlot[]>([]);
+const tree = ref<LayoutNode>({ kind: 'leaf', slotId: MAIN_SLOT_ID });
+const preset = ref<LayoutPreset>(readStoredPreset());
 /** True once the user resized a divider or picked a preset by hand: from then on
  *  adding a pane splits the focused one instead of re-flowing the whole wall. */
-const manual = ref(stored?.manual ?? false);
+const manual = ref(false);
 const activeId = ref<string>(MAIN_SLOT_ID);
 /** One pane temporarily filling the whole area. Memory only: a reload must not
  *  leave three panes hidden because of a gesture the user has forgotten. */
@@ -85,10 +89,11 @@ const aspects = ref<Record<string, number>>({ [MAIN_SLOT_ID]: 16 / 9 });
 /** Aspect of the whole playback area, measured by the host. */
 const boxAspect = ref(16 / 9);
 
-function persist() {
+function persistPreset() {
+  const store = getStorage();
+  if (!store) return;
   try {
-    const state: StoredState = { slots: slots.value, tree: tree.value, preset: preset.value, manual: manual.value };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    store.setItem(PRESET_STORAGE_KEY, preset.value);
   } catch {
     /* storage disabled: the split still works for this session */
   }
@@ -157,7 +162,6 @@ function addSlot(movie: MovieItem, epIdx = 0): WallSlot | null {
   }
   activeId.value = slot.id;
   notice.value = '';
-  persist();
   return slot;
 }
 
@@ -178,7 +182,6 @@ function replaceSlot(id: string, movie: MovieItem, epIdx = 0): WallSlot | null {
   activeId.value = id;
   notice.value = '';
   if (!manual.value) tree.value = layoutFor(preset.value, allIds(), aspects.value, boxAspect.value);
-  persist();
   return next;
 }
 
@@ -195,7 +198,6 @@ function removeSlot(id: string) {
     soloId.value = '';
   }
   if (activeId.value === id) activeId.value = MAIN_SLOT_ID;
-  persist();
 }
 
 function clearSlots() {
@@ -204,7 +206,19 @@ function clearSlots() {
   tree.value = { kind: 'leaf', slotId: MAIN_SLOT_ID };
   activeId.value = MAIN_SLOT_ID;
   manual.value = false;
-  persist();
+  notice.value = '';
+}
+
+/** Exit playback / leave movie session: always drop extra split panes so the
+ *  next movie opens cleanly in single-screen mode. */
+export function resetSessionSplit() {
+  clearSlots();
+}
+
+/** Single-screen playback double-clicks into fullscreen; split-screen playback
+ *  double-clicks to solo/restore the clicked pane. */
+export function resolveDblclickMode(split: boolean): 'fullscreen' | 'solo' {
+  return split ? 'solo' : 'fullscreen';
 }
 
 function setEpisode(id: string, epIdx: number, ep?: { name?: string; path?: string }) {
@@ -213,7 +227,6 @@ function setEpisode(id: string, epIdx: number, ep?: { name?: string; path?: stri
   slot.epIdx = epIdx;
   slot.epName = ep?.name ? String(ep.name) : '';
   slot.videoPath = ep?.path ? String(ep.path) : slot.videoPath;
-  persist();
 }
 
 function activate(id: string) {
@@ -237,7 +250,6 @@ export function clearSolo() {
 function setSplitRatio(key: string, ratio: number) {
   tree.value = setBarRatio(tree.value, key, ratio);
   manual.value = true;
-  persist();
 }
 
 /** Swap the payload of two panes, keeping the layout shape (drag a pane onto
@@ -247,14 +259,13 @@ function setSplitRatio(key: string, ratio: number) {
 function moveSlot(fromId: string, toId: string) {
   tree.value = swapLeaves(tree.value, fromId, toId);
   manual.value = true;
-  persist();
 }
 
 function applyPreset(next: LayoutPreset) {
   preset.value = next;
   manual.value = next !== 'auto';
   tree.value = layoutFor(next, allIds(), aspects.value, boxAspect.value);
-  persist();
+  persistPreset();
 }
 
 /** Re-run the letterbox scorer, e.g. after the window changed shape. */
@@ -262,7 +273,7 @@ function autoFill() {
   preset.value = 'auto';
   manual.value = false;
   tree.value = layoutFor('auto', allIds(), aspects.value, boxAspect.value);
-  persist();
+  persistPreset();
 }
 
 export function setAspect(slotId: string, aspect: number) {
@@ -350,6 +361,8 @@ export function useVideoWall() {
     replaceSlot,
     removeSlot,
     clearSlots,
+    resetSessionSplit,
+    resolveDblclickMode,
     setEpisode,
     moveSlot,
     activate,

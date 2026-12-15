@@ -22,7 +22,13 @@ const taskDrawerRef = ref<InstanceType<typeof TaskCenterDrawer> | null>(null);
 const activeTab = computed(() => (typeof route.name === 'string' ? route.name : 'photos'));
 
 function navigateTab(tab: string) {
-  if (tab === activeTab.value) return;
+  if (tab === activeTab.value) {
+    shell.requestTabReset(tab);
+    if (Object.keys(route.query).length > 0) {
+      router.replace({ name: tab, query: {} });
+    }
+    return;
+  }
   router.push({ name: tab });
 }
 

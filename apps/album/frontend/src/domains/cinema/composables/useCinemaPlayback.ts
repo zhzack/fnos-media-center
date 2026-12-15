@@ -2,12 +2,85 @@ import { computed, nextTick, ref, watch, type Ref } from 'vue';
 import { movieApi } from '@/api/movieApi';
 import type MoviePlayerPage from '@/components/movies/MoviePlayerPage.vue';
 import type PhotoQueuePlayerModal from '@/domains/cinema/components/PhotoQueuePlayerModal.vue';
-import { categoryLabel, type PlayEntry } from '@/components/movies/movieUtils';
+import { buildContextQueueMovies, categoryLabel, type PlayEntry } from '@/components/movies/movieUtils';
 import { formatDuration } from '@/composables/useFormat';
 import { useOnlineCinema } from './useOnlineCinema';
 import { matchLocalEpisodeIndex } from './useOnlineDownloadBridge';
 import { prewarmHlsForMovie } from './useHlsPrewarm';
+import { resetSessionSplit } from './useVideoWall';
 import type { MovieItem, PlaylistItem } from '@/types';
+
+export function buildPlayEntryKey(mediaKind: 'movie' | 'photo', mediaId: number, episodeIndex: number): string {
+  return mediaKind === 'photo' ? `photo:${mediaId}` : `movie:${mediaId}:${episodeIndex}`;
+}
+
+/**
+ * Merge the active movie's episodes with the current playlist while preserving
+ * the active movie's position inside the playlist (so Next/Prev traverse
+ * actor/filtered lists in natural order instead of jumping back to index 0).
+ */
+export function buildMergedPlayEntries(
+  activeMovie: MovieItem | null,
+  playlist: PlaylistItem[],
+  lookupMovie?: (movieId: number) => MovieItem | undefined,
+): PlayEntry[] {
+  const list: PlayEntry[] = [];
+  const seen = new Set<string>();
+  const m = activeMovie;
+
+  const pushActiveEpisodes = () => {
+    if (!m || !(m.videos || []).length) return;
+    m.videos.forEach((v, idx) => {
+      const key = buildPlayEntryKey('movie', m.movie_id, idx);
+      if (seen.has(key)) return;
+      seen.add(key);
+      list.push({
+        key,
+        mediaKind: 'movie',
+        mediaId: m.movie_id,
+        episodeIndex: idx,
+        title: m.episode_count > 1 ? `${m.title} · ${v.name}` : m.title,
+        movieTitle: m.title,
+        subtitle: `${categoryLabel(m.category)} · 当前作品`,
+        thumbUrl: m.poster_url,
+        videoPath: v.path,
+        group: 'episode',
+        movie: m,
+      });
+    });
+  };
+
+  const activeInPlaylist = Boolean(
+    m && m.movie_id > 0 && playlist.some((item) => item.media_kind === 'movie' && item.media_id === m.movie_id),
+  );
+  if (!activeInPlaylist) pushActiveEpisodes();
+
+  let activeInserted = !activeInPlaylist;
+  for (const item of playlist) {
+    if (!activeInserted && m && item.media_kind === 'movie' && item.media_id === m.movie_id) {
+      pushActiveEpisodes();
+      activeInserted = true;
+    }
+    const key = buildPlayEntryKey(item.media_kind, item.media_id, item.episode_index || 0);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    list.push({
+      key,
+      mediaKind: item.media_kind,
+      mediaId: item.media_id,
+      episodeIndex: item.episode_index || 0,
+      title: item.title,
+      movieTitle: item.title.split(' · ')[0],
+      subtitle: item.subtitle,
+      thumbUrl: item.thumb_url,
+      videoPath: item.video_path,
+      group: 'queue',
+      item,
+      movie: lookupMovie ? lookupMovie(item.media_id) : undefined,
+    });
+  }
+  return list;
+}
 
 const HIDDEN_HISTORY_KEY = 'spatial_album_hidden_history';
 const HISTORY_CATEGORY_KEY = 'spatial_album_history_category';
@@ -113,10 +186,10 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
   });
 
   function entryKey(mediaKind: 'movie' | 'photo', mediaId: number, episodeIndex: number): string {
-    return mediaKind === 'photo' ? `photo:${mediaId}` : `movie:${mediaId}:${episodeIndex}`;
+    return buildPlayEntryKey(mediaKind, mediaId, episodeIndex);
   }
   function playlistEntryKey(item: PlaylistItem): string {
-    return entryKey(item.media_kind, item.media_id, item.episode_index || 0);
+    return buildPlayEntryKey(item.media_kind, item.media_id, item.episode_index || 0);
   }
   function entryFromPlaylistItem(item: PlaylistItem): PlayEntry {
     return {
@@ -141,37 +214,13 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
     return '';
   });
 
-  const currentEntries = computed<PlayEntry[]>(() => {
-    const list: PlayEntry[] = [];
-    const seen = new Set<string>();
-    const m = deps.activeMovie.value;
-    if (m && (m.videos || []).length) {
-      m.videos.forEach((v, idx) => {
-        const key = entryKey('movie', m.movie_id, idx);
-        seen.add(key);
-        list.push({
-          key,
-          mediaKind: 'movie',
-          mediaId: m.movie_id,
-          episodeIndex: idx,
-          title: m.episode_count > 1 ? `${m.title} · ${v.name}` : m.title,
-          movieTitle: m.title,
-          subtitle: `${categoryLabel(m.category)} · 当前作品`,
-          thumbUrl: m.poster_url,
-          videoPath: v.path,
-          group: 'episode',
-          movie: m,
-        });
-      });
-    }
-    for (const item of playlist.value) {
-      const key = playlistEntryKey(item);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      list.push(entryFromPlaylistItem(item));
-    }
-    return list;
-  });
+  const currentEntries = computed<PlayEntry[]>(() =>
+    buildMergedPlayEntries(
+      deps.activeMovie.value,
+      playlist.value,
+      (id) => deps.movies.value.find((m) => m.movie_id === id),
+    ),
+  );
 
   const currentIndex = computed(() => currentEntries.value.findIndex((e) => e.key === currentKey.value));
   const queuePositionLabel = computed(() =>
@@ -470,6 +519,7 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
     deps.actorReturnMovie.value = fromMovie;
     if (deps.activeMovie.value) {
       stopProgressTicker();
+      resetSessionSplit();
       deps.activeMovie.value = null;
       deps.isPlaying.value = false;
     }
@@ -488,6 +538,7 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
   async function closeMovie() {
     stopProgressTicker();
     await persistProgress();
+    resetSessionSplit();
     deps.activeMovie.value = null;
     deps.isPlaying.value = false;
     await deps.loadMovies(true);
@@ -499,9 +550,29 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
   async function showMovieDetails() {
     stopProgressTicker();
     await persistProgress();
+    resetSessionSplit();
     deps.isPlaying.value = false;
     void deps.loadHistory();
     void nextTick(() => window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior }));
+  }
+
+  async function resetToWallHome() {
+    stopProgressTicker();
+    if (deps.activeMovie.value && deps.isPlaying.value) {
+      await persistProgress();
+    }
+    resetSessionSplit();
+    activeQueuePhoto.value = null;
+    deps.activeMovie.value = null;
+    deps.isPlaying.value = false;
+    deps.activeActor.value = '';
+    deps.actorMovies.value = [];
+    deps.activeActorPage.value = '';
+    deps.actorReturnMovie.value = null;
+    deps.activeSubPage.value = '';
+    syncMoviesHash();
+    await nextTick();
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   }
 
   function openSubPage(page: 'discover' | 'watchlist') {
@@ -509,6 +580,7 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
     deps.actorReturnMovie.value = null;
     if (deps.activeMovie.value) {
       stopProgressTicker();
+      resetSessionSplit();
       deps.activeMovie.value = null;
       deps.isPlaying.value = false;
     }
@@ -664,11 +736,65 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
     }
   }
 
+  let contextQueueSyncSeq = 0;
+
+  /**
+   * Immediately start playing `targetMovie` (inline player + full detail below)
+   * while populating the playlist with the current filtered/actor/group list.
+   */
+  function playFromList(targetMovie: MovieItem, contextList: MovieItem[], explicitEpIdx?: number) {
+    const queued = buildContextQueueMovies(targetMovie, contextList || [], 60);
+    if (queued.length > 1) {
+      const optimistic: PlaylistItem[] = queued.map((m, idx) => {
+        const ep = m.movie_id === targetMovie.movie_id && explicitEpIdx !== undefined ? explicitEpIdx : 0;
+        const v = m.videos?.[ep];
+        return {
+          item_id: `ctx-${m.movie_id}-${ep}-${idx}`,
+          media_kind: 'movie',
+          media_id: m.movie_id,
+          episode_index: ep,
+          title: m.episode_count > 1 && v ? `${m.title} · ${v.name}` : m.title,
+          subtitle: categoryLabel(m.category),
+          video_path: v?.path || '',
+          thumb_url: m.poster_url || '',
+          created_at: new Date().toISOString(),
+        };
+      });
+      playlist.value = optimistic;
+      const seq = ++contextQueueSyncSeq;
+      void (async () => {
+        try {
+          await movieApi.clearPlaylist();
+          let items: PlaylistItem[] = [];
+          for (const entry of optimistic) {
+            if (seq !== contextQueueSyncSeq) return;
+            const res = await movieApi.addToPlaylist({
+              media_kind: entry.media_kind,
+              media_id: entry.media_id,
+              episode_index: entry.episode_index,
+              title: entry.title,
+              subtitle: entry.subtitle,
+              video_path: entry.video_path,
+              thumb_url: entry.thumb_url,
+            });
+            items = (res.items || items) as PlaylistItem[];
+          }
+          if (seq === contextQueueSyncSeq && items.length) {
+            playlist.value = items;
+          }
+        } catch {
+          /* keep optimistic in-memory queue usable even if server sync fails */
+        }
+      })();
+      deps.showToast(`已载入当前列表 ${queued.length} 部影片到播放列表`, 'ok', 2200);
+    }
+    deps.activeActorPage.value = '';
+    openMovie(targetMovie, true, explicitEpIdx);
+  }
+
   async function playGroupMovies(list: MovieItem[]) {
     if (!list.length) return;
-    await enqueueMovies(list, false, true);
-    deps.showToast(`已载入本组 ${playlist.value.length} 部影片到待播`, 'ok');
-    if (playlist.value.length) await playPlaylistItem(playlist.value[0]);
+    playFromList(list[0], list, 0);
   }
 
   async function movePlaylistItem(index: number, delta: number) {
@@ -760,6 +886,7 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
           else if (!playFlag && deps.isPlaying.value) {
             stopProgressTicker();
             void persistProgress();
+            resetSessionSplit();
             deps.isPlaying.value = false;
           } else if (playFlag && deps.isPlaying.value && epNum !== undefined && epNum !== deps.activeEpIdx.value) {
             playEpisode(epNum);
@@ -782,6 +909,7 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
         if (deps.activeMovie.value) {
           stopProgressTicker();
           void persistProgress();
+          resetSessionSplit();
           deps.activeMovie.value = null;
           deps.isPlaying.value = false;
         }
@@ -791,6 +919,7 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
         if (deps.activeMovie.value) {
           stopProgressTicker();
           void persistProgress();
+          resetSessionSplit();
           deps.activeMovie.value = null;
           deps.isPlaying.value = false;
         }
@@ -800,6 +929,7 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
         if (deps.activeMovie.value) {
           stopProgressTicker();
           void persistProgress();
+          resetSessionSplit();
           deps.activeMovie.value = null;
           deps.isPlaying.value = false;
           void nextTick(() => window.scrollTo({ top: deps.browseScrollY.value, behavior: 'instant' as ScrollBehavior }));
@@ -859,10 +989,10 @@ export function useCinemaPlayback(deps: PlaybackDeps) {
     photoPlayerRef, visibleHistory, hiddenHistoryMovies, historyCategories,
     currentKey, currentEntries, queuePositionLabel, repeatLabel,
     stopProgressTicker, loadPlaylist, openMovie, playEpisode, openMovieById, promotePane, switchOnlineToLocal,
-    showActorMovies, openActorPage, backFromActorPage, closeMovie,
+    showActorMovies, openActorPage, backFromActorPage, closeMovie, resetToWallHome,
     showMovieDetails, openSubPage, onPlayerTimeUpdate, onPlayerPause,
     onPlayerEnded, playNext, playPrev, addMovieToQueue, enqueueMovies,
-    playGroupMovies, movePlaylistItem, removePlaylistItem, handleClearPlaylist,
+    playFromList, playGroupMovies, movePlaylistItem, removePlaylistItem, handleClearPlaylist,
     playPlaylistItem, handleRemoveEpisode, onMoviesRouteChange,
     restoreRouteFromHash, markRouteSyncReady,
     togglePlayerPlaylist: () => {
