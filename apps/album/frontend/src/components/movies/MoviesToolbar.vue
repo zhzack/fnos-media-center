@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { MovieLibrary } from '../../types';
-import { categoryLabel, categoryTabs } from './movieUtils';
+import { categoryLabel, categoryTabs, type CoverOrientation } from './movieUtils';
 
 const props = defineProps<{
   category: string;
   groupBy: string;
   cardDensity?: 'compact' | 'normal' | 'large' | 'list';
+  coverOrientation?: CoverOrientation;
   scrapeStatus: string;
   watchState: string;
   sortBy: string;
@@ -38,6 +39,7 @@ const emit = defineEmits<{
   (e: 'update:category', val: string): void;
   (e: 'update:groupBy', val: string): void;
   (e: 'update:cardDensity', val: 'compact' | 'normal' | 'large' | 'list'): void;
+  (e: 'update:coverOrientation', val: CoverOrientation): void;
   (e: 'update:scrapeStatus', val: string): void;
   (e: 'update:watchState', val: string): void;
   (e: 'update:sortBy', val: string): void;
@@ -247,6 +249,10 @@ const currentHeading = computed(() => {
           <option value="large">🖼️ 布局：大图影院</option>
           <option value="list">☰ 布局：详细列表</option>
         </select>
+
+        <button class="btn-sm" :class="{ active: coverOrientation === 'landscape' }" title="一键切换影视墙封面方向：竖屏海报 / 横屏宽图" @click="emit('update:coverOrientation', coverOrientation === 'landscape' ? 'poster' : 'landscape')">
+          {{ coverOrientation === 'landscape' ? '▭ 横屏封面' : '▯ 竖屏封面' }}
+        </button>
       </div>
 
       <div class="mw-primary-right">

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { DownloadRaceItem, MovieDownloadItem, MovieItem, MovieLibrary } from '../../types';
-import { buildMovieSections, categoryLabel, withPosterBust, type MovieSection } from './movieUtils';
+import { buildMovieSections, cardCoverUrl, categoryLabel, type CoverOrientation, type MovieSection } from './movieUtils';
 import { addMovieToWall } from '../../domains/cinema/composables/useVideoWall';
 
 const props = defineProps<{
@@ -11,6 +11,7 @@ const props = defineProps<{
   libraries?: MovieLibrary[];
   groupBy?: string;
   cardDensity?: 'compact' | 'normal' | 'large' | 'list';
+  coverOrientation?: CoverOrientation;
   loading: boolean;
   scrapingId: number | null;
   organizingId: number | null;
@@ -256,7 +257,7 @@ function cardSubtitle(m: MovieItem): string {
       <div
         v-if="!collapsedGroups.has(sec.key)"
         class="poster-grid"
-        :class="`density-${cardDensity || 'normal'}`"
+        :class="[`density-${cardDensity || 'normal'}`, `orient-${coverOrientation || 'poster'}`]"
       >
         <!-- 手机安装 App 风格的「正在下载入库」进度卡片 -->
         <template v-if="secIdx === 0 && downloads && downloads.length">
@@ -334,7 +335,7 @@ function cardSubtitle(m: MovieItem): string {
               :title="`查看「${m.title}」详情（中键/Ctrl 可新标签页打开）`"
               @click="onDetailLinkClick($event, m)"
             >
-              <img :src="withPosterBust(m.poster_url, m.movie_id, posterBump)" loading="lazy" />
+              <img :src="cardCoverUrl(m, coverOrientation, posterBump)" loading="lazy" />
             </a>
 
             <!-- 中央悬浮快捷播放按钮（直接播放，支持中键/Ctrl新标签页播放） -->
@@ -594,6 +595,32 @@ function cardSubtitle(m: MovieItem): string {
 .poster-grid.density-list .poster-play-fab {
   width: 34px;
   height: 34px;
+}
+
+/* 横屏宽图封面模式（兼容 TMDB 16:9 剧照与 JAV 3:2 全幅封套） */
+.poster-grid.orient-landscape {
+  grid-template-columns: repeat(auto-fill, minmax(256px, 1fr));
+}
+
+.poster-grid.orient-landscape .poster-wrap {
+  aspect-ratio: 3 / 2;
+}
+
+.poster-grid.orient-landscape .poster-wrap img {
+  object-position: center 20%;
+}
+
+.poster-grid.orient-landscape.density-compact {
+  grid-template-columns: repeat(auto-fill, minmax(204px, 1fr)) !important;
+}
+
+.poster-grid.orient-landscape.density-large {
+  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)) !important;
+}
+
+.poster-grid.orient-landscape.density-list .poster-wrap {
+  width: 144px;
+  aspect-ratio: 3 / 2;
 }
 
 .poster-footer-link {

@@ -15,6 +15,8 @@ export type PlayEntry = {
   movie?: MovieItem;
 };
 
+export type CoverOrientation = 'poster' | 'landscape';
+
 export type MovieSection = {
   key: string;
   title: string;
@@ -41,6 +43,16 @@ export function withPosterBust(url: string, movieId: number, posterBump: Record<
   const b = posterBump[movieId];
   if (!b || !url) return url;
   return `${url}${url.includes('?') ? '&' : '?'}v=${b}`;
+}
+
+/** Pick portrait poster or landscape fanart/jacket URL according to wall orientation setting. */
+export function cardCoverUrl(
+  m: Pick<MovieItem, 'movie_id' | 'poster_url' | 'fanart_url'>,
+  orientation: CoverOrientation | undefined,
+  posterBump: Record<number, number>,
+): string {
+  const raw = orientation === 'landscape' ? (m.fanart_url || m.poster_url) : (m.poster_url || m.fanart_url);
+  return withPosterBust(raw, m.movie_id, posterBump);
 }
 
 const JAV_IGNORE_PREFIXES = new Set([

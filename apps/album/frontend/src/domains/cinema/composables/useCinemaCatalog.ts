@@ -49,6 +49,11 @@ export function useCinemaCatalog(deps: CatalogDeps) {
       return v === 'compact' || v === 'large' || v === 'list' ? v : 'normal';
     } catch { return 'normal'; }
   })());
+  const coverOrientation = ref<'poster' | 'landscape'>((() => {
+    try {
+      return localStorage.getItem('spatial_album_movie_cover_orientation') === 'landscape' ? 'landscape' : 'poster';
+    } catch { return 'poster'; }
+  })());
 
   const scrapeStatus = ref('all');
   const watchState = ref('all');
@@ -80,6 +85,9 @@ export function useCinemaCatalog(deps: CatalogDeps) {
 
   watch(cardDensity, (val) => {
     try { localStorage.setItem('spatial_album_movie_density', val); } catch {}
+  });
+  watch(coverOrientation, (val) => {
+    try { localStorage.setItem('spatial_album_movie_cover_orientation', val); } catch {}
   });
 
   watch(groupBy, (val) => {
@@ -538,7 +546,7 @@ export function useCinemaCatalog(deps: CatalogDeps) {
     categoryCounts, totalAll, totalFiltered, likedCount, browseScrollY,
     activeActorPage, actorReturnMovie, activeSubPage, watchlist,
     collectionMissing, collectionMissingLoading, libraryId, category, groupBy,
-    cardDensity, scrapeStatus, watchState, sortBy, genre, year, decade,
+    cardDensity, coverOrientation, scrapeStatus, watchState, sortBy, genre, year, decade,
     resolution, dynamicRange, audioSpec, country, collection, query,
     onlyWatched, onlyLiked, offset, hasMore, loading, scanning, sentinelRef,
     posterBump, showLibModal, organizingId, scrapingId, activeActor,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MovieItem } from '@/types';
-import { buildMovieSections, extractJavPrefix } from '@/components/movies/movieUtils';
+import { buildMovieSections, cardCoverUrl, extractJavPrefix } from '@/components/movies/movieUtils';
 
 function makeMovie(overrides: Partial<MovieItem> = {}): MovieItem {
   return {
@@ -53,5 +53,14 @@ describe('movieUtils JAV prefix extraction & grouping', () => {
     const secs = buildMovieSections(items, 'jav_prefix', {});
     expect(secs.map((s) => s.key)).toEqual(['jp:ABF', 'jp:SONE', 'jp:__other__']);
     expect(secs[0].movies.map((m) => m.original_title)).toEqual(['ABF-18', 'ABF-199', 'ABF-208']);
+  });
+
+  it('picks portrait poster or landscape fanart URL with fallback and cache bust', () => {
+    const m = makeMovie({ movie_id: 7, poster_url: '/api/v1/movies/7/poster?v=1', fanart_url: '/api/v1/movies/7/fanart?v=1' });
+    expect(cardCoverUrl(m, 'poster', {})).toBe('/api/v1/movies/7/poster?v=1');
+    expect(cardCoverUrl(m, 'landscape', {})).toBe('/api/v1/movies/7/fanart?v=1');
+    expect(cardCoverUrl(m, 'landscape', { 7: 99 })).toBe('/api/v1/movies/7/fanart?v=1&v=99');
+    const noFanart = makeMovie({ movie_id: 8, poster_url: '/p.jpg', fanart_url: '' });
+    expect(cardCoverUrl(noFanart, 'landscape', {})).toBe('/p.jpg');
   });
 });

@@ -241,7 +241,7 @@ onUnmounted(lifecycle.unmount);
           <MoviesToolbar
             v-model:category="catalog.category.value"
             v-model:group-by="catalog.groupBy.value"
-            v-model:card-density="catalog.cardDensity.value"
+            v-model:card-density="catalog.cardDensity.value" v-model:cover-orientation="catalog.coverOrientation.value"
             v-model:scrape-status="catalog.scrapeStatus.value"
             v-model:watch-state="catalog.watchState.value"
             v-model:sort-by="catalog.sortBy.value"
@@ -314,7 +314,7 @@ onUnmounted(lifecycle.unmount);
             :races="visibleRaces"
             :libraries="catalog.libraries.value"
             :group-by="catalog.groupBy.value"
-            :card-density="catalog.cardDensity.value"
+            :card-density="catalog.cardDensity.value" :cover-orientation="catalog.coverOrientation.value"
             :loading="catalog.loading.value"
             :scraping-id="catalog.scrapingId.value"
             :organizing-id="catalog.organizingId.value"
