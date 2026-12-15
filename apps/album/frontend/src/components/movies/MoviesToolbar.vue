@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { MovieLibrary } from '../../types';
-import { categoryLabel, categoryTabs, type CoverOrientation } from './movieUtils';
+import { categoryTabs, type CoverOrientation } from './movieUtils';
 
 const props = defineProps<{
   category: string;
@@ -71,6 +71,7 @@ const emit = defineEmits<{
 
 const multiCatMode = ref(false);
 const filterPanelOpen = ref(false);
+const manageMenuOpen = ref(false);
 
 const resolutionOptions = [
   { key: '', label: '全部' },
@@ -175,29 +176,13 @@ function toggleMultiCatMode() {
     emit('filter-change');
   }
 }
-
-const currentHeading = computed(() => {
-  if (props.onlyLiked) return '❤️ 喜欢 / 收藏';
-  if (props.onlyWatched) return '🕒 观看记录';
-  if (props.libraryId && props.libraryId !== 'all') {
-    const lib = visibleLibraries.value.find((l) => l.library_id === props.libraryId);
-    if (lib) return `🎞️ ${lib.label}`;
-  }
-  if (!selectedCats.value.length) return '🎬 全部影视';
-  return selectedCats.value.map((c) => categoryLabel(c)).join(' + ');
-});
 </script>
 
 <template>
-  <div class="mw-toolbar-shell">
-    <!-- Row 1: 标题 / 筛选开关 / 排序 / 布局 + 搜索与操作 -->
+  <div class="mw-toolbar-shell" @click="manageMenuOpen = false">
+    <!-- 单行紧凑观影控制栏：筛选/排序/分组/视图 + 搜索/待播/库管理菜单 -->
     <div class="mw-bar-primary">
       <div class="mw-left-cluster">
-        <div v-if="sidebarActive" class="mw-view-heading">
-          <h2>{{ currentHeading }}</h2>
-          <span v-if="totalCount !== undefined" class="mw-view-count">共 {{ totalCount }} 项</span>
-        </div>
-
         <button
           class="btn-sm mw-filter-trigger"
           :class="{ active: filterPanelOpen || activeFilterCount > 0 }"
@@ -208,13 +193,17 @@ const currentHeading = computed(() => {
           <span>{{ filterPanelOpen ? '▴' : '▾' }}</span>
         </button>
 
+        <button v-if="activeFilterCount > 0" class="btn-sm" title="清空当前全部筛选条件" @click="emit('reset-filters')">
+          ↺ 重置
+        </button>
+
         <select
           :value="sortBy"
           class="mw-slim-select"
           title="排序方式"
           @change="emit('update:sortBy', ($event.target as HTMLSelectElement).value); emit('filter-change')"
         >
-          <option value="recent">🕒 添加/更新</option>
+          <option value="recent">🕒 最近更新</option>
           <option value="user_rating">⭐ 我的评分</option>
           <option value="rating">🏆 站点评分</option>
           <option value="year">📅 发行年份</option>
@@ -224,35 +213,37 @@ const currentHeading = computed(() => {
         <select
           :value="groupBy"
           class="mw-slim-select"
-          title="分组与布局"
+          title="分组方式"
           @change="emit('update:groupBy', ($event.target as HTMLSelectElement).value)"
         >
           <option value="none">📑 平铺展示</option>
-          <option value="collection">📚 按系列合集分组</option>
-          <option value="actor">👤 按演员分组</option>
-          <option v-if="!hideJav" value="jav_prefix">🏷️ 按番号前缀分组</option>
-          <option value="category">🎬 按类别分组</option>
-          <option value="genre">🎭 按类型分组</option>
+          <option value="collection">📚 系列合集</option>
+          <option value="actor">👤 按演员</option>
+          <option v-if="!hideJav" value="jav_prefix">🏷️ 番号前缀</option>
+          <option value="category">🎬 按类别</option>
+          <option value="genre">🎭 按类型</option>
           <option value="category_genre">🧩 类别 × 类型</option>
-          <option value="year">📅 按年份分组</option>
-          <option value="library">🗂️ 按影视库分组</option>
+          <option value="year">📅 按年份</option>
+          <option value="library">🗂️ 按媒体库</option>
         </select>
 
         <select
           :value="cardDensity || 'normal'"
           class="mw-slim-select"
-          title="海报墙布局与卡片密度"
+          title="海报密度"
           @change="emit('update:cardDensity', ($event.target as HTMLSelectElement).value as any)"
         >
-          <option value="normal">▦ 布局：标准海报</option>
-          <option value="compact">⊞ 布局：紧凑小卡</option>
-          <option value="large">🖼️ 布局：大图影院</option>
-          <option value="list">☰ 布局：详细列表</option>
+          <option value="normal">▦ 标准</option>
+          <option value="compact">⊞ 紧凑</option>
+          <option value="large">🖼️ 大图</option>
+          <option value="list">☰ 列表</option>
         </select>
 
-        <button class="btn-sm" :class="{ active: coverOrientation === 'landscape' }" title="一键切换影视墙封面方向：竖屏海报 / 横屏宽图" @click="emit('update:coverOrientation', coverOrientation === 'landscape' ? 'poster' : 'landscape')">
-          {{ coverOrientation === 'landscape' ? '▭ 横屏封面' : '▯ 竖屏封面' }}
+        <button class="btn-sm" :class="{ active: coverOrientation === 'landscape' }" title="切换竖屏海报 / 横屏宽图" @click="emit('update:coverOrientation', coverOrientation === 'landscape' ? 'poster' : 'landscape')">
+          {{ coverOrientation === 'landscape' ? '▭ 横版' : '▯ 竖版' }}
         </button>
+
+        <span v-if="totalCount !== undefined" class="mw-view-count">{{ totalCount }} 部</span>
       </div>
 
       <div class="mw-primary-right">
@@ -260,20 +251,41 @@ const currentHeading = computed(() => {
           <input
             :value="query"
             type="text"
-            :placeholder="hideJav ? '搜片名 / 导演 / 演员...' : '搜片名 / 导演 / 演员 / 番号...'"
+            :placeholder="hideJav ? '过滤当前墙：片名 / 导演 / 演员...' : '过滤当前墙：片名 / 演员 / 番号...'"
             @input="emit('update:query', ($event.target as HTMLInputElement).value)"
             @keyup.enter="emit('search')"
           />
-          <button class="btn-sm" @click="emit('search')">🔍 搜索</button>
+          <button class="btn-sm" @click="emit('search')">🔍</button>
         </div>
 
-        <button class="btn-sm" title="查看完整待播清单" @click="emit('open-playlist')">
+        <button class="btn-sm" title="查看待播清单" @click="emit('open-playlist')">
           📺 待播 ({{ playlistCount }})
         </button>
 
-        <button class="primary btn-sm" :disabled="scanning" @click="emit('rescan')">
-          🔄 {{ scanning ? '扫描中...' : '扫描影视库' }}
-        </button>
+        <div class="mw-manage-wrap" @click.stop>
+          <button
+            class="btn-sm"
+            :class="{ active: manageMenuOpen || scanning }"
+            title="扫描、连播、批量刮削与目录运维"
+            @click="manageMenuOpen = !manageMenuOpen"
+          >
+            {{ scanning ? '⏳ 扫描中' : '⚙ 库管理 ▾' }}
+          </button>
+          <div v-if="manageMenuOpen" class="mw-manage-menu">
+            <div class="mw-manage-group-title">播放队列</div>
+            <button class="mw-manage-item" @click="manageMenuOpen = false; emit('play-visible')">▶ 连播当前列表</button>
+            <button class="mw-manage-item" @click="manageMenuOpen = false; emit('enqueue-visible')">➕ 全部加入待播</button>
+            <div class="mw-manage-divider"></div>
+            <div class="mw-manage-group-title">片库维护</div>
+            <button class="mw-manage-item" :disabled="scanning" @click="manageMenuOpen = false; emit('rescan')">🔄 扫描影视库</button>
+            <button class="mw-manage-item" @click="manageMenuOpen = false; emit('batch-scrape')">✨ 批量刮削未匹配</button>
+            <button class="mw-manage-item" @click="manageMenuOpen = false; emit('backfill-posters')">🖼️ 补齐缺失封面</button>
+            <button class="mw-manage-item" @click="manageMenuOpen = false; emit('backfill-metadata')">🌍 补全地区与系列</button>
+            <button v-if="!hideJav && (category === 'jav' || category === '')" class="mw-manage-item" @click="manageMenuOpen = false; emit('batch-organize-jav')">📦 批量整理 JAV</button>
+            <div class="mw-manage-divider"></div>
+            <button class="mw-manage-item" @click="manageMenuOpen = false; emit('open-libraries')">🗂️ 管理影视库目录 ({{ visibleLibraries.length }})</button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -505,30 +517,6 @@ const currentHeading = computed(() => {
         </button>
       </div>
     </div>
-
-    <!-- Row 2: 快捷工具栏（连播 / 批量刮削 / JAV 整理 / 目录管理） -->
-    <div class="mw-bar-secondary">
-      <div class="mw-tools-group">
-        <button class="btn-sm" title="清空待播清单并从当前筛选第一部连播" @click="emit('play-visible')">▶ 连播本页</button>
-        <button class="btn-sm" title="把当前筛选结果加入待播清单" @click="emit('enqueue-visible')">➕ 全部待播</button>
-        <button class="btn-sm" title="将未刮削作品加入后台队列批量刮削" @click="emit('batch-scrape')">✨ 批量刮削</button>
-        <button class="btn-sm" title="仅补齐缺少封面的影片海报（保留已有 NFO；开启本机浏览器刮削时直接走本机网络）" @click="emit('backfill-posters')">🖼️ 补齐缺封面</button>
-        <button class="btn-sm" title="为已刮削作品无损补全国家/地区与系列合集信息" @click="emit('backfill-metadata')">🌍 补全地区/系列</button>
-        <button
-          v-if="!hideJav && (category === 'jav' || category === '')"
-          class="btn-sm"
-          title="按番号整理 JAV 目录结构并生成双封面/NFO"
-          @click="emit('batch-organize-jav')"
-        >
-          📦 整理 JAV
-        </button>
-        <button class="btn-sm" @click="emit('open-libraries')">⚙️ 目录 ({{ visibleLibraries.length }})</button>
-      </div>
-      <div v-if="activeFilterCount > 0 && !filterPanelOpen" class="mw-active-summary">
-        <span>已启用 {{ activeFilterCount }} 项筛选</span>
-        <button class="btn-sm" @click="emit('reset-filters')">↺ 重置</button>
-      </div>
-    </div>
   </div>
 </template>
 
@@ -543,41 +531,35 @@ const currentHeading = computed(() => {
   border: 1px solid var(--border-subtle);
 }
 
-.mw-bar-primary,
-.mw-bar-secondary {
+.mw-bar-primary {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
 }
-
-.mw-bar-secondary {
-  padding-top: 8px;
-  border-top: 1px solid var(--border-subtle);
+.mw-manage-wrap { position: relative; }
+.mw-manage-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; min-width: 210px;
+  padding: 8px; border-radius: var(--radius-md); background: var(--bg-raised);
+  border: 1px solid var(--border-default); box-shadow: var(--shadow-2);
+  display: flex; flex-direction: column; gap: 3px;
 }
+.mw-manage-group-title { font-size: 11px; color: var(--fg-muted); padding: 4px 8px 2px; }
+.mw-manage-divider { height: 1px; background: var(--border-subtle); margin: 4px 0; }
+.mw-manage-item {
+  text-align: left; padding: 7px 10px; border-radius: var(--radius-sm); border: none;
+  background: transparent; color: var(--fg-default); font-size: 12.5px; cursor: pointer;
+}
+.mw-manage-item:hover:not(:disabled) { background: var(--bg-hover); color: var(--brand); }
+.mw-manage-item:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .mw-left-cluster,
-.mw-primary-right,
-.mw-tools-group {
+.mw-primary-right {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-}
-
-.mw-view-heading {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-right: 4px;
-}
-
-.mw-view-heading h2 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--fg-default);
 }
 
 .mw-view-count {
@@ -697,14 +679,6 @@ const currentHeading = computed(() => {
 
 .mw-f-collapse:hover {
   color: var(--fg-default);
-}
-
-.mw-active-summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--brand);
 }
 
 @media (max-width: 720px) {

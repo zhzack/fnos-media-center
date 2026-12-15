@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { useSettings } from '@/composables/useSettings';
 import { useToast } from '@/composables/useToast';
 import ContinueWatchingStrip from './movies/ContinueWatchingStrip.vue';
@@ -13,7 +13,7 @@ import MovieMatchModal from './movies/MovieMatchModal.vue';
 import MovieMergeModal from './movies/MovieMergeModal.vue';
 import MoviePlayerPage from './movies/MoviePlayerPage.vue';
 import MovieReplaceModal from './movies/MovieReplaceModal.vue';
-import MoviesSidebar from './movies/MoviesSidebar.vue';
+import MoviesNavStrip from './movies/MoviesNavStrip.vue';
 import MoviesToolbar from './movies/MoviesToolbar.vue';
 import PlaylistQueueModal from './movies/PlaylistQueueModal.vue';
 import CollectionMissingBanner from '@/domains/cinema/components/CollectionMissingBanner.vue';
@@ -32,6 +32,7 @@ import '@/domains/cinema/cinemaWall.css';
 
 const emit = defineEmits<{ (e: 'open-tasks'): void }>();
 
+const route = useRoute();
 const router = useRouter();
 const shell = useShellStore();
 const onlineCinema = useOnlineCinema();
@@ -185,6 +186,7 @@ async function handleCloseMovie() {
   await playback.closeMovie();
   if (ret) void router.push(ret);
 }
+watch(() => route.fullPath, () => { void playback.onMoviesRouteChange(); });
 watch(() => shell.tabResetSeq, () => {
   if (shell.lastResetTab !== 'movies') return;
   if (activeMovie.value?.source_mode === 'online') onlineCinema.cleanupSession();
@@ -197,31 +199,28 @@ onUnmounted(() => { resetSessionSplit(); lifecycle.unmount(); });
 
 <template>
   <div class="pane">
-    <div v-if="!activeMovie" class="mw-browse-layout">
-      <MoviesSidebar
-        v-model:library-id="catalog.libraryId.value"
-        v-model:category="catalog.category.value"
-        :only-watched="catalog.onlyWatched.value"
-        :only-liked="catalog.onlyLiked.value"
-        :libraries="catalog.libraries.value"
-        :category-counts="catalog.categoryCounts.value"
-        :total-all="catalog.totalAll.value"
-        :liked-count="catalog.likedCount.value"
-        :playlist-count="playback.playlist.value.length"
-        :watchlist-count="catalog.watchlist.value.length"
-        :active-sub-page="catalog.activeSubPage.value"
-        :hide-jav="hideJav"
-        @select-all="catalog.selectAllSidebar"
-        @open-discover="playback.openSubPage('discover')"
-        @open-watchlist="playback.openSubPage('watchlist')"
-        @toggle-liked="catalog.toggleOnlyLiked"
-        @toggle-watched="catalog.toggleOnlyWatched"
-        @filter-change="catalog.activeSubPage.value = ''; catalog.activeActorPage.value = ''; catalog.actorReturnMovie.value = null; catalog.loadMovies(true)"
-        @open-playlist="playback.showPlaylistModal.value = true"
-        @open-libraries="catalog.showLibModal.value = true"
-      />
-
+    <div v-if="!activeMovie" class="mw-browse-layout mw-browse-full">
       <div class="mw-browse-main">
+        <MoviesNavStrip
+          v-model:library-id="catalog.libraryId.value"
+          v-model:category="catalog.category.value"
+          :only-watched="catalog.onlyWatched.value"
+          :only-liked="catalog.onlyLiked.value"
+          :libraries="catalog.libraries.value"
+          :category-counts="catalog.categoryCounts.value"
+          :total-all="catalog.totalAll.value"
+          :liked-count="catalog.likedCount.value"
+          :watchlist-count="catalog.watchlist.value.length"
+          :active-sub-page="catalog.activeSubPage.value"
+          :hide-jav="hideJav"
+          @select-all="catalog.selectAllSidebar"
+          @open-discover="playback.openSubPage('discover')"
+          @open-watchlist="playback.openSubPage('watchlist')"
+          @toggle-liked="catalog.toggleOnlyLiked"
+          @toggle-watched="catalog.toggleOnlyWatched"
+          @filter-change="catalog.activeSubPage.value = ''; catalog.activeActorPage.value = ''; catalog.actorReturnMovie.value = null; catalog.loadMovies(true)"
+          @open-libraries="catalog.showLibModal.value = true"
+        />
         <MovieDiscoverView
           v-if="catalog.activeSubPage.value"
           :mode="catalog.activeSubPage.value"

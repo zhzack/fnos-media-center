@@ -229,11 +229,6 @@ function onActorCardDetail(ev: MouseEvent, am: MovieItem) {
 
             <button class="mdp-circle-btn" title="把所有分集加入待播清单并连播" @click="emit('play-whole-movie', movie)">⏯</button>
             <button class="mdp-circle-btn" title="加入待播清单" @click="emit('add-to-queue', movie, activeEpIdx)">➕</button>
-            <button class="mdp-pill-btn" :disabled="scrapingId === movie.movie_id" :title="movie.has_nfo ? '重新自动刮削' : '联网自动刮削'" @click="emit('auto-scrape', movie)">
-              {{ scrapingId === movie.movie_id ? '⏳ 刮削中' : (movie.has_nfo ? '✨ 重刮削' : '✨ 自动刮削') }}
-            </button>
-            <button class="mdp-pill-btn" title="手动搜索候选匹配" @click="emit('manual-match', movie)">🔍 手动匹配</button>
-            <button class="mdp-pill-btn" title="搜索更高质量的网络片源并安全替换当前本地视频文件（旧文件自动备份）" @click="emit('replace-movie', movie)">🔄 换源洗版</button>
 
             <div class="mdp-more-wrap" @click.stop>
               <button class="mdp-pill-btn" title="用本地 PotPlayer / IINA / MPV / Infuse 或 .m3u 播放" @click="extMenuOpen = !extMenuOpen; moreMenuOpen = false; ratingOpen = false">
@@ -250,15 +245,22 @@ function onActorCardDetail(ev: MouseEvent, am: MovieItem) {
               </div>
             </div>
 
-            <button v-if="!hideJav && movie.category === 'jav'" class="mdp-pill-btn" :disabled="organizingId === movie.movie_id" @click="emit('organize-jav', movie)">
-              {{ organizingId === movie.movie_id ? '⏳ 整理中' : '📦 JAV 整理' }}
-            </button>
-
             <div class="mdp-more-wrap" @click.stop>
-              <button class="mdp-circle-btn" :class="{ active: moreMenuOpen }" title="更多操作：分类、清理刮削信息与移除" @click="moreMenuOpen = !moreMenuOpen; ratingOpen = false">
-                •••
+              <button
+                class="mdp-pill-btn"
+                :class="{ scored: moreMenuOpen || scrapingId === movie.movie_id || organizingId === movie.movie_id }"
+                title="刮削、匹配、换源、分类与文件管理"
+                @click="moreMenuOpen = !moreMenuOpen; ratingOpen = false; extMenuOpen = false"
+              >
+                {{ scrapingId === movie.movie_id ? '⏳ 刮削中' : organizingId === movie.movie_id ? '⏳ 整理中' : '⚙ 影片管理 ▾' }}
               </button>
               <div v-if="moreMenuOpen" class="mdp-more-menu">
+                <div class="mdp-menu-title">元数据与片源</div>
+                <button class="mdp-menu-item" :disabled="scrapingId === movie.movie_id" @click="moreMenuOpen = false; emit('auto-scrape', movie)">{{ movie.has_nfo ? '✨ 重新自动刮削' : '✨ 联网自动刮削' }}</button>
+                <button class="mdp-menu-item" @click="moreMenuOpen = false; emit('manual-match', movie)">🔍 手动搜索匹配</button>
+                <button class="mdp-menu-item" @click="moreMenuOpen = false; emit('replace-movie', movie)">🔄 换源洗版（自动备份旧片）</button>
+                <button v-if="!hideJav && movie.category === 'jav'" class="mdp-menu-item" :disabled="organizingId === movie.movie_id" @click="moreMenuOpen = false; emit('organize-jav', movie)">📦 JAV 规范整理</button>
+                <div class="mdp-menu-divider"></div>
                 <div class="mdp-menu-title">所属分类</div>
                 <select :value="movie.category || 'movie'" @change="emit('set-category', movie, ($event.target as HTMLSelectElement).value); moreMenuOpen = false">
                   <option value="movie">🎥 电影</option>

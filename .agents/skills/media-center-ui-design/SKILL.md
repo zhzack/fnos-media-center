@@ -26,7 +26,15 @@ Read `docs/DESIGN.md` and `apps/album/frontend/src/design/tokens.css` before mod
 - **No Inline Style Sprawl**: Avoid `style="background: rgba(...); color: ..."` in templates. Express visual variants with semantic CSS classes (e.g., `.tag-rating`, `.tag-liked`, `.tag-watched`, `.tag-user-score`, `.tag-warn`).
 - Run `python scripts/check_ui_tokens.py` after every frontend change to verify no regression in hardcoded hex/inline color count.
 
-### P2 · Media Center Interaction Ergonomics
+### P2 · Layout Architecture, Information Hierarchy & User-Flow Laws
+- **Single-Sidebar Canvas Law**: Global navigation lives in `AppSidebar` only. NEVER stack a second permanent vertical sidebar inside sub-pages (`MoviesWallView`, `MediaHubView`, etc.); express sub-views via compact top horizontal pill strips + library dropdowns so media grids retain `>= 75%` horizontal canvas width and degrade cleanly on mobile.
+- **Watch Mode vs Admin Mode Separation**:
+  - Primary rows/action bars expose ONLY high-frequency user actions (browse, filter, play, like, watched, rate, queue, external player).
+  - Low-frequency maintenance actions (rescan, batch scrape, poster/metadata backfill, JAV organize, merge, clean filenames, delete, engine config) MUST be grouped into a single labeled dropdown (`⚙ 库管理 ▾` / `⚙ 影片管理 ▾` / `🧰 运维工具箱 ▾`), keeping top-level primary navigation `<= 4–5` entries.
+- **Shortest-Path Unified Search Flow**: Topbar `⌘K` search (`AppTopbar.vue`) MUST resolve local movies (direct play + detail links), matching actors (actor page), AND one-click jump to Hub online search (`#/hub?tab=search&q=...`) from any route.
+- **Minimal Chrome Above Playback**: Avoid stacking redundant control rows above/below the video stage; collapse duplicate return buttons and keep topbars slim so the video dominates the first viewport.
+
+### P3 · Media Center Interaction Ergonomics
 - **Native Link Semantics (`<a>`) on Every Media Card**:
   - Cover/poster `<a :href="moviePlayHref(id)">`: unmodified left-click starts inline playback (with context list queued); middle-click / Ctrl+click / right-click "Open in new tab" plays directly in a new tab.
   - Title/footer `<a :href="movieDetailHref(id)">`: left-click opens detail view without autoplay; right-click / middle-click opens detail in a new tab.
@@ -36,7 +44,7 @@ Read `docs/DESIGN.md` and `apps/album/frontend/src/design/tokens.css` before mod
   - Single-screen playback MUST NOT display multi-pane grid chrome.
 - **4 Mandatory UI States**: Every async panel/list/modal must handle **Loading**, **Empty**, **Error**, and **Populated** states clearly with actionable recovery.
 
-### P3 · Visual Hierarchy, Density & Layout Stability
+### P4 · Visual Hierarchy, Density, CLS & Accessibility
 - **Media-First Framing**: Dark-neutral surfaces (`#101214` / `#17191c`) let movie posters, fanart, and photos provide color; never drown media walls in competing neon gradients or excessive border noise.
 - **Zero Layout Shift (CLS)**: Media thumbnails/posters MUST declare explicit `aspect-ratio` (`2 / 3` portrait or `16 / 9` landscape) + `object-fit: cover` + `loading="lazy"`.
 - **Responsive Breakpoints**: Maintain clean desktop (`>= 1200px`), tablet (`768px–1199px`), and narrow/mobile (`<= 680px`) layouts without horizontal overflow.

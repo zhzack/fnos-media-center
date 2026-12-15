@@ -1,6 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
-import type { Stats } from '../types';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { movieApi } from '../api/movieApi';
+import { useSettings } from '../composables/useSettings';
+import { isPlainLeftClick, movieDetailHref, moviePlayHref } from '../components/movies/movieUtils';
+import { extractMatchingActors, filterDestinations } from './globalSearchUtils';
+import type { MovieItem, Stats } from '../types';
 
 const props = defineProps<{
   stats?: Stats | null;
@@ -16,49 +20,105 @@ const emit = defineEmits<{
   (e: 'show-help'): void;
   (e: 'toggle-theme'): void;
   (e: 'navigate', tab: string): void;
+  (e: 'open-movie', movieId: number, play: boolean): void;
+  (e: 'open-actor', actor: string): void;
+  (e: 'search-online', query: string): void;
 }>();
 
+const { appSettings } = useSettings();
 const searchInput = ref<HTMLInputElement | null>(null);
 const query = ref('');
 const openMenu = ref(false);
+const searching = ref(false);
+const movieHits = ref<MovieItem[]>([]);
+let searchTimer: number | null = null;
+let searchSeq = 0;
 
-const QUICK_DESTINATIONS = [
-  { tab: 'photos', label: '空间相册', hint: '照片与时间轴浏览', keys: '相册 照片 photo photos' },
-  { tab: 'videos', label: '自拍视频', hint: '视频剪辑与列表', keys: '自拍 视频 video videos' },
-  { tab: 'movies', label: '影视墙', hint: '电影 / 剧集 / 收藏', keys: '影视 电影 剧集 movie movies' },
-  { tab: 'hub', label: '搜片与追番', hint: '万能搜片 / AutoBangumi / 下载队列', keys: '搜片 下载 追番 hub bangumi' },
-  { tab: 'studio3d', label: '3D 重建与算力', hint: '高斯重建 / 算力节点', keys: '3d 算力 重建 studio' },
-  { tab: 'duplicates', label: '重复查重', hint: 'MD5 / 副本识别清理', keys: '查重 重复 dup duplicates' },
-  { tab: 'trash', label: '回收站', hint: '已删除媒体恢复与清空', keys: '回收站 删除 trash' },
-  { tab: 'settings', label: '系统设置', hint: '播放偏好 / 代理 / 存储挂载', keys: '设置 配置 settings' },
-];
+const trimmedQuery = computed(() => query.value.trim());
+const filteredDestinations = computed(() => filterDestinations(query.value));
+const actorHits = computed(() => extractMatchingActors(movieHits.value, trimmedQuery.value, 4));
 
-const filteredDestinations = computed(() => {
-  const q = query.value.trim().toLowerCase();
-  if (!q) return QUICK_DESTINATIONS;
-  return QUICK_DESTINATIONS.filter(
-    (d) => d.label.toLowerCase().includes(q) || d.keys.includes(q) || d.hint.toLowerCase().includes(q),
-  );
+watch(trimmedQuery, (q) => {
+  if (searchTimer !== null) {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+  }
+  if (!q) {
+    movieHits.value = [];
+    searching.value = false;
+    return;
+  }
+  searching.value = true;
+  const seq = ++searchSeq;
+  searchTimer = window.setTimeout(async () => {
+    try {
+      const res = await movieApi.getMovies({ query: q, limit: '8', offset: '0' });
+      if (seq !== searchSeq) return;
+      const hideJav = Boolean(appSettings.value.hide_jav);
+      const raw = (res.movies || []) as MovieItem[];
+      movieHits.value = (hideJav ? raw.filter((m) => m.category !== 'jav') : raw).slice(0, 6);
+    } catch {
+      if (seq === searchSeq) movieHits.value = [];
+    } finally {
+      if (seq === searchSeq) searching.value = false;
+    }
+  }, 220);
 });
 
-function pickDestination(tab: string) {
+function closeSearch() {
   openMenu.value = false;
   query.value = '';
+  movieHits.value = [];
   searchInput.value?.blur();
+}
+
+function pickDestination(tab: string) {
+  closeSearch();
   emit('navigate', tab);
 }
 
+function pickMovie(ev: MouseEvent, movieId: number, play: boolean) {
+  if (!isPlainLeftClick(ev)) return;
+  ev.preventDefault();
+  closeSearch();
+  emit('open-movie', movieId, play);
+}
+
+function pickActor(actor: string) {
+  closeSearch();
+  emit('open-actor', actor);
+}
+
+function pickOnlineSearch() {
+  const q = trimmedQuery.value;
+  if (!q) return;
+  closeSearch();
+  emit('search-online', q);
+}
+
 function submitFirst() {
-  const first = filteredDestinations.value[0];
-  if (first) {
-    pickDestination(first.tab);
+  if (movieHits.value.length) {
+    const first = movieHits.value[0];
+    closeSearch();
+    emit('open-movie', first.movie_id, false);
+    return;
   }
+  if (actorHits.value.length) {
+    pickActor(actorHits.value[0]);
+    return;
+  }
+  if (trimmedQuery.value) {
+    pickOnlineSearch();
+    return;
+  }
+  const first = filteredDestinations.value[0];
+  if (first) pickDestination(first.tab);
 }
 
 function handleSearchBlur() {
   window.setTimeout(() => {
     openMenu.value = false;
-  }, 150);
+  }, 180);
 }
 
 function formatCompact(n?: number | null): string {
@@ -80,7 +140,10 @@ function onGlobalKeydown(e: KeyboardEvent) {
 }
 
 onMounted(() => window.addEventListener('keydown', onGlobalKeydown));
-onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown));
+onUnmounted(() => {
+  window.removeEventListener('keydown', onGlobalKeydown);
+  if (searchTimer !== null) clearTimeout(searchTimer);
+});
 </script>
 
 <template>
@@ -110,7 +173,7 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown));
           ref="searchInput"
           v-model="query"
           type="search"
-          placeholder="快速跳转模块：照片、影视、追番、设置…"
+          placeholder="全局搜索影片、演员、番号或跳转模块…"
           @focus="openMenu = true"
           @blur="handleSearchBlur"
           @keydown.enter.prevent="submitFirst"
@@ -118,17 +181,65 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown));
         <span class="v2-kbd">⌘K</span>
       </div>
       <div v-if="openMenu" class="v2-search-pop" role="listbox">
-        <button
-          v-for="d in filteredDestinations"
-          :key="d.tab"
-          type="button"
-          class="v2-search-opt"
-          @mousedown.prevent="pickDestination(d.tab)"
-        >
-          <span class="v2-search-opt-title">{{ d.label }}</span>
-          <span class="v2-search-opt-hint">{{ d.hint }}</span>
-        </button>
-        <div v-if="!filteredDestinations.length" class="v2-search-empty">未找到匹配功能模块</div>
+        <template v-if="trimmedQuery">
+          <div v-if="searching" class="v2-search-empty">⏳ 正在检索本地片库…</div>
+          <template v-if="movieHits.length">
+            <div class="v2-search-sec">本地片库（点击进详情 · 右侧直接播）</div>
+            <div v-for="m in movieHits" :key="m.movie_id" class="v2-movie-hit">
+              <a
+                :href="movieDetailHref(m.movie_id)"
+                class="v2-movie-hit-main"
+                @mousedown.prevent="pickMovie($event, m.movie_id, false)"
+              >
+                <img :src="m.poster_url" class="v2-hit-poster" loading="lazy" />
+                <div class="v2-hit-meta">
+                  <span class="v2-search-opt-title">{{ m.title }}</span>
+                  <span class="v2-search-opt-hint">{{ [m.year, m.rating > 0 ? `★ ${m.rating.toFixed(1)}` : '', m.original_title && m.original_title !== m.title ? m.original_title : ''].filter(Boolean).join(' · ') }}</span>
+                </div>
+              </a>
+              <a
+                :href="moviePlayHref(m.movie_id)"
+                class="v2-hit-play"
+                title="直接播放（中键/右键可新标签页播放）"
+                @mousedown.prevent="pickMovie($event, m.movie_id, true)"
+              >▶</a>
+            </div>
+          </template>
+
+          <template v-if="actorHits.length">
+            <div class="v2-search-sec">演员主页</div>
+            <div class="v2-actor-chips">
+              <button
+                v-for="actor in actorHits"
+                :key="actor"
+                type="button"
+                class="v2-actor-chip"
+                @mousedown.prevent="pickActor(actor)"
+              >
+                👤 {{ actor }}
+              </button>
+            </div>
+          </template>
+
+          <button type="button" class="v2-search-opt v2-online-opt" @mousedown.prevent="pickOnlineSearch">
+            <span class="v2-search-opt-title">🌐 去全网搜片 / 在线观看「{{ trimmedQuery }}」</span>
+            <span class="v2-search-opt-hint">搜片追番 ↗</span>
+          </button>
+        </template>
+
+        <template v-if="filteredDestinations.length">
+          <div v-if="trimmedQuery" class="v2-search-sec">快速跳转模块</div>
+          <button
+            v-for="d in filteredDestinations"
+            :key="d.tab"
+            type="button"
+            class="v2-search-opt"
+            @mousedown.prevent="pickDestination(d.tab)"
+          >
+            <span class="v2-search-opt-title">{{ d.label }}</span>
+            <span class="v2-search-opt-hint">{{ d.hint }}</span>
+          </button>
+        </template>
       </div>
     </div>
 
@@ -208,183 +319,53 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown));
   gap: var(--sp-2);
   flex-shrink: 0;
 }
-.v2-brand-mark {
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
-  background: var(--brand);
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-}
-.v2-brand-mark svg {
-  width: 15px;
-  height: 15px;
-  stroke: var(--fg-inverse);
-  fill: none;
-  stroke-width: 1.8;
-}
-.v2-brand-name {
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--fg-default);
-  white-space: nowrap;
-}
-.v2-search-wrap {
-  position: relative;
-  flex: 0 1 380px;
-  margin-left: var(--sp-2);
-}
+.v2-brand-mark { width: 26px; height: 26px; border-radius: 7px; background: var(--brand); display: grid; place-items: center; flex-shrink: 0; }
+.v2-brand-mark svg { width: 15px; height: 15px; stroke: var(--fg-inverse); fill: none; stroke-width: 1.8; }
+.v2-brand-name { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; color: var(--fg-default); white-space: nowrap; }
+.v2-search-wrap { position: relative; flex: 0 1 460px; margin-left: var(--sp-2); }
 .v2-search {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  height: 34px;
-  padding: 0 var(--sp-3);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--bg-sunken);
-  color: var(--fg-muted);
-  cursor: text;
-  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+  display: flex; align-items: center; gap: var(--sp-2); height: 34px; padding: 0 var(--sp-3);
+  border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--bg-sunken);
+  color: var(--fg-muted); cursor: text; transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
 }
 .v2-search:hover { border-color: var(--border-default); }
-.v2-search:focus-within {
-  border-color: var(--brand);
-  background: var(--bg-surface);
-  box-shadow: 0 0 0 3px var(--brand-surface);
-}
-.v2-search svg {
-  width: 15px;
-  height: 15px;
-  stroke: currentColor;
-  fill: none;
-  stroke-width: 1.7;
-  flex-shrink: 0;
-}
-.v2-search input {
-  flex: 1;
-  min-width: 0;
-  border: none;
-  background: transparent;
-  padding: 0;
-  font-size: 13px;
-  color: var(--fg-default);
-  box-shadow: none;
-}
+.v2-search:focus-within { border-color: var(--brand); background: var(--bg-surface); box-shadow: 0 0 0 3px var(--brand-surface); }
+.v2-search svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.7; flex-shrink: 0; }
+.v2-search input { flex: 1; min-width: 0; border: none; background: transparent; padding: 0; font-size: 13px; color: var(--fg-default); box-shadow: none; }
 .v2-search input:focus { outline: none; box-shadow: none; background: transparent; }
 .v2-search input:hover { background: transparent; border: none; }
-.v2-kbd {
-  font-size: 11px;
-  padding: 1px 5px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-xs);
-  background: var(--bg-surface);
-  color: var(--fg-muted);
-  font-family: var(--font-mono);
-  flex-shrink: 0;
-}
+.v2-kbd { font-size: 11px; padding: 1px 5px; border: 1px solid var(--border-default); border-radius: var(--radius-xs); background: var(--bg-surface); color: var(--fg-muted); font-family: var(--font-mono); flex-shrink: 0; }
 .v2-search-pop {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  right: 0;
-  background: var(--bg-raised);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-3);
-  padding: var(--sp-1);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  z-index: var(--ui-z-modal);
+  position: absolute; top: calc(100% + 6px); left: 0; right: 0; max-height: 70vh; overflow-y: auto;
+  background: var(--bg-raised); border: 1px solid var(--border-default); border-radius: var(--radius-md);
+  box-shadow: var(--shadow-3); padding: var(--sp-1); display: flex; flex-direction: column; gap: 2px; z-index: var(--ui-z-modal);
 }
-.v2-search-opt {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-  padding: 7px 10px;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  text-align: left;
-}
+.v2-search-opt { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: 7px 10px; border: none; border-radius: var(--radius-sm); background: transparent; text-align: left; }
 .v2-search-opt:hover { background: var(--bg-hover); border: none; }
-.v2-search-opt-title { font-size: 13px; font-weight: 500; color: var(--fg-default); }
-.v2-search-opt-hint { font-size: 11px; color: var(--fg-subtle); }
+.v2-search-opt-title { font-size: 13px; font-weight: 500; color: var(--fg-default); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2-search-opt-hint { font-size: 11px; color: var(--fg-subtle); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .v2-search-empty { padding: 10px; text-align: center; font-size: 12px; color: var(--fg-muted); }
-
-.v2-top-summary {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-}
-.v2-stat-chip {
-  font-size: 11.5px;
-  color: var(--fg-muted);
-  background: var(--bg-sunken);
-  border: 1px solid var(--border-subtle);
-  padding: 3px 10px;
-  border-radius: var(--radius-full);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.v2-top-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-1);
-}
-.v2-icon-btn {
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--fg-muted);
-  display: grid;
-  place-items: center;
-  position: relative;
-}
+.v2-search-sec { font-size: 11px; color: var(--fg-muted); padding: 6px 10px 2px; }
+.v2-movie-hit { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: var(--radius-sm); }
+.v2-movie-hit:hover { background: var(--bg-hover); }
+.v2-movie-hit-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; text-decoration: none; color: inherit; }
+.v2-hit-poster { width: 28px; height: 40px; border-radius: 4px; object-fit: cover; flex-shrink: 0; background: var(--bg-sunken); }
+.v2-hit-meta { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.v2-hit-play { width: 28px; height: 28px; border-radius: var(--radius-full); flex-shrink: 0; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; background: var(--brand-surface); color: var(--brand); border: 1px solid var(--brand); }
+.v2-hit-play:hover { background: var(--brand); color: var(--fg-inverse); }
+.v2-actor-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 8px 6px; }
+.v2-actor-chip { padding: 3px 10px; border-radius: var(--radius-full); font-size: 12px; border: 1px solid var(--border-default); background: var(--bg-sunken); color: var(--fg-default); cursor: pointer; }
+.v2-actor-chip:hover { border-color: var(--brand); color: var(--brand); background: var(--brand-surface); }
+.v2-online-opt { border-top: 1px solid var(--border-subtle); margin-top: 2px; }
+.v2-online-opt .v2-search-opt-title { color: var(--brand); }
+.v2-top-summary { margin-left: auto; display: flex; align-items: center; }
+.v2-stat-chip { font-size: 11.5px; color: var(--fg-muted); background: var(--bg-sunken); border: 1px solid var(--border-subtle); padding: 3px 10px; border-radius: var(--radius-full); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.v2-top-actions { display: flex; align-items: center; gap: var(--sp-1); }
+.v2-icon-btn { width: 34px; height: 34px; padding: 0; border: none; border-radius: var(--radius-sm); background: transparent; color: var(--fg-muted); display: grid; place-items: center; position: relative; }
 .v2-icon-btn:hover { background: var(--bg-hover); color: var(--fg-default); border: none; }
-.v2-icon-btn svg {
-  width: 17px;
-  height: 17px;
-  stroke: currentColor;
-  fill: none;
-  stroke-width: 1.7;
-}
-.v2-dot {
-  position: absolute;
-  top: 7px;
-  right: 7px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent-v2);
-  border: 1.5px solid var(--bg-surface);
-}
-.v2-avatar {
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  background: var(--brand-surface);
-  color: var(--brand);
-  display: grid;
-  place-items: center;
-  font-size: 11px;
-  font-weight: 600;
-  margin-left: var(--sp-1);
-}
-
-@media (max-width: 1023px) {
-  .v2-top-summary { display: none; }
-  .v2-collapse-btn { display: none; }
-}
-@media (max-width: 767px) {
-  .v2-search-wrap { display: none; }
-  .v2-top-actions { margin-left: auto; }
-}
+.v2-icon-btn svg { width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 1.7; }
+.v2-dot { position: absolute; top: 7px; right: 7px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent-v2); border: 1.5px solid var(--bg-surface); }
+.v2-avatar { width: 26px; height: 26px; border-radius: 50%; background: var(--brand-surface); color: var(--brand); display: grid; place-items: center; font-size: 11px; font-weight: 600; margin-left: var(--sp-1); }
+@media (max-width: 1023px) { .v2-top-summary, .v2-collapse-btn { display: none; } }
+@media (max-width: 767px) { .v2-search-wrap { display: none; } .v2-top-actions { margin-left: auto; } }
 </style>

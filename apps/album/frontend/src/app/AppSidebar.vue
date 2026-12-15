@@ -87,8 +87,6 @@ function artifactTotal(): number {
     </button>
 
     <button
-
-    <button
       type="button"
       class="v2-nav-item"
       :class="{ active: props.activeTab === 'hub' }"

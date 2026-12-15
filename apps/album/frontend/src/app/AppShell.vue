@@ -32,6 +32,20 @@ function navigateTab(tab: string) {
   router.push({ name: tab });
 }
 
+function handleTopOpenMovie(movieId: number, play: boolean) {
+  const query: Record<string, string> = { movieId: String(movieId) };
+  if (play) query.play = '1';
+  void router.push({ name: 'movies', query });
+}
+
+function handleTopOpenActor(actor: string) {
+  void router.push({ name: 'movies', query: { actor } });
+}
+
+function handleTopSearchOnline(q: string) {
+  void router.push({ name: 'hub', query: { tab: 'search', q } });
+}
+
 function openTasksDrawer() {
   shell.showTasks = true;
   taskDrawerRef.value?.refreshTasks();
@@ -99,6 +113,9 @@ onMounted(() => {
       @show-help="shell.showHelp = true"
       @toggle-theme="toggleTheme"
       @navigate="navigateTab"
+      @open-movie="handleTopOpenMovie"
+      @open-actor="handleTopOpenActor"
+      @search-online="handleTopSearchOnline"
     />
 
     <AppSidebar

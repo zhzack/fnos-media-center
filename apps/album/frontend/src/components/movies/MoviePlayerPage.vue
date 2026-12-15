@@ -688,18 +688,18 @@ defineExpose({
 
       <div class="mpp-below-col">
         <div class="mpp-nav-bar">
-          <button class="btn-sm" title="上一个 (PageUp / B)" @click="emit('prev')">⏮ 上一个</button>
-          <button class="btn-sm" title="下一个 (PageDown / N)" @click="emit('next')">⏭ 下一个</button>
+          <button class="btn-sm" title="上一个 (PageUp / B)" @click="emit('prev')">⏮</button>
+          <span class="mpp-pl-counter">{{ queuePositionLabel }}</span>
+          <button class="btn-sm" title="下一个 (PageDown / N)" @click="emit('next')">⏭</button>
           <button
             v-if="showSkipIntroBtn"
             class="btn-sm mpp-skip-btn"
             :title="`快进 ${skipIntroSec} 秒跳过片头`"
             @click="handleSkipIntro"
           >
-            ⏩ 跳过片头 (+{{ skipIntroSec }}s)
+            ⏩ 跳片头 (+{{ skipIntroSec }}s)
           </button>
           <button class="btn-sm" title="自定义本剧跳过片头秒数" @click="editSkipIntroSec">⏱️ 设片头</button>
-          <span class="mpp-pl-counter">{{ queuePositionLabel }}</span>
           <button class="btn-sm" :title="repeatLabel" @click="emit('cycle-repeat')">{{ repeatLabel }}</button>
           <button
             class="btn-sm"
@@ -708,9 +708,6 @@ defineExpose({
             @click="emit('toggle-shuffle')"
           >
             🔀 {{ shuffleEnabled ? '随机' : '顺序' }}
-          </button>
-          <button class="btn-sm" title="收起播放器并展开横版海报详情头" @click="theaterMode = false; emit('back-detail')">
-            ⌃ 收起播放器
           </button>
           <label class="chk-lbl">
             <input
@@ -756,7 +753,7 @@ defineExpose({
 
 <style scoped>
 .mpp-shell { margin: -14px -18px 0; background: var(--bg-app); color: var(--fg-default); position: relative; display: flex; flex-direction: column; }
-.mpp-topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 20px; background: var(--bg-surface); border-bottom: 1px solid var(--border-subtle); }
+.mpp-topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 20px; background: var(--bg-surface); border-bottom: 1px solid var(--border-subtle); }
 .mpp-top-left, .mpp-top-right { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .mpp-back-btn { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border-default); background: var(--bg-sunken); color: var(--fg-default); font-size: 14px; font-weight: 600; max-width: 55vw; }
 .mpp-back-btn:hover { border-color: var(--brand); }
@@ -860,7 +857,7 @@ defineExpose({
   padding-right: 20px;
 }
 
-.mpp-nav-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; border-radius: var(--radius-md); background: var(--bg-surface); border: 1px solid var(--border-subtle); }
+.mpp-nav-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 5px 10px; border-radius: var(--radius-md); background: var(--bg-surface); border: 1px solid var(--border-subtle); }
 .mpp-pl-counter { font-size: 12px; color: var(--brand); padding: 0 4px; }
 
 /* 原生全屏模式：铺满 100vw × 100vh，隐藏下方栏 */

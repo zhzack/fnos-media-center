@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { api } from '../api/client';
 import { useSettings } from '../composables/useSettings';
 import { useToast } from '../composables/useToast';
@@ -19,6 +20,7 @@ const emit = defineEmits<{
   (e: 'refresh-movies'): void;
 }>();
 
+const route = useRoute();
 const { showToast } = useToast();
 const { appSettings } = useSettings();
 
@@ -41,6 +43,30 @@ function readInitialHubSubTab(): HubSubTab {
 }
 
 const subTab = ref<HubSubTab>(readInitialHubSubTab());
+const toolsMenuOpen = ref(false);
+const TOOL_TABS: { id: HubSubTab; label: string; hideWhenJav?: boolean }[] = [
+  { id: 'sniffer', label: '✂️ 番号嗅探', hideWhenJav: true },
+  { id: 'organize', label: '🎬 整理刮削与清理' },
+  { id: 'library', label: '📚 目录整理' },
+  { id: 'compare', label: '🆚 多盘查重' },
+  { id: 'history', label: '📜 历史台账' },
+  { id: 'settings', label: '⚙️ 站点与配置' },
+];
+const visibleToolTabs = computed(() =>
+  TOOL_TABS.filter((t) => !t.hideWhenJav || !appSettings.value.hide_jav),
+);
+const activeToolLabel = computed(
+  () => visibleToolTabs.value.find((t) => t.id === subTab.value)?.label || '',
+);
+
+function consumeHashQuerySearch() {
+  const hash = window.location.hash || '';
+  if (!hash.startsWith('#/hub')) return;
+  const qIdx = hash.indexOf('?');
+  if (qIdx < 0) return;
+  const q = (new URLSearchParams(hash.slice(qIdx + 1)).get('q') || '').trim();
+  if (q) jumpSearch(q);
+}
 
 function syncHubHash() {
   try {
@@ -49,7 +75,7 @@ function syncHubHash() {
   const cur = window.location.hash || '';
   if (cur && !cur.startsWith('#/hub')) return;
   const next = subTab.value === 'search' ? '#/hub' : `#/hub?tab=${subTab.value}`;
-  if (window.location.hash !== next) {
+  if (window.location.hash !== next && !cur.includes('q=')) {
     window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${next}`);
   }
 }
@@ -58,13 +84,17 @@ function onHubHashChange() {
   const hash = window.location.hash || '';
   if (!hash.startsWith('#/hub')) return;
   const qIdx = hash.indexOf('?');
-  const t = qIdx >= 0 ? (new URLSearchParams(hash.slice(qIdx + 1)).get('tab') as HubSubTab | null) : 'search';
+  const params = qIdx >= 0 ? new URLSearchParams(hash.slice(qIdx + 1)) : new URLSearchParams();
+  const t = (params.get('tab') as HubSubTab | null) || 'search';
   if (t && VALID_HUB_TABS.includes(t) && t !== subTab.value) {
     subTab.value = t;
   }
+  const q = (params.get('q') || '').trim();
+  if (q) jumpSearch(q);
 }
 
 watch(subTab, syncHubHash);
+watch(() => route.fullPath, onHubHashChange);
 
 const paths = ref<any[]>([]);
 const selectedDir = ref(localStorage.getItem('media_hub_selected_dir') || '');
@@ -170,6 +200,7 @@ async function handleSyncToMovieWall() {
 }
 
 onMounted(() => {
+  consumeHashQuerySearch();
   syncHubHash();
   window.addEventListener('hashchange', onHubHashChange);
   window.addEventListener('popstate', onHubHashChange);
@@ -185,52 +216,57 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="pane">
+  <div class="pane" @click="toolsMenuOpen = false">
     <PageHeader
       title="下载搜片与追番中心"
-      subtitle="全网磁力/BT 搜片 · AutoBangumi 自动追番 · Aria2 下载队列与刮削整理"
+      subtitle="全网磁力/BT 搜片 · AutoBangumi 自动追番 · 下载队列与片库工具箱"
       domain="acquire"
     >
       <template #actions>
-        <span v-if="qbConnected" class="tag" style="color: var(--success);" title="qBittorrent 实时下行">🌀 {{ qbSpeed }}</span>
+        <span v-if="qbConnected" class="tag hub-qb-speed" title="qBittorrent 实时下行">🌀 {{ qbSpeed }}</span>
         <span class="tag art" title="Aria2 实时下行速度">⚡ {{ globalSpeed }}</span>
       </template>
     </PageHeader>
 
-    <!-- Hub Sub-Navigation -->
+    <!-- 4 大核心一级入口：搜片 · 追番 · 下载队列 · 运维工具箱 -->
     <DataToolbar>
       <template #left>
         <button class="btn-sm" :class="{ active: subTab === 'search' }" @click="subTab = 'search'">
-          🔍 万能搜片
+          🔍 全网搜片
         </button>
         <button class="btn-sm" :class="{ active: subTab === 'bangumi' }" @click="subTab = 'bangumi'">
-          🌸 自动追番 (AutoBangumi)
+          🌸 自动追番
         </button>
         <button class="btn-sm" :class="{ active: subTab === 'tasks' }" @click="subTab = 'tasks'">
-          ⬇️ 下载任务
+          ⬇️ 下载队列
           <span v-if="activeTasks.length + qbTasks.filter((t) => t.status === 'active').length > 0" class="nav-badge">
             {{ activeTasks.length + qbTasks.filter((t) => t.status === 'active').length }}
           </span>
         </button>
-        <button v-if="!appSettings.hide_jav" class="btn-sm" :class="{ active: subTab === 'sniffer' }" @click="subTab = 'sniffer'">
-          ✂️ 番号嗅探
-        </button>
-        <button class="btn-sm" :class="{ active: subTab === 'organize' }" @click="subTab = 'organize'">
-          🎬 整理刮削与清理
-          <span v-if="orgActiveTask" class="nav-badge pulse">1</span>
-        </button>
-        <button class="btn-sm" :class="{ active: subTab === 'library' }" @click="subTab = 'library'">
-          📚 目录整理
-        </button>
-        <button class="btn-sm" :class="{ active: subTab === 'compare' }" @click="subTab = 'compare'">
-          🆚 多盘查重
-        </button>
-        <button class="btn-sm" :class="{ active: subTab === 'history' }" @click="subTab = 'history'">
-          📜 历史台账
-        </button>
-        <button class="btn-sm" :class="{ active: subTab === 'settings' }" @click="subTab = 'settings'">
-          ⚙️ 站点与配置
-        </button>
+
+        <div class="hub-tools-wrap" @click.stop>
+          <button
+            class="btn-sm"
+            :class="{ active: Boolean(activeToolLabel) || toolsMenuOpen }"
+            title="嗅探、整理、查重、历史与引擎配置"
+            @click="toolsMenuOpen = !toolsMenuOpen"
+          >
+            {{ activeToolLabel ? `${activeToolLabel} ▾` : '🧰 运维工具箱 ▾' }}
+            <span v-if="orgActiveTask" class="nav-badge pulse">1</span>
+          </button>
+          <div v-if="toolsMenuOpen" class="hub-tools-menu">
+            <button
+              v-for="item in visibleToolTabs"
+              :key="item.id"
+              class="hub-tool-item"
+              :class="{ active: subTab === item.id }"
+              @click="subTab = item.id; toolsMenuOpen = false"
+            >
+              <span>{{ item.label }}</span>
+              <span v-if="item.id === 'organize' && orgActiveTask" class="nav-badge pulse">1</span>
+            </button>
+          </div>
+        </div>
       </template>
     </DataToolbar>
 
@@ -298,3 +334,21 @@ onUnmounted(() => {
     />
   </div>
 </template>
+
+<style scoped>
+.hub-qb-speed { color: var(--success); }
+.hub-tools-wrap { position: relative; }
+.hub-tools-menu {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; min-width: 196px;
+  padding: 6px; border-radius: var(--radius-md); background: var(--bg-raised);
+  border: 1px solid var(--border-default); box-shadow: var(--shadow-2);
+  display: flex; flex-direction: column; gap: 2px;
+}
+.hub-tool-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7px 10px; border-radius: var(--radius-sm); border: none;
+  background: transparent; color: var(--fg-default); font-size: 12.5px; text-align: left; cursor: pointer;
+}
+.hub-tool-item:hover { background: var(--bg-hover); color: var(--brand); }
+.hub-tool-item.active { background: var(--brand-surface); color: var(--brand); font-weight: 600; }
+</style>
