@@ -15,6 +15,13 @@ export type PlayEntry = {
   movie?: MovieItem;
 };
 
+export type MovieSection = {
+  key: string;
+  title: string;
+  actorName?: string;
+  movies: MovieItem[];
+};
+
 export const categoryTabs = [
   { key: '', label: '🎬 全部' },
   { key: 'movie', label: '🎥 电影' },
@@ -34,4 +41,139 @@ export function withPosterBust(url: string, movieId: number, posterBump: Record<
   const b = posterBump[movieId];
   if (!b || !url) return url;
   return `${url}${url.includes('?') ? '&' : '?'}v=${b}`;
+}
+
+const JAV_IGNORE_PREFIXES = new Set([
+  'H264', 'H265', 'X264', 'X265', 'HEVC', 'AVC', 'AAC', 'DTS', 'AC3', 'MP4', 'MKV',
+  'HDR', 'SDR', 'UHD', 'FHD', 'HD', 'BD', 'DVD', 'WEB', 'RAW', 'ISO', 'SUB', 'CHS', 'CHT',
+  'VOL', 'PART', 'DISC', 'CD', 'EP', 'SP', 'OVA', 'OAD', 'SEASON',
+  'MOVIE', 'MOVIES', 'SERIES', 'ANIME', 'VIDEO', 'VIDEOS', 'JAV', 'INBOX', 'TEMP',
+]);
+const FC2_RE = /\bFC2(?:[-_\s]*PPV)?[-_\s]*(\d{5,8})\b/i;
+const JAV_CODE_PREFIX_RE = /\b([A-Za-z]{2,6})[-_](\d{2,5})\b/;
+
+/** Extract normalized JAV studio/series prefix (e.g. ABF, SONE, MIDA, FC2) from a movie card. */
+export function extractJavPrefix(
+  m: Pick<MovieItem, 'original_title' | 'title' | 'folder_path' | 'videos'> & { category?: string },
+): string {
+  const folderSegs = String(m.folder_path || '').replace(/\\/g, '/').split('/').filter(Boolean);
+  const leafDir = folderSegs.length ? folderSegs[folderSegs.length - 1] : '';
+  const parentDir = folderSegs.length >= 2 ? folderSegs[folderSegs.length - 2] : '';
+  const firstVideo = m.videos && m.videos.length ? String(m.videos[0]?.name || '') : '';
+
+  const candidates = [m.original_title || '', leafDir, m.title || '', firstVideo];
+  for (const raw of candidates) {
+    const s = String(raw || '').trim();
+    if (!s) continue;
+    if (FC2_RE.test(s)) return 'FC2';
+    const match = s.match(JAV_CODE_PREFIX_RE);
+    if (match) {
+      const prefix = match[1].toUpperCase();
+      if (!JAV_IGNORE_PREFIXES.has(prefix)) return prefix;
+    }
+  }
+  if (m.category === 'jav' && /^[A-Z]{2,6}$/.test(parentDir) && !JAV_IGNORE_PREFIXES.has(parentDir)) {
+    return parentDir;
+  }
+  return '';
+}
+
+const CATEGORY_ORDER: Record<string, number> = {
+  movie: 1,
+  series: 2,
+  anime: 3,
+  jav: 4,
+};
+
+export function buildMovieSections(
+  movies: MovieItem[],
+  groupBy: string | undefined,
+  libraryLabelMap: Record<string, string>,
+): MovieSection[] {
+  const mode = groupBy || 'none';
+  if (mode === 'none' || !movies.length) {
+    return [{ key: 'all', title: '', movies }];
+  }
+
+  const buckets = new Map<string, MovieSection>();
+  const pushTo = (key: string, title: string, m: MovieItem, actorName?: string) => {
+    let sec = buckets.get(key);
+    if (!sec) {
+      sec = { key, title, actorName, movies: [] };
+      buckets.set(key, sec);
+    }
+    sec.movies.push(m);
+  };
+
+  for (const m of movies) {
+    const cat = m.category || 'movie';
+    if (mode === 'collection') {
+      const colls = m.collections && m.collections.length ? m.collections : (m.collection_name ? [m.collection_name] : []);
+      if (!colls.length) {
+        pushTo('c:__single__', '🎞️ 独立单部作品', m);
+      } else {
+        for (const col of colls) pushTo(`c:${col}`, `📚 ${col}`, m);
+      }
+    } else if (mode === 'jav_prefix') {
+      const prefix = extractJavPrefix(m);
+      if (!prefix) {
+        pushTo('jp:__other__', '🏷️ 其他 / 未识别番号', m);
+      } else {
+        pushTo(`jp:${prefix}`, `🏷️ ${prefix}`, m);
+      }
+    } else if (mode === 'actor') {
+      const actors = m.actors && m.actors.length ? m.actors : [];
+      if (!actors.length) {
+        pushTo('a:unknown', '👤 暂无演员信息', m);
+      } else {
+        for (const a of actors.slice(0, 5)) pushTo(`a:${a}`, `👤 ${a}`, m, a);
+      }
+    } else if (mode === 'category') {
+      pushTo(cat, categoryLabel(cat), m);
+    } else if (mode === 'genre') {
+      const gs = m.genres && m.genres.length ? m.genres : ['未分类'];
+      for (const g of gs) pushTo(`g:${g}`, `🎭 ${g}`, m);
+    } else if (mode === 'category_genre') {
+      const gs = m.genres && m.genres.length ? [m.genres[0]] : ['未分类'];
+      for (const g of gs) pushTo(`${cat}:${g}`, `${categoryLabel(cat)} · ${g}`, m);
+    } else if (mode === 'year') {
+      const yr = m.year || '未知年份';
+      pushTo(`y:${yr}`, yr === '未知年份' ? '📅 未知年份' : `📅 ${yr}`, m);
+    } else if (mode === 'library') {
+      const lid = m.library_id || 'unknown';
+      pushTo(`l:${lid}`, libraryLabelMap[lid] || lid, m);
+    }
+  }
+
+  const list = Array.from(buckets.values());
+  if (mode === 'collection') {
+    for (const sec of list) {
+      if (sec.key !== 'c:__single__') {
+        sec.movies.sort((a, b) => (a.year || '9999').localeCompare(b.year || '9999') || a.title.localeCompare(b.title));
+      }
+    }
+    list.sort((a, b) => {
+      if (a.key === 'c:__single__') return 1;
+      if (b.key === 'c:__single__') return -1;
+      return b.movies.length - a.movies.length || a.title.localeCompare(b.title);
+    });
+  } else if (mode === 'jav_prefix') {
+    for (const sec of list) {
+      sec.movies.sort((a, b) =>
+        (a.original_title || a.title).localeCompare(b.original_title || b.title, undefined, { numeric: true }),
+      );
+    }
+    list.sort((a, b) => {
+      if (a.key === 'jp:__other__') return 1;
+      if (b.key === 'jp:__other__') return -1;
+      return b.movies.length - a.movies.length || a.title.localeCompare(b.title);
+    });
+  } else if (mode === 'category') {
+    list.sort((a, b) => (CATEGORY_ORDER[a.key] || 99) - (CATEGORY_ORDER[b.key] || 99));
+  } else if (mode === 'year') {
+    list.sort((a, b) => b.key.localeCompare(a.key));
+  } else {
+    list.sort((a, b) => b.movies.length - a.movies.length || a.title.localeCompare(b.title));
+  }
+  return list;
 }

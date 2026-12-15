@@ -228,6 +228,7 @@ const currentHeading = computed(() => {
           <option value="none">📑 平铺展示</option>
           <option value="collection">📚 按系列合集分组</option>
           <option value="actor">👤 按演员分组</option>
+          <option v-if="!hideJav" value="jav_prefix">🏷️ 按番号前缀分组</option>
           <option value="category">🎬 按类别分组</option>
           <option value="genre">🎭 按类型分组</option>
           <option value="category_genre">🧩 类别 × 类型</option>

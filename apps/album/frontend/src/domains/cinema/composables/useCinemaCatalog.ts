@@ -84,10 +84,20 @@ export function useCinemaCatalog(deps: CatalogDeps) {
 
   watch(groupBy, (val) => {
     try { localStorage.setItem('spatial_album_movie_group_by', val); } catch {}
-    if (val !== 'none' && movies.value.length < 120 && hasMore.value) {
+    if (val !== 'none' && movies.value.length < 300 && hasMore.value) {
       void loadMovies(true);
     }
   });
+
+  watch(
+    () => deps.hideJav.value,
+    (hidden) => {
+      if (hidden && groupBy.value === 'jav_prefix') {
+        groupBy.value = 'none';
+      }
+    },
+    { immediate: true },
+  );
 
   watch(collection, async (val) => {
     collectionMissing.value = null;
@@ -150,7 +160,7 @@ export function useCinemaCatalog(deps: CatalogDeps) {
     }
     loading.value = true;
     try {
-      const baseLim = groupBy.value !== 'none' && offset.value === 0 ? 120 : 40;
+      const baseLim = groupBy.value !== 'none' && offset.value === 0 ? 300 : 40;
       const reqLim = reset && initialLimit ? Math.min(300, Math.max(baseLim, initialLimit)) : baseLim;
       const res = await movieApi.getMovies({
         library_id: libraryId.value,
