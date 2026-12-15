@@ -118,6 +118,8 @@ def search_r18_jav(
             or ((data.get("images") or {}).get("jacket_image") or {}).get("large")
             or ""
         ).strip()
+        if cover.endswith("ps.jpg"):
+            cover = cover[:-6] + "pl.jpg"
         if not cover and data.get("content_id"):
             cid = data["content_id"]
             cover = f"https://pics.dmm.co.jp/digital/video/{cid}/{cid}pl.jpg"

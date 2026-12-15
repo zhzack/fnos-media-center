@@ -254,6 +254,36 @@ def search_douban(
     return out
 
 
+def _supplement_tmdb_fanart(cand: dict[str, Any], *, config: Any | None = None) -> dict[str, Any]:
+    """For non-TMDB candidates lacking an independent landscape backdrop, borrow TMDB backdrop_path only."""
+    api_key = str(_cfg_attr(config, "tmdb_api_key", "") or "").strip()
+    if not api_key:
+        return cand
+    poster = str(cand.get("poster_url") or "").strip()
+    fanart = str(cand.get("fanart_url") or "").strip()
+    if fanart and fanart != poster:
+        return cand
+    mtype = str(cand.get("media_type") or "").strip().lower()
+    if mtype == "jav":
+        return cand
+    ep = "tv" if mtype in ("tv", "series", "anime") else ("movie" if mtype == "movie" else "multi")
+    year = str(cand.get("year") or "").strip()[:4]
+    cli = tmdb_client(config)
+    for q in (str(cand.get("title") or "").strip(), str(cand.get("original_title") or "").strip()):
+        if not q:
+            continue
+        try:
+            hits = cli.search(q, year=year, endpoint=ep) or (cli.search(q, year="", endpoint=ep) if year else [])
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("TMDB fanart supplement failed for %r: %s", q, exc)
+            continue
+        for h in hits[:3]:
+            bf = str(h.get("fanart_url") or "").strip()
+            if bf:
+                return {**cand, "fanart_url": bf}
+    return cand
+
+
 def enrich_candidate(
     cand: dict[str, Any],
     *,
@@ -269,7 +299,7 @@ def enrich_candidate(
             tags = [t.get("name", "") for t in (det.get("tags") or [])[:8] if isinstance(t, dict) and t.get("name")]
             imgs = det.get("images") or {}
             cover = imgs.get("large") or imgs.get("common") or cand.get("poster_url", "")
-            return {
+            enriched = {
                 **cand,
                 "title": (det.get("name_cn") or det.get("name") or cand.get("title") or "").strip(),
                 "original_title": (det.get("name") or cand.get("original_title") or "").strip(),
@@ -278,8 +308,11 @@ def enrich_candidate(
                 "poster_url": cover,
                 "fanart_url": cover,
             }
-        return cand
+            return _supplement_tmdb_fanart(enriched, config=config)
+        return _supplement_tmdb_fanart(cand, config=config)
 
-    if src != "tmdb" or not sid:
-        return cand
-    return tmdb_client(config).enrich_candidate(cand)
+    if src == "tmdb" and sid:
+        return tmdb_client(config).enrich_candidate(cand)
+    if src in ("douban", "tvmaze", "jikan", "itunes"):
+        return _supplement_tmdb_fanart(cand, config=config)
+    return cand
