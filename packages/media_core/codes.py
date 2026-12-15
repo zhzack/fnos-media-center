@@ -25,7 +25,7 @@ JAV_IGNORE_PREFIXES = {
     "ED", "SP", "PV", "CM", "MA", "MA10P", "RAW", "FLUX", "PSYCHD", "AMZN", "DV", "DVH",
     "DOVI", "HLG", "HDR", "SDR", "FPS", "MBPS", "KBPS", "MPEG", "DIVX", "XVID", "SHA",
     "USB", "DDR", "WIN", "IOS", "MAC", "FHD", "UHD", "HD", "SD", "JAV", "CHS", "CHT",
-    "DTS", "AC", "EAC", "MP", "VP", "AV", "SEASON", "MOVIE", "YEAR", "THE", "AND", "FOR",
+    "DTS", "AC", "EAC", "MP", "VP", "AV", "HHD", "SEASON", "MOVIE", "YEAR", "THE", "AND", "FOR",
 }
 
 _NON_JAV_CODEC_NUMS = {"264", "265", "266", "480", "576", "720", "1080", "2160"}

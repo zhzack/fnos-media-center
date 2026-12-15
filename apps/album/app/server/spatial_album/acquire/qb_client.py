@@ -192,7 +192,7 @@ def push_to_qbittorrent(
                         files={"torrents": ("release.torrent", tresp.content, "application/x-bittorrent")},
                         timeout=10,
                     )
-                    if add_file_resp.status_code == 200 and "Fails." not in add_file_resp.text:
+                    if add_file_resp.status_code in (200, 204) and "Fails." not in add_file_resp.text:
                         time.sleep(0.2)
                         return True
             except Exception as exc:
@@ -203,7 +203,7 @@ def push_to_qbittorrent(
             return False
         data["urls"] = "\n".join(urls_payload)
         add_resp = session.post(f"{base_url}/api/v2/torrents/add", data=data, timeout=10)
-        if add_resp.status_code != 200 or "Fails." in add_resp.text:
+        if add_resp.status_code not in (200, 204) or "Fails." in add_resp.text:
             logger.warning("qBittorrent add failed (%s): HTTP %s %s", base_url, add_resp.status_code, add_resp.text)
             return False
 

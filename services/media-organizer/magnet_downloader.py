@@ -262,23 +262,22 @@ class Downloader:
         推送到 qBittorrent WebUI，并回查状态验证链接是否成功进入下载队列
         """
         session = requests.Session()
+        session.trust_env = False
         try:
             base_url = host.rstrip("/")
-            # 1. 登录
-            login_url = f"{base_url}/api/v2/auth/login"
-            resp = session.post(login_url, data={"username": username, "password": password}, timeout=6)
-            if resp.status_code != 200 or "Ok." not in resp.text:
+            session.headers.update({"Referer": base_url, "Origin": base_url})
+            # 1. 登录（兼容 qBittorrent v4 200 Ok. 与 v5 204 No Content）
+            resp = session.post(f"{base_url}/api/v2/auth/login", data={"username": username, "password": password}, timeout=6)
+            if not (resp.status_code == 204 or (resp.status_code == 200 and "Ok." in resp.text)):
                 print_msg(f"[red]qBittorrent 登录失败: HTTP {resp.status_code} - {resp.text}[/red]")
                 return False
 
             # 2. 添加下载任务
-            add_url = f"{base_url}/api/v2/torrents/add"
             data = {"urls": "\n".join(magnets), "category": category}
             if savepath:
                 data["savepath"] = savepath
-
-            add_resp = session.post(add_url, data=data, timeout=10)
-            if add_resp.status_code != 200:
+            add_resp = session.post(f"{base_url}/api/v2/torrents/add", data=data, timeout=10)
+            if add_resp.status_code not in (200, 204) or "Fails." in add_resp.text:
                 print_msg(f"[red]qBittorrent 添加任务失败: {add_resp.status_code} {add_resp.text}[/red]")
                 return False
 

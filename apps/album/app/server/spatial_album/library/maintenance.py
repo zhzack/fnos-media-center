@@ -312,6 +312,24 @@ def rollback_plan(
     }
 
 
+_CJK_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
+_LATIN_WORD_RE = re.compile(r"[a-z]{3,}", re.I)
+_FOLDER_YEAR_RE = re.compile(r"(?:^|[\s.(_\[（【-])((?:19|20)\d{2})(?:$|[\s.)_\]）】-])")
+
+
+def _extract_folder_year(folder_name: str) -> str:
+    matches = _FOLDER_YEAR_RE.findall(str(folder_name or ""))
+    return matches[-1] if matches else ""
+
+
+def _year_conflict(folder_name: str, nfo_year: str) -> str:
+    fy = _extract_folder_year(folder_name)
+    ny = str(nfo_year or "").strip()[:4]
+    if fy.isdigit() and ny.isdigit() and abs(int(fy) - int(ny)) >= 2:
+        return f"年份冲突（目录 {fy} vs NFO {ny}）"
+    return ""
+
+
 def _name_overlap(folder_name: str, title: str, orig_title: str) -> bool:
     f_low = folder_name.lower()
     for cand in (title, orig_title):
@@ -331,6 +349,11 @@ def _name_overlap(folder_name: str, title: str, orig_title: str) -> bool:
             for i in range(len(c_zh) - 1):
                 if c_zh[i : i + 2] in f_zh:
                     return True
+    # 跨语种对照容错：纯英文/罗马音目录名 + 中/日文原产作品（标题与原名均含 CJK，如罗马音番剧或英文译名华语片）
+    # 欧美片原名通常不含 CJK（如 Inception vs Interstellar），仍会正常检出错刮
+    if not _CJK_RE.search(folder_name):
+        if _CJK_RE.search(title) and (not orig_title or _CJK_RE.search(orig_title)):
+            return True
     return False
 
 
@@ -386,11 +409,14 @@ def health_check_library(
                 {"movie_id": r["movie_id"], "library_id": r["library_id"], "title": title or fname, "folder_path": str(fp)}
             )
 
-        # NFO 身份错配检测：有 NFO 且非 JAV（JAV 目录是番号、标题是完整片名）且目录名与标题/原名毫无交集
+        # NFO 身份错配检测：有 NFO 且非 JAV，检出年份硬冲突（差>=2年）或同语种目录名与片名无交集
         if cat != "jav" and r["nfo_path"] and title and fname:
             # 跳过纯 Season 命名目录（如 `S01 黑白版`）
             if not re.match(r"^(?:S\d+|Season\s*\d+|Specials)\b", fname, re.I):
-                if not _name_overlap(fname, title, orig):
+                yr_err = _year_conflict(fname, str(r["year"] or ""))
+                name_err = "" if _name_overlap(fname, title, orig) else "目录名与片名无交集"
+                reason = yr_err or name_err
+                if reason:
                     mismatched.append(
                         {
                             "movie_id": r["movie_id"],
@@ -400,6 +426,7 @@ def health_check_library(
                             "title": title,
                             "original_title": orig,
                             "year": r["year"] or "",
+                            "reason": reason,
                         }
                     )
 

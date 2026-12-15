@@ -308,3 +308,63 @@ def test_organize_jav_movie_preserves_existing_nfo_when_offline(tmp_path: Path):
     assert res["meta"]["actors"] == ["凉森玲梦"]
     assert res["meta"]["year"] == "2025"
     assert res["meta"]["title"] == "ABF-188 完整片名测试"
+
+
+def test_hhd800_ad_domain_not_parsed_as_jav_code():
+    from media_core.codes import parse_jav_code
+
+    assert parse_jav_code("hhd800 com.mp4") is None
+    assert parse_jav_code("hhd800.com@SONE-560.mp4") == ("SONE", "SONE-560")
+
+
+def test_health_check_catches_year_conflict_without_cross_script_false_positives(tmp_path: Path):
+    import sqlite3
+    from spatial_album.library.maintenance import health_check_library
+
+    db = tmp_path / "album_app.db"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE movie_libraries (library_id TEXT PRIMARY KEY, category TEXT)")
+    conn.execute(
+        """CREATE TABLE movies (
+            movie_id INTEGER PRIMARY KEY, library_id TEXT, title TEXT, original_title TEXT,
+            year TEXT, folder_path TEXT, primary_video_path TEXT, poster_path TEXT,
+            nfo_path TEXT, file_size INTEGER, resolution_tier TEXT, video_files_json TEXT,
+            category_override TEXT
+        )"""
+    )
+    conn.execute("CREATE TABLE watch_history (movie_id INTEGER, position_sec REAL)")
+    conn.execute("INSERT INTO movie_libraries VALUES ('mov_cinema', 'movie'), ('mov_anime', 'anime')")
+
+    poster = tmp_path / "p.jpg"
+    poster.write_bytes(b"\xff\xd8\xff" + b"0" * 64)
+    nfo = tmp_path / "movie.nfo"
+    nfo.write_text("<movie/>", encoding="utf-8")
+
+    # 1. 真错刮：目录 2006 vs NFO 2018（同名但年份冲突 -> 必须检出）
+    conn.execute(
+        "INSERT INTO movies VALUES (1, 'mov_cinema', 'Paprika', 'Paprika', '2018', '/m/Paprika (2006)', '/m/Paprika (2006)/p.mkv', ?, ?, 100, '1080P', '[]', '')",
+        (str(poster), str(nfo)),
+    )
+    # 2. 正常跨语种：罗马音目录 + 日/中文标题与原名 -> 不得误报
+    conn.execute(
+        "INSERT INTO movies VALUES (2, 'mov_anime', '虚构推理 第二季', '虚構推理 Season2', '2023', '/a/Kyokou Suiri', '/a/Kyokou Suiri/1.mkv', ?, ?, 100, '1080P', '[]', '')",
+        (str(poster), str(nfo)),
+    )
+    conn.execute(
+        "INSERT INTO movies VALUES (3, 'mov_cinema', '长安的荔枝', '长安的荔枝', '2025', '/m/The Lychee Road (2025)', '/m/The Lychee Road (2025)/m.mkv', ?, ?, 100, '1080P', '[]', '')",
+        (str(poster), str(nfo)),
+    )
+    # 3. 真错刮：英文片错配成另一部英文片 -> 必须检出
+    conn.execute(
+        "INSERT INTO movies VALUES (4, 'mov_cinema', '星际穿越', 'Interstellar', '2014', '/m/Inception', '/m/Inception/m.mkv', ?, ?, 100, '1080P', '[]', '')",
+        (str(poster), str(nfo)),
+    )
+    conn.commit()
+    conn.close()
+
+    report = health_check_library(db)
+    bad_ids = {item["movie_id"]: item.get("reason", "") for item in report["mismatched_nfo"]}
+    assert 1 in bad_ids and "年份冲突" in bad_ids[1]
+    assert 4 in bad_ids
+    assert 2 not in bad_ids
+    assert 3 not in bad_ids
