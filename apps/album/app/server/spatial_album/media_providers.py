@@ -254,34 +254,64 @@ def search_douban(
     return out
 
 
-def _supplement_tmdb_fanart(cand: dict[str, Any], *, config: Any | None = None) -> dict[str, Any]:
-    """For non-TMDB candidates lacking an independent landscape backdrop, borrow TMDB backdrop_path only."""
+def _supplement_tmdb_metadata(cand: dict[str, Any], *, config: Any | None = None) -> dict[str, Any]:
+    """For non-TMDB candidates, fill missing fanart/actors/directors/plot/rating from TMDB without overwriting title/poster."""
     api_key = str(_cfg_attr(config, "tmdb_api_key", "") or "").strip()
     if not api_key:
-        return cand
-    poster = str(cand.get("poster_url") or "").strip()
-    fanart = str(cand.get("fanart_url") or "").strip()
-    if fanart and fanart != poster:
         return cand
     mtype = str(cand.get("media_type") or "").strip().lower()
     if mtype == "jav":
         return cand
+    poster = str(cand.get("poster_url") or "").strip()
+    fanart = str(cand.get("fanart_url") or "").strip()
+    needs_fanart = not fanart or fanart == poster
+    needs_actors = not (cand.get("actors") or [])
+    needs_overview = not str(cand.get("overview") or "").strip()
+    if not (needs_fanart or needs_actors or needs_overview):
+        return cand
+
     ep = "tv" if mtype in ("tv", "series", "anime") else ("movie" if mtype == "movie" else "multi")
     year = str(cand.get("year") or "").strip()[:4]
     cli = tmdb_client(config)
+    matched: dict[str, Any] | None = None
     for q in (str(cand.get("title") or "").strip(), str(cand.get("original_title") or "").strip()):
         if not q:
             continue
         try:
             hits = cli.search(q, year=year, endpoint=ep) or (cli.search(q, year="", endpoint=ep) if year else [])
         except Exception as exc:  # noqa: BLE001
-            logger.debug("TMDB fanart supplement failed for %r: %s", q, exc)
+            logger.debug("TMDB metadata supplement search failed for %r: %s", q, exc)
             continue
-        for h in hits[:3]:
-            bf = str(h.get("fanart_url") or "").strip()
-            if bf:
-                return {**cand, "fanart_url": bf}
-    return cand
+        if hits:
+            matched = hits[0]
+            break
+    if not matched:
+        return cand
+
+    try:
+        full = cli.enrich_candidate(matched) if (needs_actors or needs_overview) else matched
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("TMDB metadata supplement enrich failed: %s", exc)
+        full = matched
+
+    out = dict(cand)
+    if needs_fanart and full.get("fanart_url"):
+        out["fanart_url"] = full["fanart_url"]
+    if needs_actors and full.get("actors"):
+        out["actors"] = full["actors"]
+    if not (out.get("directors") or []) and full.get("directors"):
+        out["directors"] = full["directors"]
+    if needs_overview and full.get("overview"):
+        out["overview"] = full["overview"]
+    if not float(out.get("rating") or 0) and float(full.get("rating") or 0) > 0:
+        out["rating"] = full["rating"]
+    if not int(out.get("runtime_min") or 0) and int(full.get("runtime_min") or 0) > 0:
+        out["runtime_min"] = full["runtime_min"]
+    if not str(out.get("country") or "").strip() and full.get("country"):
+        out["country"] = full["country"]
+    if not str(out.get("collection_name") or "").strip() and full.get("collection_name"):
+        out["collection_name"] = full["collection_name"]
+    return out
 
 
 def enrich_candidate(
@@ -308,11 +338,11 @@ def enrich_candidate(
                 "poster_url": cover,
                 "fanart_url": cover,
             }
-            return _supplement_tmdb_fanart(enriched, config=config)
-        return _supplement_tmdb_fanart(cand, config=config)
+            return _supplement_tmdb_metadata(enriched, config=config)
+        return _supplement_tmdb_metadata(cand, config=config)
 
     if src == "tmdb" and sid:
         return tmdb_client(config).enrich_candidate(cand)
     if src in ("douban", "tvmaze", "jikan", "itunes"):
-        return _supplement_tmdb_fanart(cand, config=config)
+        return _supplement_tmdb_metadata(cand, config=config)
     return cand
