@@ -201,11 +201,12 @@ def list_subtitles_for_dir(
     if include_embedded and video_path is not None:
         embedded = probe_embedded_subtitles(video_path)
 
-        # Prioritize Chinese tracks first among embedded tracks
-        def _emb_rank(item: dict[str, Any]) -> tuple[int, int]:
+        # Prioritize Chinese tracks first, and rank full dialogue above FORCED/SIGNS tracks
+        def _emb_rank(item: dict[str, Any]) -> tuple[int, int, int]:
             lbl = (item.get("label") or "").lower()
-            is_zh = 0 if any(k in lbl for k in ("zh", "chi", "chs", "cht", "简", "繁", "中", "sc", "tc")) else 1
-            return (is_zh, int(item.get("stream_index") or 0))
+            is_zh = 0 if _is_chinese_token(lbl) else 1
+            is_forced = 1 if any(k in lbl for k in ("forced", "signs", "songs", "sdh")) else 0
+            return (is_zh, is_forced, int(item.get("stream_index") or 0))
 
         embedded.sort(key=_emb_rank)
         for item in embedded:
@@ -343,6 +344,10 @@ def inspect_subtitle_context(
     m = movie or {}
     has_external = any(not it.get("embedded") for it in items)
     has_embedded_text = any(bool(it.get("embedded")) for it in items)
+    has_chinese_embedded = any(
+        bool(it.get("embedded")) and (_is_chinese_token(it.get("language", "")) or _is_chinese_token(it.get("label", "")))
+        for it in items
+    )
     signals = probe_media_subtitle_signals(video_path)
     bitmap_tracks = signals["bitmap_tracks"]
     audio_langs = signals["audio_langs"]
@@ -364,8 +369,12 @@ def inspect_subtitle_context(
         reason = "已挂载本地外挂字幕"
     elif has_embedded_text:
         status = "embedded_text"
-        should_auto_fetch = False
-        reason = "已识别内封文本字幕"
+        if has_chinese_embedded or hardsub_hint or is_chinese_audio:
+            should_auto_fetch = False
+            reason = "已识别内封文本字幕"
+        else:
+            should_auto_fetch = True
+            reason = "仅有外语内封字幕，可自动联网匹配中文字幕"
     elif hardsub_hint or is_chinese_audio:
         status = "likely_hardsub"
         should_auto_fetch = False

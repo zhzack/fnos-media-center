@@ -42,9 +42,11 @@ describe('useOnlineSubtitles auto-match guard & hardsub persistence', () => {
     });
   });
 
-  it('triggers auto-match only when local text subs are absent, movie is not marked hardsub, and server allows', () => {
+  it('triggers auto-match when local text subs are absent or foreign-only embedded, not hardsub, and server allows', () => {
     expect(shouldTriggerAutoSubtitle(0, makeMeta(), false)).toBe(true);
     expect(shouldTriggerAutoSubtitle(1, makeMeta(), false)).toBe(false);
+    expect(shouldTriggerAutoSubtitle(2, makeMeta({ status: 'embedded_text', should_auto_fetch: true }), false)).toBe(true);
+    expect(shouldTriggerAutoSubtitle(2, makeMeta({ status: 'embedded_text', should_auto_fetch: false }), false)).toBe(false);
     expect(shouldTriggerAutoSubtitle(0, makeMeta(), true)).toBe(false);
     expect(shouldTriggerAutoSubtitle(0, makeMeta({ status: 'likely_hardsub', should_auto_fetch: false }), false)).toBe(false);
     expect(shouldTriggerAutoSubtitle(0, null, false)).toBe(false);

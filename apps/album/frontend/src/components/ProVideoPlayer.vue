@@ -9,6 +9,7 @@ import PlayerControlBar from './player/PlayerControlBar.vue';
 import PlayerSettingsPanel, { type PlayerSettingsTab } from './player/PlayerSettingsPanel.vue';
 import { formatSec } from './player/playerUtils';
 import { resolveStageAspect } from './player/stageAspect';
+import { getActiveVttCues, parseVttCues, type VttCue } from './player/vttCueEngine';
 import { useHlsAttachment } from './player/useHlsAttachment';
 import { SPLIT_CHROME, usePaneControl } from '../domains/cinema/composables/usePaneControl';
 import { createStageClickController } from '../domains/cinema/composables/useStageClick';
@@ -86,7 +87,6 @@ const emit = defineEmits<{
 
 const rootRef = ref<HTMLDivElement | null>(null);
 const videoRef = ref<HTMLVideoElement | null>(null);
-const trackRef = ref<HTMLTrackElement | null>(null);
 const controlBarRef = ref<InstanceType<typeof PlayerControlBar> | null>(null);
 const contextMenuRef = ref<InstanceType<typeof PlayerContextMenu> | null>(null);
 const subtitleFileInput = ref<HTMLInputElement | null>(null);
@@ -174,7 +174,7 @@ const onlineSub = useOnlineSubtitles({
 });
 const subSize = ref<'sm' | 'md' | 'lg'>(restoreSubSize());
 const subtitleOffset = ref(restoreSubOffset());
-const activeCues = ref<string[]>([]);
+const parsedCues = ref<VttCue[]>([]);
 
 const settingsOpen = ref(false);
 const settingsTab = ref<PlayerSettingsTab>('subtitle');
@@ -284,93 +284,37 @@ function clearControlsTimer() {
   }
 }
 
-function parseVttTime(ts: string): number {
-  const parts = ts.trim().split(':');
-  if (parts.length === 3) {
-    return Number(parts[0]) * 3600 + Number(parts[1]) * 60 + parseFloat(parts[2]);
-  }
-  if (parts.length === 2) {
-    return Number(parts[0]) * 60 + parseFloat(parts[1]);
-  }
-  return 0;
-}
+let subFetchSeq = 0;
+let subAbortCtrl: AbortController | null = null;
 
-function formatVttTime(sec: number): string {
-  const clamped = Math.max(0, sec);
-  const h = Math.floor(clamped / 3600);
-  const m = Math.floor((clamped % 3600) / 60);
-  const s = clamped % 60;
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${s.toFixed(3).padStart(6, '0')}`;
-}
-
-function shiftVttTimestamps(vtt: string, offsetSec: number): string {
-  if (!offsetSec) return vtt;
-  return vtt.replace(
-    /(\d{1,2}:\d{2}(?::\d{2})?\.\d{3})\s*-->\s*(\d{1,2}:\d{2}(?::\d{2})?\.\d{3})/g,
-    (_, start, end) => `${formatVttTime(parseVttTime(start) + offsetSec)} --> ${formatVttTime(parseVttTime(end) + offsetSec)}`
-  );
-}
-
-const activeSubUrl = computed(() => {
-  const path = selectedSubPath.value;
-  if (!path) return '';
+async function loadSelectedSubtitleCues(path: string) {
+  subFetchSeq += 1;
+  const seq = subFetchSeq;
+  if (subAbortCtrl) { subAbortCtrl.abort(); subAbortCtrl = null; }
+  if (!path) { parsedCues.value = []; return; }
   const uploaded = uploadedSubtitles.value.find((u) => u.path === path);
-  if (uploaded) {
-    if (!subtitleOffset.value) return uploaded.path;
-    const shifted = shiftVttTimestamps(uploaded.rawVtt, subtitleOffset.value);
-    return URL.createObjectURL(new Blob([shifted], { type: 'text/vtt' }));
-  }
-  if (!props.mediaKind || !props.mediaId) return '';
+  if (uploaded) { parsedCues.value = parseVttCues(uploaded.rawVtt); return; }
+  if (!props.mediaKind || !props.mediaId) { parsedCues.value = []; return; }
   const base =
     props.mediaKind === 'movie'
       ? `/api/v1/movies/${props.mediaId}/subtitle`
       : `/api/v1/photos/${props.mediaId}/subtitle`;
-  const params = new URLSearchParams({ path, offset_sec: String(subtitleOffset.value) });
-  if (props.mediaKind === 'movie') {
-    params.set('episode_index', String(props.episodeIndex ?? 0));
+  const params = new URLSearchParams({ path, offset_sec: '0' });
+  if (props.mediaKind === 'movie') params.set('episode_index', String(props.episodeIndex ?? 0));
+  const ctrl = new AbortController();
+  subAbortCtrl = ctrl;
+  try {
+    const resp = await fetch(`${base}?${params.toString()}`, { signal: ctrl.signal });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const text = await resp.text();
+    if (seq !== subFetchSeq) return;
+    parsedCues.value = parseVttCues(text);
+  } catch (err: any) {
+    if (err?.name === 'AbortError' || seq !== subFetchSeq) return;
+    parsedCues.value = [];
+  } finally {
+    if (subAbortCtrl === ctrl) subAbortCtrl = null;
   }
-  return `${base}?${params.toString()}`;
-});
-
-let lastDynamicBlobUrl = '';
-watch(activeSubUrl, (nextUrl, prevUrl) => {
-  if (prevUrl && prevUrl === lastDynamicBlobUrl && prevUrl !== nextUrl) {
-    URL.revokeObjectURL(prevUrl);
-    lastDynamicBlobUrl = '';
-  }
-  if (nextUrl && /^blob:/i.test(nextUrl) && !uploadedSubtitles.value.some((u) => u.path === nextUrl)) {
-    lastDynamicBlobUrl = nextUrl;
-  }
-  activeCues.value = [];
-  void nextTick().then(() => syncTextTrack());
-});
-
-function readActiveCues() {
-  const v = videoRef.value;
-  if (!v || !selectedSubPath.value) { activeCues.value = []; return; }
-  const texts: string[] = [];
-  for (let i = 0; i < v.textTracks.length; i++) {
-    const track = v.textTracks[i];
-    if (track.mode !== 'hidden') track.mode = 'hidden';
-    const cues = track.activeCues;
-    if (!cues) continue;
-    for (let j = 0; j < cues.length; j++) {
-      const cue = cues[j] as VTTCue;
-      if (cue?.text) texts.push(cue.text.replace(/<[^>]+>/g, '').trim());
-    }
-  }
-  activeCues.value = texts.filter(Boolean);
-}
-
-function syncTextTrack() {
-  const v = videoRef.value;
-  if (!v) return;
-  for (let i = 0; i < v.textTracks.length; i++) {
-    const t = v.textTracks[i];
-    t.oncuechange = () => readActiveCues();
-    t.mode = selectedSubPath.value ? 'hidden' : 'disabled';
-  }
-  readActiveCues();
 }
 
 function srtToVtt(text: string): string {
@@ -383,10 +327,6 @@ function clearUploadedSubtitles() {
     if (/^blob:/i.test(s.path)) URL.revokeObjectURL(s.path);
   });
   uploadedSubtitles.value = [];
-  if (lastDynamicBlobUrl) {
-    URL.revokeObjectURL(lastDynamicBlobUrl);
-    lastDynamicBlobUrl = '';
-  }
 }
 
 async function addSubtitleFile(ev: Event) {
@@ -422,7 +362,7 @@ async function addSubtitleFile(ev: Event) {
 async function loadSubtitles() {
   clearUploadedSubtitles();
   onlineSub.resetForNewMedia();
-  subtitles.value = []; selectedSubPath.value = ''; lastSubPath.value = ''; activeCues.value = [];
+  subtitles.value = []; selectedSubPath.value = ''; lastSubPath.value = ''; parsedCues.value = [];
   if (!props.mediaKind || !props.mediaId || props.mediaId <= 0) return;
   try {
     const res = await api.getSubtitles(props.mediaKind, props.mediaId, props.episodeIndex ?? 0);
@@ -502,7 +442,6 @@ function onLoadedMetadata() {
   if (v.readyState >= 1 && v.videoWidth === 0 && v.videoHeight === 0) emit('media-error', 3, '仅解码出音频无视频画面');
   refreshAudioTracks();
   updateBuffered();
-  syncTextTrack();
 }
 
 const displayDuration = computed(() =>
@@ -513,6 +452,9 @@ const displayCurrentTime = computed(() =>
 );
 const displayBufferedEnd = computed(() =>
   props.remuxMode ? (props.remuxOffsetSec || 0) + bufferedEnd.value : bufferedEnd.value
+);
+const activeCues = computed(() =>
+  selectedSubPath.value ? getActiveVttCues(parsedCues.value, displayCurrentTime.value, subtitleOffset.value) : []
 );
 
 function onTimeUpdate() {
@@ -971,8 +913,17 @@ function onDocumentMouseDown(ev: MouseEvent) {
   }
 }
 
+// Reload subtitles ONLY when the media identity changes (not on remux-seek or HLS src upgrade)
 watch(
-  () => [props.src, props.mediaKind, props.mediaId, props.episodeIndex],
+  () => [props.mediaKind, props.mediaId, props.episodeIndex] as const,
+  () => {
+    void loadSubtitles();
+  },
+  { immediate: true }
+);
+
+watch(
+  () => props.src,
   () => {
     didInitialSeek = false;
     isPlaying.value = false;
@@ -982,9 +933,7 @@ watch(
     currentTime.value = 0;
     duration.value = 0;
     bufferedEnd.value = 0;
-    void loadSubtitles();
-  },
-  { immediate: true }
+  }
 );
 
 watch(volume, (val) => { try { localStorage.setItem(VOLUME_STORAGE_KEY, String(val)); } catch {} });
@@ -994,8 +943,8 @@ watch(subSize, (val) => { try { localStorage.setItem(SUB_SIZE_STORAGE_KEY, val);
 watch(subtitleOffset, (val) => { try { localStorage.setItem(SUB_OFFSET_STORAGE_KEY, String(val)); } catch {} });
 watch(selectedSubPath, (path) => {
   if (path) lastSubPath.value = path;
-  void nextTick().then(() => syncTextTrack());
-});
+  void loadSelectedSubtitleCues(path);
+}, { immediate: true });
 watch([settingsOpen, () => contextMenu.value.visible], ([open, menuOpen]) => { if (!open && !menuOpen) holdControls(); });
 watch(controlsVisible, (vis) => { if (!vis) controlsHovered.value = false; });
 watch(effMuted, (quiet) => { const v = videoRef.value; if (v) v.muted = quiet; });
@@ -1021,6 +970,7 @@ onBeforeUnmount(() => {
   clearControlsTimer();
   stageClick.dispose();
   if (noticeTimer !== null) clearTimeout(noticeTimer);
+  if (subAbortCtrl) { subAbortCtrl.abort(); subAbortCtrl = null; }
   clearUploadedSubtitles();
   destroyHls();
   const v = videoRef.value;
@@ -1099,6 +1049,7 @@ defineExpose({
         @loadedmetadata="onLoadedMetadata"
         @resize="refreshVideoInfo"
         @timeupdate="onTimeUpdate"
+        @seeked="onTimeUpdate"
         @progress="updateBuffered"
         @play="onPlay"
         @pause="onPause"
@@ -1107,19 +1058,7 @@ defineExpose({
         @canplay="isBuffering = false; mediaErrorText = ''"
         @error="onMediaError"
         @volumechange="onVolumeChangeEvent"
-      >
-        <track
-          v-if="activeSubUrl"
-          ref="trackRef"
-          :key="activeSubUrl"
-          kind="subtitles"
-          :src="activeSubUrl"
-          label="外挂字幕"
-          srclang="zh"
-          default
-          @load="syncTextTrack"
-        />
-      </video>
+      />
 
       <!-- 自定义字幕渲染层：跟随全屏/字号即时响应；浮动底栏显示时自动抬高避免遮挡 -->
       <div

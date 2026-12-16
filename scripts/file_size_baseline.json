@@ -4,7 +4,7 @@
   "apps/album/app/server/spatial_album/autobangumi.py": 1447,
   "apps/album/frontend/src/components/HoneyviewLightbox.vue": 609,
   "apps/album/frontend/src/components/PhotoBrowser.vue": 774,
-  "apps/album/frontend/src/components/ProVideoPlayer.vue": 1284,
+  "apps/album/frontend/src/components/ProVideoPlayer.vue": 1223,
   "apps/album/frontend/src/components/hub/HubBangumiPanel.vue": 1123,
   "apps/album/frontend/src/components/hub/HubSearchPanel.vue": 647,
   "apps/album/frontend/src/components/movies/MovieCardGrid.vue": 974,

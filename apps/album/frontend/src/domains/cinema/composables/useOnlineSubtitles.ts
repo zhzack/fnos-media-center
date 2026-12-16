@@ -38,8 +38,9 @@ export function shouldTriggerAutoSubtitle(
   meta: SubtitleMeta | null | undefined,
   markedHardsub: boolean,
 ): boolean {
-  if (localCount > 0 || markedHardsub) return false;
-  return Boolean(meta?.should_auto_fetch);
+  if (markedHardsub || !meta?.should_auto_fetch) return false;
+  if (localCount > 0 && meta.status !== 'embedded_text') return false;
+  return true;
 }
 
 export function useOnlineSubtitles(opts: {

@@ -26,6 +26,7 @@ from spatial_album.subtitle_tools import (  # noqa: E402
     build_default_subtitle_query,
     has_hardsub_filename_hint,
     inspect_subtitle_context,
+    list_subtitles_for_dir,
 )
 
 
@@ -130,3 +131,26 @@ def test_structured_logging_is_idempotent_and_assrt_skips_without_token() -> Non
     assert logger1 is logger2
     assert len(logger2.handlers) == handler_count and handler_count >= 1
     assert search_assrt_subtitles("Oppenheimer 2023", token="") == []
+
+
+def test_embedded_subtitle_ranking_demotes_forced_and_foreign_only_allows_zh_auto_fetch(tmp_path: Path) -> None:
+    vid = tmp_path / "Paprika (2006).mkv"
+    vid.write_bytes(b"0" * 1024)
+    fake_embedded = [
+        {"label": "[内封] FORCED (eng) (SUBRIP)", "name": "embedded_2.vtt", "ext": ".subrip", "path": "embedded:2", "embedded": True, "stream_index": 2, "language": "eng"},
+        {"label": "[内封] English (SUBRIP)", "name": "embedded_3.vtt", "ext": ".subrip", "path": "embedded:3", "embedded": True, "stream_index": 3, "language": "eng"},
+    ]
+    with patch("spatial_album.subtitle_tools.probe_embedded_subtitles", return_value=list(fake_embedded)):
+        ranked = list_subtitles_for_dir(tmp_path, vid.stem, video_path=vid, include_embedded=True)
+    assert [it["path"] for it in ranked] == ["embedded:3", "embedded:2"]
+
+    movie = {"title": "红辣椒", "original_title": "パプリカ", "year": "2006", "country": "日本"}
+    with patch("spatial_album.subtitle_tools.probe_media_subtitle_signals", return_value={"bitmap_tracks": [], "audio_langs": ["eng"]}):
+        meta_foreign = inspect_subtitle_context(tmp_path, vid, ranked, movie)
+        assert meta_foreign["status"] == "embedded_text"
+        assert meta_foreign["should_auto_fetch"] is True
+
+        zh_items = [{"label": "[内封] 简体中文 (SUBRIP)", "path": "embedded:4", "embedded": True, "language": "chi"}]
+        meta_zh = inspect_subtitle_context(tmp_path, vid, zh_items, movie)
+        assert meta_zh["status"] == "embedded_text"
+        assert meta_zh["should_auto_fetch"] is False

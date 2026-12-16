@@ -156,10 +156,9 @@ def register_cinema_subtitle_routes(
     @app.post("/api/v1/movies/{movie_id}/subtitles/auto-match")
     def auto_match_movie_subtitle(movie_id: int, req: SubtitleAutoMatchReq) -> dict[str, Any]:
         movie, folder, video_path, items, meta = _list_and_inspect(movie_id, req.episode_index)
-        if items:
-            return {"ok": True, "matched": False, "skipped_reason": "already_has_local", "track": items[0], "items": items, "meta": meta}
         if not meta.get("should_auto_fetch"):
-            return {"ok": True, "matched": False, "skipped_reason": meta.get("status", "skipped"), "track": None, "items": [], "meta": meta}
+            reason = "already_has_local" if items else meta.get("status", "skipped")
+            return {"ok": True, "matched": False, "skipped_reason": reason, "track": items[0] if items else None, "items": items, "meta": meta}
         if not video_path.is_file():
             return {"ok": True, "matched": False, "skipped_reason": "video_missing", "track": None, "items": [], "meta": meta}
 
