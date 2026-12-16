@@ -22,6 +22,27 @@ def get_request_id() -> str:
     return _request_id_var.get()
 
 
+class _RequestIdFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.request_id = get_request_id() or "-"
+        return True
+
+
+def configure_logging(level: int = logging.INFO) -> logging.Logger:
+    """Configure structured logging for `spatial_album.*` once without duplicating handlers."""
+    root = logging.getLogger("spatial_album")
+    if not any(getattr(h, "_spatial_album_structured", False) for h in root.handlers):
+        handler = logging.StreamHandler()
+        handler.setFormatter(
+            logging.Formatter("%(asctime)s %(levelname)s [%(name)s] [req=%(request_id)s] %(message)s")
+        )
+        handler.addFilter(_RequestIdFilter())
+        setattr(handler, "_spatial_album_structured", True)
+        root.addHandler(handler)
+    root.setLevel(level)
+    return root
+
+
 def _resolve_request_id(request: Request) -> str:
     cur = _request_id_var.get()
     if cur:
@@ -34,7 +55,8 @@ def _resolve_request_id(request: Request) -> str:
 
 
 def install_observability(app: FastAPI) -> None:
-    """Attach X-Request-Id middleware and unified error handlers preserving legacy `detail`."""
+    """Attach X-Request-Id middleware, structured logging, and unified error handlers."""
+    configure_logging()
 
     @app.middleware("http")
     async def request_context_middleware(request: Request, call_next):

@@ -286,6 +286,7 @@ onUnmounted(() => { resetSessionSplit(); lifecycle.unmount(); });
             @batch-scrape="scrape.clientScrapeMode.value ? scrape.startClientBatchScrape(catalog.category.value) : catalog.handleBatchScrapeUnscraped()"
             @backfill-posters="scrape.startMissingPosterBackfill(catalog.category.value)"
             @backfill-metadata="catalog.handleBackfillMetadata"
+            @backfill-subtitles="catalog.handleBackfillSubtitles"
             @batch-organize-jav="catalog.handleBatchOrganizeJav"
             @rescan="catalog.handleRescan(true)"
             @open-libraries="catalog.showLibModal.value = true"

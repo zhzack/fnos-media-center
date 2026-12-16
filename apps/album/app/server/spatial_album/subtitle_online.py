@@ -14,6 +14,8 @@ import gzip
 import hashlib
 import io
 import json
+import logging
+import os
 from pathlib import Path
 import re
 from typing import Any
@@ -22,6 +24,8 @@ import urllib.request
 import zipfile
 
 from spatial_album.subtitle_tools import SUB_EXTS, render_subtitle_as_vtt
+
+logger = logging.getLogger("spatial_album.subtitles")
 
 _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0 Safari/537.36"
 _MAX_SUB_BYTES = 5 * 1024 * 1024
@@ -105,7 +109,8 @@ def search_thunder_subtitles(video_path: Path | None, *, proxy: str = "") -> lis
         cid = compute_thunder_cid(video_path)
         raw = _http_get_bytes(f"http://sub.xmp.sandai.net:8000/subxl/{cid}.json", proxy=proxy, timeout=7.0)
         data = json.loads(raw.decode("utf-8", errors="ignore"))
-    except Exception:
+    except Exception as exc:
+        logger.debug("thunder subtitle lookup failed for %s: %s", video_path.name, exc)
         return []
     out: list[dict[str, Any]] = []
     for item in data.get("sublist") or []:
@@ -159,7 +164,8 @@ def search_shooter_subtitles(video_path: Path | None, *, proxy: str = "") -> lis
         if not raw or not raw.startswith("["):
             return []
         rows = json.loads(raw)
-    except Exception:
+    except Exception as exc:
+        logger.debug("thunder subtitle lookup failed for %s: %s", video_path.name, exc)
         return []
     out: list[dict[str, Any]] = []
     for idx, row in enumerate(rows):
@@ -196,7 +202,8 @@ def search_subtitlecat_subtitles(query: str, *, proxy: str = "", limit: int = 6)
     try:
         url = f"https://www.subtitlecat.com/index.php?search={urllib.parse.quote(q)}"
         html = _http_get_bytes(url, proxy=proxy, timeout=8.0).decode("utf-8", errors="ignore")
-    except Exception:
+    except Exception as exc:
+        logger.debug("subtitlecat lookup failed for %s: %s", q, exc)
         return []
     matches = re.findall(r'href="(subs/\d+/[^"]+\.html)"[^>]*>([^<]{2,140})<', html)
     if not matches:
@@ -268,7 +275,8 @@ def search_opensubtitles_stremio(
             timeout=7.0,
         )
         subs = json.loads(raw.decode("utf-8", errors="ignore")).get("subtitles") or []
-    except Exception:
+    except Exception as exc:
+        logger.debug("opensubtitles stremio lookup failed for %s: %s", ident, exc)
         return []
     preferred: list[dict[str, Any]] = []
     for s in subs:
@@ -307,6 +315,54 @@ def search_opensubtitles_stremio(
     return preferred
 
 
+def search_assrt_subtitles(query: str, *, token: str = "", proxy: str = "", limit: int = 5) -> list[dict[str, Any]]:
+    """Optional ASSRT (伪射手) Chinese fansub search when an ASSRT token is configured."""
+    tok = str(token or os.environ.get("ASSRT_TOKEN") or "").strip()
+    q = str(query or "").strip()
+    if not tok or not q:
+        return []
+    try:
+        qs = urllib.parse.urlencode({"token": tok, "q": q, "cnt": str(min(limit, 8)), "no_muxer": "1"})
+        raw = _http_get_bytes(f"https://api.assrt.net/v1/sub/search?{qs}", proxy=proxy, timeout=7.0)
+        subs = ((json.loads(raw.decode("utf-8", errors="ignore")).get("sub") or {}).get("subs") or [])
+    except Exception as exc:
+        logger.debug("assrt search failed for %r: %s", q, exc)
+        return []
+    out: list[dict[str, Any]] = []
+    for row in subs[:limit]:
+        sub_id = row.get("id")
+        if not sub_id:
+            continue
+        try:
+            dqs = urllib.parse.urlencode({"token": tok, "id": str(sub_id)})
+            draw = _http_get_bytes(f"https://api.assrt.net/v1/sub/detail?{dqs}", proxy=proxy, timeout=7.0)
+            detail_list = ((json.loads(draw.decode("utf-8", errors="ignore")).get("sub") or {}).get("subs") or [])
+            if not detail_list:
+                continue
+            dobj = detail_list[0]
+            url = str(dobj.get("url") or "").strip()
+            if not url.startswith(("http://", "https://")):
+                continue
+            name = _clean_sub_name(str(dobj.get("filename") or row.get("native_name") or f"assrt_{sub_id}.srt"))
+            ext = _extract_ext(name, url)
+            lang_code, lang_label = _detect_lang_label(name, str((row.get("lang") or {}).get("desc") or "中文"))
+            out.append({
+                "source": "assrt",
+                "source_label": "🌐 伪射手 ASSRT",
+                "hash_match": False,
+                "name": name,
+                "ext": ext,
+                "lang": lang_code if lang_code != "und" else "zh",
+                "lang_label": lang_label if lang_code != "und" else "中文",
+                "url": url,
+                "score": 82 if lang_label == "中英双语" else 76,
+            })
+        except Exception as exc:
+            logger.debug("assrt detail failed for id=%s: %s", sub_id, exc)
+            continue
+    return out
+
+
 def search_online_subtitles(
     video_path: Path | None,
     *,
@@ -319,18 +375,21 @@ def search_online_subtitles(
     episode: int | None = None,
     query: str = "",
     proxy: str = "",
+    assrt_token: str = "",
     limit: int = 16,
 ) -> list[dict[str, Any]]:
     """Aggregate hash-exact & query-based online subtitle candidates ranked by quality."""
     manual_q = str(query or "").strip()
     auto_q = manual_q or " ".join(x for x in (original_title or title, year) if x).strip()
     tasks: list[tuple[str, Any]] = []
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=5) as pool:
         if video_path and video_path.is_file() and not manual_q:
             tasks.append(("thunder", pool.submit(search_thunder_subtitles, video_path, proxy=proxy)))
             tasks.append(("shooter", pool.submit(search_shooter_subtitles, video_path, proxy=proxy)))
         if auto_q:
             tasks.append(("subtitlecat", pool.submit(search_subtitlecat_subtitles, auto_q, proxy=proxy)))
+            if assrt_token or os.environ.get("ASSRT_TOKEN"):
+                tasks.append(("assrt", pool.submit(search_assrt_subtitles, auto_q, token=assrt_token, proxy=proxy)))
         if imdb_id and not manual_q:
             tasks.append((
                 "opensubtitles",
@@ -344,10 +403,11 @@ def search_online_subtitles(
                 ),
             ))
         raw_items: list[dict[str, Any]] = []
-        for _, fut in tasks:
+        for provider, fut in tasks:
             try:
                 raw_items.extend(fut.result(timeout=10.0) or [])
-            except Exception:
+            except Exception as exc:
+                logger.debug("subtitle provider %s failed: %s", provider, exc)
                 continue
 
     dedup: list[dict[str, Any]] = []

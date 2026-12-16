@@ -15,10 +15,12 @@ for extra_dir in (REPO_ROOT / "packages", REPO_ROOT / "apps" / "album" / "app" /
     if str(extra_dir) not in sys.path:
         sys.path.insert(0, str(extra_dir))
 
+from spatial_album.platform.observability import configure_logging  # noqa: E402
 from spatial_album.subtitle_online import (  # noqa: E402
     compute_shooter_hash,
     compute_thunder_cid,
     download_and_save_subtitle,
+    search_assrt_subtitles,
 )
 from spatial_album.subtitle_tools import (  # noqa: E402
     build_default_subtitle_query,
@@ -119,3 +121,12 @@ def test_download_and_save_subtitle_handles_srt_zip_collision_and_html_guard(tmp
         with pytest.raises(ValueError):
             download_and_save_subtitle("https://example.test/bad.srt", video_path=vid, lang="zh", ext_hint=".srt", source="bad")
     assert not list(tmp_path.glob(".tmp_*"))
+
+
+def test_structured_logging_is_idempotent_and_assrt_skips_without_token() -> None:
+    logger1 = configure_logging()
+    handler_count = len(logger1.handlers)
+    logger2 = configure_logging()
+    assert logger1 is logger2
+    assert len(logger2.handlers) == handler_count and handler_count >= 1
+    assert search_assrt_subtitles("Oppenheimer 2023", token="") == []

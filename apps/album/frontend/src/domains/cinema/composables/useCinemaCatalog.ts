@@ -359,6 +359,20 @@ export function useCinemaCatalog(deps: CatalogDeps) {
     }
   }
 
+  async function handleBackfillSubtitles() {
+    try {
+      const res = await movieApi.backfillSubtitles(category.value);
+      if (!res.queued || !res.target_count) {
+        deps.showToast(res.message || '暂无需要补齐字幕的外语影片', 'info', 2800);
+        return;
+      }
+      deps.showToast(`已发起「批量补齐外语片中文字幕」后台任务（${res.target_count} 部）`, 'ok');
+      deps.onOpenTasks();
+    } catch (err: any) {
+      deps.showToast('发起字幕补齐失败: ' + err.message, 'error');
+    }
+  }
+
   async function handleBatchOrganizeJav() {
     try {
       await movieApi.organizeJavBatch({ only_unscraped: false });
@@ -552,7 +566,7 @@ export function useCinemaCatalog(deps: CatalogDeps) {
     posterBump, showLibModal, organizingId, scrapingId, activeActor,
     actorMovies, actorMoviesLoading,
     loadLibraries, loadMovies, loadHistory, loadWatchlist, handleRescan,
-    handleBatchScrapeUnscraped, handleBackfillMetadata, handleBatchOrganizeJav,
+    handleBatchScrapeUnscraped, handleBackfillMetadata, handleBackfillSubtitles, handleBatchOrganizeJav,
     saveEditMovieLib, handleAddMovieLib, handleDeleteMovieLib,
     selectAllSidebar, resetFilters, toggleOnlyLiked, toggleOnlyWatched,
     saveMoviesBrowseState, restoreBrowseStateFromSession, setupWallLifecycle,

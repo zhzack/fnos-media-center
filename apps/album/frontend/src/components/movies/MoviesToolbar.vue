@@ -64,6 +64,7 @@ const emit = defineEmits<{
   (e: 'batch-scrape'): void;
   (e: 'backfill-posters'): void;
   (e: 'backfill-metadata'): void;
+  (e: 'backfill-subtitles'): void;
   (e: 'batch-organize-jav'): void;
   (e: 'rescan'): void;
   (e: 'open-libraries'): void;
@@ -281,6 +282,7 @@ function toggleMultiCatMode() {
             <button class="mw-manage-item" @click="manageMenuOpen = false; emit('batch-scrape')">✨ 批量刮削未匹配</button>
             <button class="mw-manage-item" @click="manageMenuOpen = false; emit('backfill-posters')">🖼️ 补齐缺失封面</button>
             <button class="mw-manage-item" @click="manageMenuOpen = false; emit('backfill-metadata')">🌍 补全地区与系列</button>
+            <button class="mw-manage-item" @click="manageMenuOpen = false; emit('backfill-subtitles')">💬 补齐外语片中文字幕</button>
             <button v-if="!hideJav && (category === 'jav' || category === '')" class="mw-manage-item" @click="manageMenuOpen = false; emit('batch-organize-jav')">📦 批量整理 JAV</button>
             <div class="mw-manage-divider"></div>
             <button class="mw-manage-item" @click="manageMenuOpen = false; emit('open-libraries')">🗂️ 管理影视库目录 ({{ visibleLibraries.length }})</button>
@@ -655,40 +657,12 @@ function toggleMultiCatMode() {
   font-weight: 600;
 }
 
-.mw-f-year-select {
-  padding: 2px 8px;
-  font-size: 12px;
-}
-
-.mw-f-footer {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  padding-top: 6px;
-  border-top: 1px solid var(--border-subtle);
-}
-
-.mw-f-collapse {
-  border: none;
-  background: transparent;
-  color: var(--fg-muted);
-  font-size: 12px;
-  padding: 2px 10px;
-}
-
-.mw-f-collapse:hover {
-  color: var(--fg-default);
-}
-
+.mw-f-year-select { padding: 2px 8px; font-size: 12px; }
+.mw-f-footer { display: flex; align-items: center; justify-content: center; gap: 14px; padding-top: 6px; border-top: 1px solid var(--border-subtle); }
+.mw-f-collapse { border: none; background: transparent; color: var(--fg-muted); font-size: 12px; padding: 2px 10px; }
+.mw-f-collapse:hover { color: var(--fg-default); }
 @media (max-width: 720px) {
-  .mw-f-row {
-    flex-direction: column;
-    gap: 4px;
-  }
-
-  .mw-f-label {
-    width: auto;
-  }
+  .mw-f-row { flex-direction: column; gap: 4px; }
+  .mw-f-label { width: auto; }
 }
 </style>

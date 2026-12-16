@@ -121,6 +121,12 @@ export const movieApi = {
       meta?: SubtitleMeta;
     }>(`/api/v1/movies/${movieId}/subtitles/auto-match`, { episode_index: episodeIndex }),
 
+  backfillSubtitles: (category: string = '', limit: number = 120) =>
+    postJson<{ queued: boolean; target_count: number; message?: string; task?: any }>(
+      '/api/v1/movies/subtitles/backfill',
+      { category, limit }
+    ),
+
   getMovieCandidates: (
     movieId: number,
     query: string = '',

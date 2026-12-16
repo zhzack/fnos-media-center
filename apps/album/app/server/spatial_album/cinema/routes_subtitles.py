@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any, Callable
 
@@ -17,6 +18,8 @@ from spatial_album.subtitle_tools import (
     inspect_subtitle_context,
     list_subtitles_for_dir,
 )
+
+logger = logging.getLogger("spatial_album.cinema.subtitles")
 
 
 class SubtitleSearchReq(BaseModel):
@@ -36,11 +39,18 @@ class SubtitleAutoMatchReq(BaseModel):
     episode_index: int = 0
 
 
+class SubtitleBackfillReq(BaseModel):
+    category: str = ""
+    limit: int = 120
+
+
 def register_cinema_subtitle_routes(
     app: FastAPI,
     *,
     store: Any,
     movie_store: Any,
+    task_mgr: Any = None,
+    hide_jav: Callable[[], bool] | None = None,
     scraper_config: Callable[[], ScraperConfig],
     get_visible_movie: Callable[[int], dict[str, Any]],
     render_scoped_vtt: Callable[[list[Path], str, float], PlainTextResponse],
@@ -194,3 +204,85 @@ def register_cinema_subtitle_routes(
                 "meta": new_meta,
             }
         return {"ok": True, "matched": False, "skipped_reason": "no_online_match", "track": None, "items": [], "meta": meta}
+
+    @app.post("/api/v1/movies/subtitles/backfill")
+    def backfill_library_subtitles(req: SubtitleBackfillReq) -> dict[str, Any]:
+        """Queue a background job to auto-fetch Chinese subtitles for foreign movies lacking text subs."""
+        if task_mgr is None:
+            raise HTTPException(status_code=503, detail="后台任务服务未就绪")
+        listed = movie_store.list_movies(
+            category=req.category or "",
+            limit=max(1, min(int(req.limit or 120), 400)),
+            offset=0,
+            exclude_categories=["jav"] if (hide_jav and hide_jav()) else None,
+        )
+        candidates_movies: list[dict[str, Any]] = []
+        for m in listed.get("movies") or []:
+            videos = m.get("videos") or []
+            if not videos or m.get("category") == "jav":
+                continue
+            vp = Path(videos[0].get("path") or "")
+            folder = Path(m.get("folder_path") or vp.parent)
+            if not vp.is_file():
+                continue
+            existing = list_subtitles_for_dir(folder, vp.stem, video_path=vp, include_embedded=True)
+            if existing:
+                continue
+            meta = inspect_subtitle_context(folder, vp, existing, m)
+            if meta.get("should_auto_fetch"):
+                candidates_movies.append(m)
+
+        if not candidates_movies:
+            return {"queued": False, "target_count": 0, "message": "暂无需要补齐字幕的外语影片"}
+
+        def _worker(progress_cb: Callable[[int, int, str], None]) -> dict[str, Any]:
+            cfg = scraper_config()
+            matched = 0
+            failed = 0
+            total = len(candidates_movies)
+            for idx, m in enumerate(candidates_movies, start=1):
+                title = str(m.get("title") or f"#{m.get('movie_id')}")
+                progress_cb(idx, total, f"正在匹配字幕：{title} ({idx}/{total})")
+                videos = m.get("videos") or []
+                vp = Path(videos[0].get("path") or "")
+                ep = videos[0]
+                cands = search_online_subtitles(
+                    vp,
+                    title=title,
+                    original_title=str(m.get("original_title") or ""),
+                    year=str(m.get("year") or ""),
+                    imdb_id=str(m.get("imdb_id") or ""),
+                    category=str(m.get("category") or "movie"),
+                    season=ep.get("season"),
+                    episode=ep.get("episode"),
+                    proxy=cfg.http_proxy or "",
+                )
+                zh_pool = [c for c in cands if c.get("lang") == "zh"] or cands[:1]
+                ok = False
+                for cand in zh_pool[:3]:
+                    try:
+                        download_and_save_subtitle(
+                            cand["url"],
+                            video_path=vp,
+                            lang=str(cand.get("lang") or "zh"),
+                            ext_hint=str(cand.get("ext") or ".srt"),
+                            source=str(cand.get("source") or "batch"),
+                            proxy=cfg.http_proxy or "",
+                        )
+                        ok = True
+                        break
+                    except Exception as exc:
+                        logger.debug("backfill subtitle candidate failed for %s: %s", title, exc)
+                if ok:
+                    matched += 1
+                else:
+                    failed += 1
+            logger.info("subtitle backfill finished total=%d matched=%d failed=%d", total, matched, failed)
+            return {"total": total, "matched": matched, "failed": failed}
+
+        task = task_mgr.submit(
+            "backfill_subtitles",
+            f"批量补齐外语片中文字幕（{len(candidates_movies)} 部）",
+            _worker,
+        )
+        return {"queued": True, "target_count": len(candidates_movies), "task": task}
