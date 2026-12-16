@@ -10,7 +10,7 @@ import re
 import time
 from typing import Any
 
-from media_core.titles import strip_ad_prefix
+from media_core.titles import is_promo_ad_filename, strip_ad_prefix
 from spatial_album.thumbs import VIDEO_EXTS
 from spatial_album.cinema.parsing import (
     FANART_NAMES,
@@ -36,10 +36,13 @@ logger = logging.getLogger("spatial_album.movies")
 
 _INCOMPLETE_MARKERS = (".aria2", ".!qb", ".part", ".crdownload")
 _SPARSE_ZERO_CHECK_MIN_BYTES = 10 * 1024 * 1024
+_AD_PROMO_MAX_BYTES = 50 * 1024 * 1024
 
 
 def _is_incomplete_video(vp: Path) -> bool:
-    """Detect unfinished download placeholders (`.aria2`/`.!qB` sidecar or >=10MB all-zero header)."""
+    """Detect unfinished download placeholders, AppleDouble junk, or small BT promo-ad stubs."""
+    if vp.name.startswith("._"):
+        return True
     s = str(vp)
     for suf in _INCOMPLETE_MARKERS:
         if os.path.isfile(s + suf) or os.path.isfile(str(vp.parent) + suf):
@@ -47,6 +50,8 @@ def _is_incomplete_video(vp: Path) -> bool:
     try:
         sz = vp.stat().st_size
         if sz <= 0:
+            return True
+        if sz < _AD_PROMO_MAX_BYTES and is_promo_ad_filename(vp.name):
             return True
         if sz >= _SPARSE_ZERO_CHECK_MIN_BYTES:
             with vp.open("rb") as fh:

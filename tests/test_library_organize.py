@@ -527,3 +527,36 @@ def test_open_sqlite_pragmas_and_security_middleware_and_async_apply(tmp_path: P
             break
         time.sleep(0.05)
     assert final_task is not None and final_task["status"] == "done"
+
+
+def test_bt_promo_stubs_and_appledouble_filtered_in_reconcile_and_scanner(tmp_path: Path):
+    """BT 站点广告占位文件（如 HDBTHD .MP4/.DOC）与 macOS `._*` 文件应被隔离/忽略，不误伤带前缀正片。"""
+    from media_core.titles import is_promo_ad_filename
+    from spatial_album.cinema.scanner import _is_incomplete_video
+
+    promo_mp4 = "【更多无水印蓝光原盘请访问 www.HDBTHD.com】【更多无水印蓝光原盘请访问 www.HDBTHD.com】.MP4"
+    promo_doc = "【更多无水印蓝光电影请访问 www.HDBTHD.com】【更多无水印蓝光电影请访问 www.HDBTHD.com】.DOC"
+    real_prefixed = "【高清影视之家发布 www.HDBTHD.com】乐高复仇者联盟：红色代码.2023.mkv"
+
+    assert is_promo_ad_filename(promo_mp4) is True
+    assert is_promo_ad_filename("【www.example.com】.mkv") is True
+    assert is_promo_ad_filename("._Ready.Player.One.2018.mkv") is True
+    assert is_promo_ad_filename(real_prefixed) is False
+
+    root = tmp_path / "movies"
+    film_dir = root / "Lego.2023"
+    _touch(film_dir / real_prefixed, 1024 * 1024)
+    _touch(film_dir / promo_mp4, 2048)
+    _touch(film_dir / promo_doc, 512)
+    _touch(film_dir / "._Ready.Player.One.2018.mkv", 4096)
+
+    assert _is_incomplete_video(film_dir / promo_mp4) is True
+    assert _is_incomplete_video(film_dir / "._Ready.Player.One.2018.mkv") is True
+    assert _is_incomplete_video(film_dir / real_prefixed) is False
+
+    plan = plan_media_reconcile(root, library_id="mov_test", category="movie")
+    q_names = {Path(a.src).name for a in plan.actions if a.op == "quarantine"}
+    assert promo_mp4 in q_names
+    assert promo_doc in q_names
+    assert "._Ready.Player.One.2018.mkv" in q_names
+    assert real_prefixed not in q_names

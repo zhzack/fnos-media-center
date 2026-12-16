@@ -39,6 +39,7 @@ def configure_logging(level: int = logging.INFO) -> logging.Logger:
         handler.addFilter(_RequestIdFilter())
         setattr(handler, "_spatial_album_structured", True)
         root.addHandler(handler)
+    root.propagate = False
     root.setLevel(level)
     return root
 

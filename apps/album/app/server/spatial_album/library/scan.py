@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 from typing import Iterable, Iterator
 
+from media_core.titles import is_promo_ad_filename
+
 from .model import (
     AD_KEYWORDS,
     IMAGE_EXTS,
@@ -50,7 +52,7 @@ def iter_files(root: Path, *, skip_names: Iterable[str] = SKIP_DIR_NAMES) -> Ite
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in skip and not d.startswith(".")]
         for name in filenames:
-            if name.startswith(".") and not name.lower().endswith(".nfo"):
+            if name.startswith(".") and not name.startswith("._") and not name.lower().endswith(".nfo"):
                 continue
             yield Path(dirpath) / name
 
@@ -69,15 +71,15 @@ def collect(root: Path) -> list[FileRec]:
 
 
 def is_ad_like(rec: FileRec, *, keywords: tuple[str, ...] = AD_KEYWORDS, max_bytes: int) -> bool:
-    """广告视频：文件名命中引流关键词，且体积明显小于正片。"""
+    """广告视频：文件名命中引流关键词或纯域名广告括号，且体积明显小于正片。"""
     if not rec.is_video:
         return False
-    name = rec.path.name.lower()
-    hit = any(kw.lower() in name for kw in keywords)
-    return bool(hit and rec.size < max_bytes)
+    return bool(rec.size < max_bytes and is_promo_ad_filename(rec.path.name, keywords=keywords))
 
 
 def is_junk(rec: FileRec) -> bool:
+    if rec.path.name.startswith("._"):
+        return True
     if rec.ext in JUNK_EXTS:
         return True
     if rec.size == 0:

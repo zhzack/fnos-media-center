@@ -80,6 +80,39 @@ _AD_PREFIX_SITE_SEP_RE = re.compile(
     r"^(?:www\.[A-Za-z0-9-]+\.[A-Za-z]{2,6}|[A-Za-z0-9-]+\.(?:com|net|org|cc|cn|tv|me|io|vip|xyz|top|info|club))\s*[-_＠@]\s*",
     re.IGNORECASE,
 )
+_PROMO_BRACKET_DOMAIN_RE = re.compile(
+    r"(?:\[[^\]]*(?:www\.|\.(?:com|net|org|cc|cn|tv|me|io|vip|xyz|top|info|club))[^\]]*\]"
+    r"|【[^】]*(?:www\.|\.(?:com|net|org|cc|cn|tv|me|io|vip|xyz|top|info|club))[^】]*】)",
+    re.IGNORECASE,
+)
+
+# 广告/引流文件名特征（BT 搬运站与 JAV 发布包常见）；仅含纯引流词，避免误伤带站点前缀的正片
+PROMO_AD_KEYWORDS: tuple[str, ...] = (
+    "直播", "平台推荐", "地址获取", "地址收藏", "最新地址", "最新位址", "社區最新情報",
+    "社区最新情报", "游戏大全", "色中色", "sexinsex", "996gg", "收藏不迷路",
+    "免费观看", "扫码", "加微信", "福利视频",
+    "更多无水印", "无水印蓝光", "无水印高清", "蓝光原盘请访问", "请访问 www.",
+    "请访问www.", "关注公众号", "微信公众号", "宣传视频", "广告片",
+)
+
+
+def is_promo_ad_filename(filename: str, *, keywords: tuple[str, ...] = PROMO_AD_KEYWORDS) -> bool:
+    """Return True if a filename is clearly a BT/pirate-site promo stub or AppleDouble junk."""
+    name = os.path.basename(str(filename or "").strip())
+    if not name:
+        return False
+    if name.startswith("._"):
+        return True
+    low = name.lower()
+    if any(kw.lower() in low for kw in keywords):
+        return True
+    stem, _ = os.path.splitext(name)
+    # Filenames composed *entirely* of domain-bearing brackets like `【... www.example.com】`
+    if _PROMO_BRACKET_DOMAIN_RE.search(stem):
+        remainder = _PROMO_BRACKET_DOMAIN_RE.sub("", stem).strip(" ._-!~")
+        if not remainder:
+            return True
+    return False
 
 
 def strip_ad_prefix(raw: str) -> str:

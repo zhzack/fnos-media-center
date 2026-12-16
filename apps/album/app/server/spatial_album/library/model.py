@@ -9,13 +9,19 @@ import os
 from pathlib import Path
 from typing import Any
 
+from media_core.titles import PROMO_AD_KEYWORDS as AD_KEYWORDS
+
 VIDEO_EXTS = frozenset(
     {".mp4", ".mkv", ".avi", ".wmv", ".mov", ".m4v", ".ts", ".m2ts", ".webm", ".rmvb", ".flv", ".iso", ".mpg", ".mpeg"}
 )
 IMAGE_EXTS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".bmp"})
 SUB_EXTS = frozenset({".srt", ".ass", ".ssa", ".vtt", ".sub", ".idx", ".sup"})
 JUNK_EXTS = frozenset(
-    {".apk", ".rar", ".zip", ".7z", ".txt", ".url", ".html", ".htm", ".exe", ".lnk", ".torrent", ".ini", ".pdf", ".chm"}
+    {
+        ".apk", ".rar", ".zip", ".7z", ".txt", ".url", ".html", ".htm", ".mht",
+        ".exe", ".lnk", ".torrent", ".ini", ".pdf", ".chm", ".doc", ".docx",
+        ".sfv", ".md5", ".nzb", ".nfo_bak",
+    }
 )
 # 下载器/浏览器留下的"还没写完"的控制文件后缀；命中即认定未完成。
 CONTROL_SUFFIXES = (
@@ -27,13 +33,6 @@ SKIP_DIR_NAMES = frozenset(
         "System Volume Information", "@eaDir", "#recycle", "$RECYCLE.BIN", "lost+found",
         ".spatial_album_trash", ".migrate_backup", ".library_quarantine", ".@#local", ".Trash",
     }
-)
-
-# 广告/引流文件名特征（JAV 发布包里常见）；只在"体积远小于正片"时才判广告。
-AD_KEYWORDS = (
-    "直播", "平台推荐", "地址获取", "地址收藏", "最新地址", "最新位址", "社區最新情報",
-    "社区最新情报", "游戏大全", "色中色", "sexinsex", "996gg", "收藏不迷路", "高清影视之家",
-    "免费观看", "扫码", "加微信", "福利视频",
 )
 
 DEFAULT_MIN_VIDEO_BYTES = 20 * 1024 * 1024  # 小于 20MB 的"视频"不可能是正片
