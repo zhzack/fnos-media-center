@@ -15,6 +15,7 @@ SUB_EXTS = {".vtt", ".srt", ".ass", ".ssa"}
 _EMBEDDED_TEXT_SUB_CODECS = {"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text", "ttml"}
 _EMBEDDED_BITMAP_SUB_CODECS = {"hdmv_pgs_subtitle", "pgssub", "dvd_subtitle", "vobsub", "dvb_subtitle", "xsub"}
 _ZH_LANG_TOKENS = ("zh", "chi", "zho", "cmn", "chs", "cht", "简", "繁", "中", "国语", "粤语", "cantonese", "mandarin")
+_ZH_WORD_RE = re.compile(r"(?:^|[\s._\-\[\(\/])(?:sc|tc|gb|big5)(?:$|[\s._\-\]\)\/])", re.IGNORECASE)
 _HARDSUB_CN_RE = re.compile(r"(?:中文字幕|中字|硬字幕|内嵌|双语|简日|繁日|简中|繁中|简英|繁英|国粤双语)", re.IGNORECASE)
 _HARDSUB_TOKEN_RE = re.compile(
     r"(?:^|[\s._\-\[\(])(?:chs|cht|sc|tc|zh[-_]?cn|zh[-_]?tw|subbed|csub)(?:$|[\s._\-\]\)])|(?:[-_]c)(?:\.[^.]+)?$",
@@ -128,6 +129,9 @@ def extract_embedded_subtitle_vtt(
                 "error",
                 "-i",
                 str(video_path),
+                "-vn",
+                "-an",
+                "-dn",
                 "-map",
                 f"0:{int(stream_index)}",
                 "-f",
@@ -136,7 +140,7 @@ def extract_embedded_subtitle_vtt(
             ],
             capture_output=True,
             text=True,
-            timeout=25,
+            timeout=60,
             check=False,
         )
         if proc.returncode != 0 or not tmp_vtt.is_file():
@@ -319,7 +323,7 @@ def probe_media_subtitle_signals(video_path: Path | None) -> dict[str, Any]:
 
 def _is_chinese_token(val: str) -> bool:
     low = str(val or "").lower()
-    return any(tok in low for tok in _ZH_LANG_TOKENS)
+    return any(tok in low for tok in _ZH_LANG_TOKENS) or bool(_ZH_WORD_RE.search(low))
 
 
 def build_default_subtitle_query(movie: dict[str, Any] | None, video_path: Path | None = None) -> str:

@@ -154,3 +154,9 @@ def test_embedded_subtitle_ranking_demotes_forced_and_foreign_only_allows_zh_aut
         meta_zh = inspect_subtitle_context(tmp_path, vid, zh_items, movie)
         assert meta_zh["status"] == "embedded_text"
         assert meta_zh["should_auto_fetch"] is False
+
+        # SC/TC ASS labels (e.g. movieId=73) count as Chinese; words like "Description" do not
+        sc_items = [{"label": "[内封] SC (ASS)", "path": "embedded:3", "embedded": True, "language": ""}]
+        assert inspect_subtitle_context(tmp_path, vid, sc_items, movie)["should_auto_fetch"] is False
+        desc_items = [{"label": "[内封] Audio Description (eng) (SUBRIP)", "path": "embedded:5", "embedded": True, "language": "eng"}]
+        assert inspect_subtitle_context(tmp_path, vid, desc_items, movie)["should_auto_fetch"] is True
