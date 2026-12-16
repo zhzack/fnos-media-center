@@ -160,21 +160,21 @@ function toggleOnlineSubSearch() {
         </template>
 
         <template v-else-if="tab === 'audio'">
-          <template v-if="audioTracks.length">
-            <button
-              v-for="t in audioTracks"
-              :key="t.index"
-              class="pvp-sub-row"
-              :class="{ selected: t.enabled }"
-              @click="emit('select-audio-track', t.index)"
-            >
+          <template v-if="audioTracks.length > 1">
+            <div class="pvp-sub-hint">检测到 {{ audioTracks.length }} 条真实音轨，点击即可切换：</div>
+            <button v-for="t in audioTracks" :key="t.index" class="pvp-sub-row" :class="{ selected: t.enabled }" @click="emit('select-audio-track', t.index)">
               <span class="pvp-radio" :class="{ on: t.enabled }"></span>
               <span>{{ t.label }}</span>
             </button>
           </template>
-          <div v-else class="pvp-empty">
-            当前为默认音轨（浏览器仅在多音轨封装且开启实验特性时暴露音轨切换列表）。
-          </div>
+          <template v-else-if="audioTracks.length === 1">
+            <div class="pvp-sub-row selected">
+              <span class="pvp-radio on"></span>
+              <span>{{ audioTracks[0].label }}</span>
+              <span class="pvp-sub-path">单音轨</span>
+            </div>
+          </template>
+          <div v-else class="pvp-empty">当前影片仅含默认单音轨（或音轨信息正在探测中）。</div>
         </template>
 
         <template v-else-if="tab === 'stream'">

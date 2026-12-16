@@ -13,6 +13,7 @@ const props = defineProps<{
   muted: boolean;
   playbackRate: number;
   hasSelectedSub: boolean;
+  audioTrackCount?: number;
   showNavButtons: boolean;
   showPlaylistButton: boolean;
   showTheaterButton?: boolean;
@@ -32,6 +33,7 @@ const emit = defineEmits<{
   (e: 'toggle-mute'): void;
   (e: 'volume-input', ev: Event): void;
   (e: 'select-speed', rate: number): void;
+  (e: 'audio-click'): void;
   (e: 'subtitle-click'): void;
   (e: 'toggle-playlist'): void;
   (e: 'toggle-theater'): void;
@@ -240,22 +242,16 @@ defineExpose({ closePopovers });
         </div>
 
         <button
+          v-if="(audioTrackCount || 0) > 1"
           class="pvp-ctl-btn pvp-ctl-text"
-          :class="{ active: hasSelectedSub }"
-          title="切换字幕 (C)"
-          @click="emit('subtitle-click')"
+          :title="`切换音轨（共 ${audioTrackCount} 条）`"
+          @click="emit('audio-click')"
         >
-          💬 字幕
+          🎵 音轨 ({{ audioTrackCount }})
         </button>
 
-        <button
-          v-if="showPlaylistButton"
-          class="pvp-ctl-btn pvp-ctl-text"
-          title="播放列表 (P)"
-          @click="emit('toggle-playlist')"
-        >
-          📋 列表
-        </button>
+        <button class="pvp-ctl-btn pvp-ctl-text" :class="{ active: hasSelectedSub }" title="切换字幕 (C)" @click="emit('subtitle-click')">💬 字幕</button>
+        <button v-if="showPlaylistButton" class="pvp-ctl-btn pvp-ctl-text" title="播放列表 (P)" @click="emit('toggle-playlist')">📋 列表</button>
 
         <button
           class="pvp-ctl-btn"

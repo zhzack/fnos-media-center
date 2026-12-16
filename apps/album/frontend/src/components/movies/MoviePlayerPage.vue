@@ -5,6 +5,7 @@ import { useToast } from '../../composables/useToast';
 import { formatBytes, formatDuration } from '../../composables/useFormat';
 import type { MovieItem, MovieMediaInfo, PlaylistItem } from '../../types';
 import ProVideoPlayer from '../ProVideoPlayer.vue';
+import { buildAudioTrackOptions, formatAudioTrackLabel } from '../player/audioTracks';
 import PlaylistSidePane from './PlaylistSidePane.vue';
 import PlayerSplitHost from './PlayerSplitHost.vue';
 import PlayerStageOverlay from './PlayerStageOverlay.vue';
@@ -108,6 +109,7 @@ const displayTitle = computed(() => {
 });
 
 const audioTracksList = computed(() => mediaInfo.value?.audio_tracks || []);
+const playerAudioTracks = computed(() => buildAudioTrackOptions(audioTracksList.value, selectedAudioIdx.value));
 const needsAudioRemuxHint = computed(() => {
   const first = audioTracksList.value[selectedAudioIdx.value] || audioTracksList.value[0];
   return Boolean(first?.needs_remux && !remuxMode.value);
@@ -196,9 +198,17 @@ const showSkipIntroBtn = computed(
 );
 
 function formatTrackLabel(t: MovieMediaInfo['audio_tracks'][number], idx: number): string {
-  const parts = [t.title || t.language || `音轨 ${idx + 1}`, t.codec];
-  if (t.channels) parts.push(`${t.channels}ch`);
-  return parts.filter(Boolean).join(' · ');
+  return formatAudioTrackLabel(t, idx);
+}
+
+function onSelectAudioTrack(idx: number) {
+  if (idx === selectedAudioIdx.value && (remuxMode.value || idx === 0)) return;
+  const target = audioTracksList.value[idx];
+  if (idx === 0 && !target?.needs_remux && !transcodeVideo.value) {
+    switchStreamMode(false, 0, false);
+    return;
+  }
+  switchStreamMode(true, idx, transcodeVideo.value);
 }
 
 function canPlayHevc10Native(): boolean {
@@ -670,7 +680,9 @@ defineExpose({
             :remux-offset-sec="playerRemuxMode ? remuxStartSec : 0"
             :known-duration-sec="mediaInfo?.duration_sec || 0"
             :aspect-hint="mainAspect"
+            :external-audio-tracks="playerAudioTracks"
             @video-dimensions="onVideoDimensions"
+            @select-audio-track="onSelectAudioTrack"
             @remux-seek="onRemuxSeek"
             @media-error="onPlayerMediaError"
             @timeupdate="onPlayerTimeUpdate"
@@ -875,54 +887,16 @@ defineExpose({
 .mpp-stage:fullscreen :deep(.pvp-root), .mpp-stage:-webkit-full-screen :deep(.pvp-root) { height: 100% !important; max-width: none !important; }
 .mpp-stage:fullscreen :deep(.pvp-stage), .mpp-stage:-webkit-full-screen :deep(.pvp-stage) { flex: 1 1 0 !important; min-height: 0 !important; height: auto !important; max-height: none !important; aspect-ratio: auto !important; }
 .mpp-stage.stage-idle,
-.mpp-stage.stage-idle :deep(.pvp-stage),
-.mpp-stage.stage-idle :deep(.pvp-video) {
-  cursor: none !important;
-}
-.mpp-stage.stage-idle :deep(.psh-tools) {
-  opacity: 0 !important;
-  pointer-events: none !important;
-}
-
-.mpp-stage:fullscreen .mpp-side-col,
-.mpp-stage:-webkit-full-screen .mpp-side-col {
-  position: fixed;
-  top: 12px;
-  right: 12px;
-  bottom: 84px;
-  width: 310px;
-  z-index: 40;
-  padding: 0;
-}
-
+.mpp-stage.stage-idle :deep(.pvp-stage), .mpp-stage.stage-idle :deep(.pvp-video) { cursor: none !important; }
+.mpp-stage.stage-idle :deep(.psh-tools) { opacity: 0 !important; pointer-events: none !important; }
+.mpp-stage:fullscreen .mpp-side-col, .mpp-stage:-webkit-full-screen .mpp-side-col { position: fixed; top: 12px; right: 12px; bottom: 84px; width: 310px; z-index: 40; padding: 0; }
 @media (max-width: 1020px) {
-  .mpp-stage.with-playlist,
-  .mpp-stage.theater-with-playlist {
-    grid-template-columns: 1fr;
-    grid-template-areas:
-      'video'
-      'below'
-      'side';
-  }
-
-  .mpp-stage.theater-active .mpp-below-col,
-  .mpp-stage.theater-active .mpp-side-col {
-    padding: 0 12px;
-  }
-
-  .mpp-topbar {
-    padding: 8px 12px;
-    flex-wrap: wrap;
-  }
-
-  .mpp-stage {
-    padding: 8px 12px 20px;
-  }
+  .mpp-stage.with-playlist, .mpp-stage.theater-with-playlist { grid-template-columns: 1fr; grid-template-areas: 'video' 'below' 'side'; }
+  .mpp-stage.theater-active .mpp-below-col, .mpp-stage.theater-active .mpp-side-col { padding: 0 12px; }
+  .mpp-topbar { padding: 8px 12px; flex-wrap: wrap; }
+  .mpp-stage { padding: 8px 12px 20px; }
 }
-
-.mpp-pop-wrap {
-  position: relative;
-}
+.mpp-pop-wrap { position: relative; }
 
 .mpp-warn-btn { border-color: var(--warning) !important; background: var(--warning-surface) !important; color: var(--warning) !important; }
 .mpp-hls-note { font-size: 11px; color: var(--fg-muted); margin-top: 6px; line-height: 1.5; }

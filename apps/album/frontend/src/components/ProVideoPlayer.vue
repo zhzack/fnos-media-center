@@ -49,6 +49,8 @@ const props = withDefaults(
     silent?: boolean;
     /** Optional initial aspect ratio (width / height) before video metadata loads. */
     aspectHint?: number;
+    /** Server-probed real audio tracks (ffprobe); enables switching across all codecs & fullscreen. */
+    externalAudioTracks?: { index: number; label: string; enabled: boolean }[];
   }>(),
   {
     episodeIndex: 0,
@@ -83,6 +85,7 @@ const emit = defineEmits<{
   (e: 'media-error', code: number, message: string): void;
   (e: 'request-solo'): void;
   (e: 'video-dimensions', width: number, height: number): void;
+  (e: 'select-audio-track', index: number): void;
 }>();
 
 const rootRef = ref<HTMLDivElement | null>(null);
@@ -180,6 +183,9 @@ const settingsOpen = ref(false);
 const settingsTab = ref<PlayerSettingsTab>('subtitle');
 const contextMenu = ref({ visible: false, x: 0, y: 0 });
 const audioTracks = ref<{ index: number; label: string; enabled: boolean }[]>([]);
+const effectiveAudioTracks = computed(() =>
+  props.externalAudioTracks && props.externalAudioTracks.length > 0 ? props.externalAudioTracks : audioTracks.value
+);
 const videoInfo = ref({ width: 0, height: 0 });
 
 const speedOptions = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
@@ -390,14 +396,22 @@ function refreshAudioTracks() {
 }
 
 function selectAudioTrack(index: number) {
+  if (props.externalAudioTracks && props.externalAudioTracks.length > 0) {
+    emit('select-audio-track', index);
+    return;
+  }
   const video = videoRef.value as any;
   const list = video?.audioTracks || video?.webkitAudioTracks;
   if (!list) return;
-  Array.from(list).forEach((track: any, i: number) => {
-    track.enabled = i === index;
-  });
+  Array.from(list).forEach((track: any, i: number) => { track.enabled = i === index; });
   audioTracks.value = audioTracks.value.map((t) => ({ ...t, enabled: t.index === index }));
   flashOsd(`🔊 已切换音轨 ${index + 1}`);
+}
+
+function onAudioTrackButtonClick() {
+  if (settingsOpen.value && settingsTab.value === 'audio') { settingsOpen.value = false; return; }
+  settingsTab.value = 'audio';
+  settingsOpen.value = true;
 }
 
 function refreshVideoInfo() {
@@ -1119,7 +1133,7 @@ defineExpose({
         v-model:selected-sub-path="selectedSubPath"
         v-model:sub-size="subSize"
         :subtitle-offset="subtitleOffset"
-        :audio-tracks="audioTracks"
+        :audio-tracks="effectiveAudioTracks"
         :video-info="videoInfo"
         :buffer-healthy="bufferHealthy"
         :volume="volume"
@@ -1153,34 +1167,17 @@ defineExpose({
       :floating="floatingControls"
       :is-playing="isPlaying"
       :current-time="displayCurrentTime"
-      :duration="displayDuration"
-      :buffered-end="displayBufferedEnd"
-      :volume="volume"
-      :muted="effMuted"
-      :playback-rate="playbackRate"
-      :has-selected-sub="Boolean(selectedSubPath)"
+      :duration="displayDuration" :buffered-end="displayBufferedEnd" :volume="volume" :muted="effMuted"
+      :playback-rate="playbackRate" :has-selected-sub="Boolean(selectedSubPath)" :audio-track-count="effectiveAudioTracks.length"
       :show-nav-buttons="Boolean(pageActions && (fullscreenTargetId || mediaKind === 'movie'))"
-      :show-playlist-button="Boolean(pageActions && fullscreenTargetId)"
-      :show-theater-button="Boolean(showTheaterButton)"
-      :theater-mode="Boolean(theaterMode)"
-      :settings-open="settingsOpen"
-      :is-any-fullscreen="isAnyFullscreen"
-      @seek="seekAbsolute"
-      @seeking-change="isSeeking = $event"
-      @hover-change="controlsHovered = $event"
-      @hold-controls="holdControls"
-      @toggle-play="togglePlay"
-      @prev="emit('prev')"
-      @next="emit('next')"
-      @toggle-mute="toggleMute"
-      @volume-input="onVolumeInput"
-      @select-speed="onSelectSpeed"
-      @subtitle-click="onSubtitleButtonClick"
-      @toggle-playlist="emit('toggle-playlist')"
-      @toggle-theater="emit('toggle-theater')"
-      @toggle-settings="settingsOpen = !settingsOpen"
-      @toggle-pip="togglePip"
-      @toggle-fullscreen="toggleFullscreen"
+      :show-playlist-button="Boolean(pageActions && fullscreenTargetId)" :show-theater-button="Boolean(showTheaterButton)"
+      :theater-mode="Boolean(theaterMode)" :settings-open="settingsOpen" :is-any-fullscreen="isAnyFullscreen"
+      @seek="seekAbsolute" @seeking-change="isSeeking = $event" @hover-change="controlsHovered = $event"
+      @hold-controls="holdControls" @toggle-play="togglePlay" @prev="emit('prev')" @next="emit('next')"
+      @toggle-mute="toggleMute" @volume-input="onVolumeInput" @select-speed="onSelectSpeed"
+      @audio-click="onAudioTrackButtonClick" @subtitle-click="onSubtitleButtonClick"
+      @toggle-playlist="emit('toggle-playlist')" @toggle-theater="emit('toggle-theater')"
+      @toggle-settings="settingsOpen = !settingsOpen" @toggle-pip="togglePip" @toggle-fullscreen="toggleFullscreen"
     />
   </div>
 </template>
@@ -1192,32 +1189,13 @@ defineExpose({
 .pvp-root.pvp-web-fullscreen { position: fixed; inset: 0; z-index: 9999; width: 100vw; height: 100vh; max-width: none; }
 .pvp-stage { position: relative; width: 100%; height: auto; aspect-ratio: var(--pvp-aspect, 16 / 9); max-height: var(--pvp-max-h, 76vh); min-height: 220px; background: #000; overflow: hidden; display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .pvp-root.pvp-fullscreen .pvp-stage { flex: 1; min-height: 0; height: auto; max-height: none; aspect-ratio: auto; }
-
 .pvp-video { width: 100%; height: 100%; display: block; position: relative; z-index: 1; transition: transform 0.2s ease; }
-
-/* 隐藏浏览器默认 ::cue 字幕，改由下方自定义 DOM 叠层渲染以便随设置动态缩放 */
-.pvp-video::cue {
-  color: transparent;
-  background: transparent;
-}
-
+.pvp-video::cue { color: transparent; background: transparent; }
 .pvp-sub-overlay { position: absolute; left: 5%; right: 5%; bottom: 24px; z-index: 12; pointer-events: none; display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; transition: bottom 0.16s ease; }
-
-.pvp-sub-overlay.pvp-sub-raised {
-  bottom: 78px;
-}
-
-.pvp-sub-line { display: inline-block; padding: 2px 10px; border-radius: 4px; color: #fff; line-height: 1.38; font-weight: 600; background: rgba(0, 0, 0, 0.52); text-shadow:
-    0 1px 3px rgba(0, 0, 0, 0.95),
-    0 0 8px rgba(0, 0, 0, 0.85); }
-
+.pvp-sub-overlay.pvp-sub-raised { bottom: 78px; }
+.pvp-sub-line { display: inline-block; padding: 2px 10px; border-radius: 4px; color: #fff; line-height: 1.38; font-weight: 600; background: rgba(0, 0, 0, 0.52); text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 8px rgba(0, 0, 0, 0.85); }
 .pvp-center-play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 14; width: 62px; height: 62px; border-radius: 999px; background: rgba(12, 16, 24, 0.72); border: 1.5px solid rgba(255, 255, 255, 0.35); color: #fff; font-size: 24px; display: flex; align-items: center; justify-content: center; padding-left: 4px; pointer-events: none; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55); }
-
 .pvp-center-badge { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 14; padding: 8px 14px; border-radius: 999px; background: rgba(12, 16, 24, 0.82); color: #fff; font-size: 13px; pointer-events: none; }
-.pvp-center-error {
-  border-radius: 10px; max-width: min(520px, 90%); line-height: 1.5; text-align: center;
-  border: 1px solid var(--danger, #e07068); background: rgba(20, 12, 14, 0.9);
-}
-
+.pvp-center-error { border-radius: 10px; max-width: min(520px, 90%); line-height: 1.5; text-align: center; border: 1px solid var(--danger, #e07068); background: rgba(20, 12, 14, 0.9); }
 .pvp-notice { position: absolute; left: 50%; top: 22px; transform: translateX(-50%); z-index: 25; max-width: 92%; padding: 6px 12px; border-radius: 999px; background: rgba(9, 13, 20, 0.86); border: 1px solid rgba(148, 163, 184, 0.3); color: var(--ui-text-bright); font-size: 12px; line-height: 1.4; text-align: center; pointer-events: none; }
 </style>
