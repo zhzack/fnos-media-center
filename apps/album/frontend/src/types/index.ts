@@ -385,6 +385,31 @@ export interface SubtitleTrack {
   name?: string;
   path: string;
   ext: string;
+  embedded?: boolean;
+}
+
+export interface SubtitleMeta {
+  status: 'external_text' | 'embedded_text' | 'embedded_bitmap_only' | 'likely_hardsub' | 'missing';
+  bitmap_count: number;
+  bitmap_zh_count: number;
+  audio_langs: string[];
+  is_chinese_audio: boolean;
+  hardsub_hint: boolean;
+  should_auto_fetch: boolean;
+  default_query: string;
+  reason: string;
+}
+
+export interface OnlineSubtitleCandidate {
+  source: string;
+  source_label: string;
+  hash_match: boolean;
+  name: string;
+  ext: string;
+  lang: string;
+  lang_label: string;
+  url: string;
+  score: number;
 }
 
 export interface ActorRemoteWork {

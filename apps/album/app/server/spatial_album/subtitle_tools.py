@@ -13,6 +13,13 @@ from media_asset import run_ffprobe_json
 
 SUB_EXTS = {".vtt", ".srt", ".ass", ".ssa"}
 _EMBEDDED_TEXT_SUB_CODECS = {"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text", "ttml"}
+_EMBEDDED_BITMAP_SUB_CODECS = {"hdmv_pgs_subtitle", "pgssub", "dvd_subtitle", "vobsub", "dvb_subtitle", "xsub"}
+_ZH_LANG_TOKENS = ("zh", "chi", "zho", "cmn", "chs", "cht", "简", "繁", "中", "国语", "粤语", "cantonese", "mandarin")
+_HARDSUB_CN_RE = re.compile(r"(?:中文字幕|中字|硬字幕|内嵌|双语|简日|繁日|简中|繁中|简英|繁英|国粤双语)", re.IGNORECASE)
+_HARDSUB_TOKEN_RE = re.compile(
+    r"(?:^|[\s._\-\[\(])(?:chs|cht|sc|tc|zh[-_]?cn|zh[-_]?tw|subbed|csub)(?:$|[\s._\-\]\)])|(?:[-_]c)(?:\.[^.]+)?$",
+    re.IGNORECASE,
+)
 
 
 def _read_text_auto(path: Path) -> str:
@@ -252,3 +259,135 @@ def render_subtitle_as_vtt(sub_path: Path, offset_sec: float = 0.0) -> str:
         out.append(body)
         out.append("")
     return "\n".join(out)
+
+
+def has_hardsub_filename_hint(video_path: Path | None, folder: Path | None = None) -> bool:
+    """Detect common Chinese hardsub / embedded-Chinese filename or folder markers."""
+    samples: list[str] = []
+    if video_path is not None:
+        samples.append(video_path.stem)
+        samples.append(video_path.name)
+    if folder is not None:
+        samples.append(folder.name)
+    for text in samples:
+        if not text:
+            continue
+        if _HARDSUB_CN_RE.search(text) or _HARDSUB_TOKEN_RE.search(text):
+            return True
+    return False
+
+
+def probe_media_subtitle_signals(video_path: Path | None) -> dict[str, Any]:
+    """Single ffprobe inspection for bitmap subtitle tracks and audio languages."""
+    if not video_path or not video_path.is_file():
+        return {"bitmap_tracks": [], "audio_langs": []}
+    data = run_ffprobe_json(
+        video_path,
+        show_format=False,
+        show_streams=False,
+        extra_args=[
+            "-show_entries",
+            "stream=index,codec_type,codec_name:stream_tags=language,title",
+        ],
+        timeout=5,
+    )
+    if not data:
+        return {"bitmap_tracks": [], "audio_langs": []}
+    bitmap_tracks: list[dict[str, Any]] = []
+    audio_langs: list[str] = []
+    for s in data.get("streams") or []:
+        ctype = str(s.get("codec_type") or "").lower()
+        codec = str(s.get("codec_name") or "").lower()
+        tags = s.get("tags") or {}
+        lang = str(tags.get("language") or "").strip().lower()
+        title = str(tags.get("title") or "").strip()
+        if ctype == "audio":
+            if lang and lang not in ("und", "unknown"):
+                audio_langs.append(lang)
+            elif title:
+                audio_langs.append(title.lower())
+        elif ctype == "subtitle" and codec in _EMBEDDED_BITMAP_SUB_CODECS:
+            bitmap_tracks.append({
+                "stream_index": int(s.get("index", 0)),
+                "codec": codec,
+                "language": lang,
+                "title": title,
+            })
+    return {"bitmap_tracks": bitmap_tracks, "audio_langs": audio_langs}
+
+
+def _is_chinese_token(val: str) -> bool:
+    low = str(val or "").lower()
+    return any(tok in low for tok in _ZH_LANG_TOKENS)
+
+
+def build_default_subtitle_query(movie: dict[str, Any] | None, video_path: Path | None = None) -> str:
+    """Construct a clean default search query without requiring manual user input."""
+    m = movie or {}
+    orig = str(m.get("original_title") or "").strip()
+    title = str(m.get("title") or "").strip()
+    year = str(m.get("year") or "").strip()
+    base = orig or title or (video_path.stem if video_path is not None else "")
+    if year and year not in base:
+        return f"{base} {year}".strip()
+    return base
+
+
+def inspect_subtitle_context(
+    folder: Path | None,
+    video_path: Path | None,
+    items: list[dict[str, Any]],
+    movie: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Classify subtitle availability across external, embedded text, bitmap PGS, and likely hardsub."""
+    m = movie or {}
+    has_external = any(not it.get("embedded") for it in items)
+    has_embedded_text = any(bool(it.get("embedded")) for it in items)
+    signals = probe_media_subtitle_signals(video_path)
+    bitmap_tracks = signals["bitmap_tracks"]
+    audio_langs = signals["audio_langs"]
+    bitmap_zh_count = sum(
+        1 for bt in bitmap_tracks if _is_chinese_token(bt.get("language", "")) or _is_chinese_token(bt.get("title", ""))
+    )
+
+    is_chinese_audio = any(_is_chinese_token(lang) for lang in audio_langs)
+    country = str(m.get("country") or "")
+    if not audio_langs and any(c in country for c in ("中国", "香港", "台湾", "华语")):
+        is_chinese_audio = True
+
+    hardsub_hint = has_hardsub_filename_hint(video_path, folder)
+    default_query = build_default_subtitle_query(m, video_path)
+
+    if has_external:
+        status = "external_text"
+        should_auto_fetch = False
+        reason = "已挂载本地外挂字幕"
+    elif has_embedded_text:
+        status = "embedded_text"
+        should_auto_fetch = False
+        reason = "已识别内封文本字幕"
+    elif hardsub_hint or is_chinese_audio:
+        status = "likely_hardsub"
+        should_auto_fetch = False
+        reason = "检测到中文音轨或内嵌中字标记，默认不自动外挂以防重影"
+    elif bitmap_tracks:
+        status = "embedded_bitmap_only"
+        should_auto_fetch = True
+        zh_note = f"（含 {bitmap_zh_count} 条中文 PGS）" if bitmap_zh_count else ""
+        reason = f"检测到 {len(bitmap_tracks)} 条内封图形字幕{zh_note}，浏览器不支持直接渲染位图，可自动匹配在线文本字幕"
+    else:
+        status = "missing"
+        should_auto_fetch = True
+        reason = "未发现本地字幕，可自动联网搜索并挂载中文字幕"
+
+    return {
+        "status": status,
+        "bitmap_count": len(bitmap_tracks),
+        "bitmap_zh_count": bitmap_zh_count,
+        "audio_langs": audio_langs,
+        "is_chinese_audio": is_chinese_audio,
+        "hardsub_hint": hardsub_hint,
+        "should_auto_fetch": should_auto_fetch,
+        "default_query": default_query,
+        "reason": reason,
+    }

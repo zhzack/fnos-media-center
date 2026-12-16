@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, Response, Streami
 from media_asset import get_or_build_video_stream, iter_live_remux_mp4
 from spatial_album.cinema.art_sync import save_movie_artwork
 from spatial_album.cinema.routes_hls import register_hls_routes
+from spatial_album.cinema.routes_subtitles import register_cinema_subtitle_routes
 from media_clients.tmdb import TmdbClient
 from spatial_album.cinema.schemas import (
     BatchScrapeReq,
@@ -30,7 +31,6 @@ from spatial_album.scraper_and_subs import (
     ScraperConfig,
     _http_download,
     apply_candidate_to_folder,
-    extract_embedded_subtitle_vtt,
     extract_year_hint,
     list_subtitles_for_dir,
     organize_jav_movie,
@@ -215,42 +215,14 @@ def register_cinema_media_routes(
         vtt = render_subtitle_as_vtt(resolved_sub, offset_sec=offset_sec)
         return PlainTextResponse(vtt, media_type="text/vtt; charset=utf-8")
 
-    @app.get("/api/v1/movies/{movie_id}/subtitles")
-    def list_movie_subtitles(movie_id: int, episode_index: int = 0) -> dict[str, Any]:
-        folder, video_path, _ = resolve_movie_folder_and_video(movie_store, movie_id, episode_index)
-        return {
-            "items": list_subtitles_for_dir(
-                folder,
-                video_path.stem,
-                video_path=video_path if video_path.is_file() else None,
-                include_embedded=True,
-            )
-        }
-
-    @app.get("/api/v1/movies/{movie_id}/subtitle")
-    def get_movie_subtitle_vtt(
-        movie_id: int,
-        path: str,
-        offset_sec: float = 0.0,
-        episode_index: int = 0,
-    ) -> PlainTextResponse:
-        folder, video_path, _ = resolve_movie_folder_and_video(movie_store, movie_id, episode_index)
-        if path.startswith("embedded:"):
-            try:
-                stream_idx = int(path.split(":", 1)[1])
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail="Invalid embedded subtitle track") from exc
-            try:
-                vtt = extract_embedded_subtitle_vtt(video_path, stream_idx, store.live_cache_dir, offset_sec=offset_sec)
-                return PlainTextResponse(vtt, media_type="text/vtt; charset=utf-8")
-            except FileNotFoundError as exc:
-                raise HTTPException(status_code=404, detail=str(exc)) from exc
-            except RuntimeError as exc:
-                raise HTTPException(status_code=500, detail=str(exc)) from exc
-        allowed = [folder]
-        if video_path.parent != folder:
-            allowed.append(video_path.parent)
-        return _render_scoped_vtt(allowed, path, offset_sec)
+    register_cinema_subtitle_routes(
+        app,
+        store=store,
+        movie_store=movie_store,
+        scraper_config=scraper_config,
+        get_visible_movie=get_visible_movie,
+        render_scoped_vtt=_render_scoped_vtt,
+    )
 
     @app.get("/api/v1/photos/{photo_id}/subtitles")
     def list_photo_subtitles(photo_id: int) -> dict[str, Any]:

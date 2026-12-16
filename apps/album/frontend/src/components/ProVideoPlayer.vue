@@ -11,6 +11,7 @@ import { formatSec } from './player/playerUtils';
 import { useHlsAttachment } from './player/useHlsAttachment';
 import { SPLIT_CHROME, usePaneControl } from '../domains/cinema/composables/usePaneControl';
 import { createStageClickController } from '../domains/cinema/composables/useStageClick';
+import { useOnlineSubtitles } from '../domains/cinema/composables/useOnlineSubtitles';
 
 const { showToast } = useToast();
 const { appSettings } = useSettings();
@@ -153,18 +154,19 @@ const mirrorH = ref(false);
 const aspectMode = ref<'default' | '16:9' | '4:3' | 'stretch'>('default');
 const notice = ref('');
 
-const isNativeFullscreen = ref(false);
-const isWebFullscreen = ref(false);
+const isNativeFullscreen = ref(false), isWebFullscreen = ref(false);
 const isAnyFullscreen = computed(() => isNativeFullscreen.value || isWebFullscreen.value);
-
-const controlsAwake = ref(true);
-const controlsHovered = ref(false);
-const isSeeking = ref(false);
+const controlsAwake = ref(true), controlsHovered = ref(false), isSeeking = ref(false);
 
 const subtitles = ref<SubtitleTrack[]>([]);
 const uploadedSubtitles = ref<(SubtitleTrack & { rawVtt: string })[]>([]);
 const selectedSubPath = ref('');
 const lastSubPath = ref('');
+const onlineSub = useOnlineSubtitles({
+  mediaKind: () => props.mediaKind, mediaId: () => props.mediaId, episodeIndex: () => props.episodeIndex ?? 0,
+  subtitles, selectedSubPath, lastSubPath,
+  onFeedback: (msg, kind) => { if (kind === 'warn' || kind === 'error') showToast(msg, kind); else flashOsd(msg); },
+});
 const subSize = ref<'sm' | 'md' | 'lg'>(restoreSubSize());
 const subtitleOffset = ref(restoreSubOffset());
 const activeCues = ref<string[]>([]);
@@ -401,10 +403,8 @@ async function addSubtitleFile(ev: Event) {
 
 async function loadSubtitles() {
   clearUploadedSubtitles();
-  subtitles.value = [];
-  selectedSubPath.value = '';
-  lastSubPath.value = '';
-  activeCues.value = [];
+  onlineSub.resetForNewMedia();
+  subtitles.value = []; selectedSubPath.value = ''; lastSubPath.value = ''; activeCues.value = [];
   if (!props.mediaKind || !props.mediaId || props.mediaId <= 0) return;
   try {
     const res = await api.getSubtitles(props.mediaKind, props.mediaId, props.episodeIndex ?? 0);
@@ -413,9 +413,8 @@ async function loadSubtitles() {
       selectedSubPath.value = subtitles.value[0].path;
       lastSubPath.value = subtitles.value[0].path;
     }
-  } catch {
-    subtitles.value = [];
-  }
+    void onlineSub.maybeAutoMatch(res.meta);
+  } catch { subtitles.value = []; }
 }
 
 function refreshAudioTracks() {
@@ -1172,19 +1171,17 @@ defineExpose({
         v-model:aspect-mode="aspectMode"
         :loop-enabled="loopEnabled"
         :auto-hide-fullscreen-controls="autoHideFullscreenControls"
-        @close="settingsOpen = false"
-        @adjust-sub-offset="adjustSubOffset"
-        @reset-sub-offset="subtitleOffset = 0"
-        @pick-sub-file="subtitleFileInput?.click()"
-        @select-audio-track="selectAudioTrack"
-        @volume-input="onVolumeInput"
-        @toggle-mute="toggleMute"
-        @rotate="rotateStep"
-        @toggle-mirror="toggleMirror"
-        @toggle-loop="toggleLoop"
-        @toggle-auto-hide="toggleAutoHideFullscreenControls"
-        @capture-frame="captureFrame"
-        @show-shortcut-help="showShortcutHelp"
+        :subtitle-meta="onlineSub.meta.value" :online-sub-auto-matching="onlineSub.autoMatching.value"
+        :online-sub-searching="onlineSub.searching.value" :online-sub-downloading-url="onlineSub.downloadingUrl.value"
+        :online-sub-results="onlineSub.results.value" :online-sub-error="onlineSub.searchError.value"
+        :online-sub-query="onlineSub.searchQuery.value" :marked-hardsub="onlineSub.isMarkedHardsub()"
+        @close="settingsOpen = false" @adjust-sub-offset="adjustSubOffset" @reset-sub-offset="subtitleOffset = 0"
+        @pick-sub-file="subtitleFileInput?.click()" @update:online-sub-query="onlineSub.searchQuery.value = $event"
+        @search-online-sub="onlineSub.runOnlineSearch($event)" @mount-online-sub="onlineSub.mountOnlineCandidate($event)"
+        @toggle-hardsub="onlineSub.toggleHardsubMark()" @select-audio-track="selectAudioTrack"
+        @volume-input="onVolumeInput" @toggle-mute="toggleMute" @rotate="rotateStep" @toggle-mirror="toggleMirror"
+        @toggle-loop="toggleLoop" @toggle-auto-hide="toggleAutoHideFullscreenControls"
+        @capture-frame="captureFrame" @show-shortcut-help="showShortcutHelp"
       />
 
       <div v-if="notice" class="pvp-notice">{{ notice }}</div>

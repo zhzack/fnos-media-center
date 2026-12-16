@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import type { SubtitleTrack } from '../../types';
+import type { OnlineSubtitleCandidate, SubtitleMeta, SubtitleTrack } from '../../types';
+import PlayerSubtitleSearch from './PlayerSubtitleSearch.vue';
 import { subtitleLabel } from './playerUtils';
 
 export type PlayerSettingsTab = 'stream' | 'audio' | 'subtitle' | 'channel' | 'hdr' | 'image' | 'more';
@@ -25,6 +26,14 @@ const props = defineProps<{
   aspectMode: 'default' | '16:9' | '4:3' | 'stretch';
   loopEnabled: boolean;
   autoHideFullscreenControls: boolean;
+  subtitleMeta?: SubtitleMeta | null;
+  onlineSubAutoMatching?: boolean;
+  onlineSubSearching?: boolean;
+  onlineSubDownloadingUrl?: string;
+  onlineSubResults?: OnlineSubtitleCandidate[];
+  onlineSubError?: string;
+  onlineSubQuery?: string;
+  markedHardsub?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -35,6 +44,10 @@ const emit = defineEmits<{
   (e: 'adjust-sub-offset', delta: number): void;
   (e: 'reset-sub-offset'): void;
   (e: 'pick-sub-file'): void;
+  (e: 'update:onlineSubQuery', val: string): void;
+  (e: 'search-online-sub', customQuery?: string): void;
+  (e: 'mount-online-sub', cand: OnlineSubtitleCandidate): void;
+  (e: 'toggle-hardsub'): void;
   (e: 'select-audio-track', idx: number): void;
   (e: 'volume-input', ev: Event): void;
   (e: 'toggle-mute'): void;
@@ -50,31 +63,19 @@ const emit = defineEmits<{
 const subtitleAdjustOpen = ref(false);
 const subtitleSearchOpen = ref(false);
 const subtitleAddOpen = ref(false);
-const subtitleQuery = ref('');
-
 const subSizeOptions = ['sm', 'md', 'lg'] as const;
 const aspectOptions = ['default', '16:9', '4:3', 'stretch'] as const;
 const settingsTabs: { id: PlayerSettingsTab; label: string }[] = [
-  { id: 'stream', label: '码流' },
-  { id: 'audio', label: '音轨' },
-  { id: 'subtitle', label: '字幕' },
-  { id: 'channel', label: '声道' },
-  { id: 'hdr', label: 'HDR/杜比' },
-  { id: 'image', label: '图像' },
-  { id: 'more', label: '更多' },
+  { id: 'stream', label: '码流' }, { id: 'audio', label: '音轨' }, { id: 'subtitle', label: '字幕' },
+  { id: 'channel', label: '声道' }, { id: 'hdr', label: 'HDR/杜比' }, { id: 'image', label: '图像' }, { id: 'more', label: '更多' },
 ];
-
-const currentTabLabel = computed(
-  () => settingsTabs.find((t) => t.id === props.tab)?.label || '设置'
-);
-
-const filteredSubtitles = computed(() => {
-  const q = subtitleQuery.value.trim().toLowerCase();
-  if (!q) return props.subtitles;
-  return props.subtitles.filter(
-    (s) => subtitleLabel(s).toLowerCase().includes(q) || s.path.toLowerCase().includes(q)
-  );
-});
+const currentTabLabel = computed(() => settingsTabs.find((t) => t.id === props.tab)?.label || '设置');
+function toggleOnlineSubSearch() {
+  subtitleSearchOpen.value = !subtitleSearchOpen.value;
+  if (subtitleSearchOpen.value && !(props.onlineSubResults?.length) && !props.onlineSubSearching) {
+    emit('search-online-sub');
+  }
+}
 </script>
 
 <template>
@@ -106,8 +107,8 @@ const filteredSubtitles = computed(() => {
         <template v-if="tab === 'subtitle'">
           <div class="pvp-sub-actions">
             <button :class="{ active: subtitleAdjustOpen }" @click="subtitleAdjustOpen = !subtitleAdjustOpen">⚙ 调整字幕</button>
-            <button :class="{ active: subtitleSearchOpen }" @click="subtitleSearchOpen = !subtitleSearchOpen">🔎 搜索字幕</button>
-            <button :class="{ active: subtitleAddOpen }" @click="subtitleAddOpen = !subtitleAddOpen">＋ 添加字幕</button>
+            <button :class="{ active: subtitleSearchOpen }" @click="toggleOnlineSubSearch">🔎 在线搜字幕</button>
+            <button :class="{ active: subtitleAddOpen }" @click="subtitleAddOpen = !subtitleAddOpen">＋ 本地导入</button>
           </div>
 
           <div v-if="subtitleAdjustOpen" class="pvp-inline-box">
@@ -131,40 +132,30 @@ const filteredSubtitles = computed(() => {
             </div>
           </div>
 
-          <div v-if="subtitleSearchOpen" class="pvp-inline-box">
-            <input
-              v-model="subtitleQuery"
-              type="text"
-              class="pvp-input"
-              placeholder="按语言 / 文件名筛选可用字幕..."
-            />
-          </div>
+          <PlayerSubtitleSearch
+            :meta="subtitleMeta ?? null" :auto-matching="Boolean(onlineSubAutoMatching)"
+            :searching="Boolean(onlineSubSearching)" :downloading-url="onlineSubDownloadingUrl || ''"
+            :results="onlineSubResults || []" :error="onlineSubError || ''"
+            :query="onlineSubQuery || ''" :marked-hardsub="Boolean(markedHardsub)" :open="subtitleSearchOpen"
+            @update:query="emit('update:onlineSubQuery', $event)" @search="emit('search-online-sub', $event)"
+            @mount="emit('mount-online-sub', $event)" @toggle-hardsub="emit('toggle-hardsub')"
+          />
 
           <div v-if="subtitleAddOpen" class="pvp-inline-box">
             <button class="pvp-upload-btn" @click="emit('pick-sub-file')">📂 选择本地 .vtt / .srt 字幕文件</button>
           </div>
 
           <div class="pvp-sub-list">
-            <button
-              class="pvp-sub-row"
-              :class="{ selected: !selectedSubPath }"
-              @click="emit('update:selectedSubPath', '')"
-            >
+            <button class="pvp-sub-row" :class="{ selected: !selectedSubPath }" @click="emit('update:selectedSubPath', '')">
               <span class="pvp-radio" :class="{ on: !selectedSubPath }"></span>
               <span>关闭字幕</span>
             </button>
-            <button
-              v-for="s in filteredSubtitles"
-              :key="s.path"
-              class="pvp-sub-row"
-              :class="{ selected: selectedSubPath === s.path }"
-              @click="emit('update:selectedSubPath', s.path)"
-            >
+            <button v-for="s in subtitles" :key="s.path" class="pvp-sub-row" :class="{ selected: selectedSubPath === s.path }" @click="emit('update:selectedSubPath', s.path)">
               <span class="pvp-radio" :class="{ on: selectedSubPath === s.path }"></span>
               <span>{{ subtitleLabel(s) }}</span>
               <span class="pvp-sub-path">{{ s.name || s.path }}</span>
             </button>
-            <div v-if="!filteredSubtitles.length" class="pvp-empty">当前目录未发现外挂字幕，可点「添加字幕」导入 .srt / .vtt</div>
+            <div v-if="!subtitles.length" class="pvp-empty">当前未挂载本地字幕，点上方「🔎 在线搜字幕」自动匹配或「＋ 本地导入」</div>
           </div>
         </template>
 

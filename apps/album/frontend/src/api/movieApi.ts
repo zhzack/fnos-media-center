@@ -7,9 +7,12 @@ import type {
   MovieDownloadItem,
   MovieLibrary,
   MovieMediaInfo,
+  OnlineSubtitleCandidate,
   ScrapeCacheStats,
   ScrapeHistoryItem,
   SearchHistoryEntry,
+  SubtitleMeta,
+  SubtitleTrack,
   WatchlistItem,
 } from '../types';
 import { apiRequest, postJson } from './http';
@@ -86,11 +89,37 @@ export const movieApi = {
   ) => postJson(`/api/v1/movies/${movieId}/progress`, payload),
 
   getSubtitles: (kind: 'movie' | 'photo', id: number, episodeIndex: number = 0) =>
-    apiRequest<{ items: { label: string; path: string; ext: string }[] }>(
+    apiRequest<{ items: SubtitleTrack[]; meta?: SubtitleMeta }>(
       kind === 'movie'
         ? `/api/v1/movies/${id}/subtitles?episode_index=${episodeIndex}`
         : `/api/v1/photos/${id}/subtitles`
     ),
+
+  searchOnlineSubtitles: (movieId: number, episodeIndex: number = 0, query: string = '') =>
+    postJson<{ items: OnlineSubtitleCandidate[]; default_query: string; meta: SubtitleMeta }>(
+      `/api/v1/movies/${movieId}/subtitles/search`,
+      { episode_index: episodeIndex, query }
+    ),
+
+  downloadOnlineSubtitle: (
+    movieId: number,
+    payload: { episode_index: number; url: string; ext?: string; lang?: string; source?: string }
+  ) =>
+    postJson<{ ok: boolean; track: SubtitleTrack; items: SubtitleTrack[] }>(
+      `/api/v1/movies/${movieId}/subtitles/download`,
+      payload
+    ),
+
+  autoMatchSubtitle: (movieId: number, episodeIndex: number = 0) =>
+    postJson<{
+      ok: boolean;
+      matched: boolean;
+      skipped_reason?: string;
+      source_label?: string;
+      track?: SubtitleTrack | null;
+      items: SubtitleTrack[];
+      meta?: SubtitleMeta;
+    }>(`/api/v1/movies/${movieId}/subtitles/auto-match`, { episode_index: episodeIndex }),
 
   getMovieCandidates: (
     movieId: number,
