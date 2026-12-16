@@ -368,8 +368,8 @@ onUnmounted(() => {
           :src="currentPhoto.video_url"
           media-kind="photo"
           :media-id="currentPhoto.photo_id"
-          :title="currentPhoto.file_name"
-          :autoplay="true"
+          :title="currentPhoto.file_name" :autoplay="true"
+          :aspect-hint="currentPhoto.width && currentPhoto.height ? currentPhoto.width / currentPhoto.height : 0"
         />
       </div>
 

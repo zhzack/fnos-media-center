@@ -378,27 +378,29 @@ function onPresetChange(ev: Event) {
 </template>
 
 <style scoped>
-.psh-root { position: relative; width: 100%; height: 100%; overflow: hidden; background: #000; }
+.psh-root { position: relative; width: 100%; height: 100%; overflow: hidden; background: transparent; }
 /* Fullscreen hands the element the whole screen; the split height would
    otherwise win and leave the wall as a strip in the middle. */
-.psh-root:fullscreen, .psh-root:-webkit-full-screen { width: 100vw !important; height: 100vh !important; }
+.psh-root:fullscreen, .psh-root:-webkit-full-screen { width: 100vw !important; height: 100vh !important; background: #000; }
 .psh-root:fullscreen .psh-cell.single, .psh-root:-webkit-full-screen .psh-cell.single { height: 100% !important; }
-.psh-root:fullscreen .psh-cell :deep(.pvp-root), .psh-root:-webkit-full-screen .psh-cell :deep(.pvp-root) { height: 100% !important; border: none; border-radius: 0; }
-.psh-root:fullscreen .psh-cell :deep(.pvp-stage), .psh-root:-webkit-full-screen .psh-cell :deep(.pvp-stage) { flex: 1 1 0 !important; height: auto !important; min-height: 0 !important; }
+.psh-root:fullscreen .psh-cell :deep(.pvp-root), .psh-root:-webkit-full-screen .psh-cell :deep(.pvp-root) { height: 100% !important; max-width: none !important; border: none; border-radius: 0; }
+.psh-root:fullscreen .psh-cell :deep(.pvp-stage), .psh-root:-webkit-full-screen .psh-cell :deep(.pvp-stage) { flex: 1 1 0 !important; height: auto !important; max-height: none !important; aspect-ratio: auto !important; min-height: 0 !important; }
 .psh-root.is-split {
   /* Panes are absolutely positioned, so the container needs a definite height:
      in split mode there is no player to give one, so anchor to the viewport. */
   height: min(68vh, 54vw);
   min-height: 260px;
+  background: #000;
 }
 .psh-cell { position: absolute; overflow: hidden; background: #000; }
-.psh-cell.single { position: static; width: 100%; height: auto; }
+.psh-cell.single { position: static; width: 100%; height: auto; background: transparent; }
 .psh-cell.active:not(.single) {
   outline: 1px solid rgba(124, 92, 255, 0.85);
   outline-offset: -1px;
 }
 .psh-root.is-split .psh-cell :deep(.pvp-root) {
   height: 100%;
+  max-width: none;
   border: none;
   border-radius: 0;
 }
@@ -407,6 +409,8 @@ function onPresetChange(ev: Event) {
   /* The page forces 100% on the stage when it goes fullscreen; in split mode the
      control bar needs its own row, otherwise the video overflows the pane. */
   height: auto !important;
+  max-height: none !important;
+  aspect-ratio: auto !important;
   min-height: 0;
 }
 .psh-cell :deep(.wall-tile) {

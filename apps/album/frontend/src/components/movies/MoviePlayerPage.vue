@@ -150,13 +150,17 @@ const streamSrc = computed(() => {
 const showStageOverlay = computed(() =>
   (!isOnline.value && Boolean(corruptFileError.value)) || (isOnline.value && (!streamSrc.value || online.isBusy.value)));
 
-/** Aspect of the film in the main pane, so the layout scorer knows how wide it
- *  wants to be instead of assuming 16:9. */
+const runtimeAspect = ref(0);
 const mainAspect = computed(() => {
+  if (runtimeAspect.value > 0) return runtimeAspect.value;
   const w = mediaInfo.value?.video?.width || mediaInfo.value?.width || 0;
   const h = mediaInfo.value?.video?.height || mediaInfo.value?.height || 0;
   return w > 0 && h > 0 ? w / h : 0;
 });
+function onVideoDimensions(w: number, h: number) {
+  runtimeAspect.value = w > 0 && h > 0 ? w / h : 0;
+}
+watch(() => [props.movie.movie_id, props.activeEpIdx], () => { runtimeAspect.value = 0; });
 
 const absoluteDirectStreamUrl = computed(() => {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
@@ -665,6 +669,8 @@ defineExpose({
             :remux-mode="playerRemuxMode"
             :remux-offset-sec="playerRemuxMode ? remuxStartSec : 0"
             :known-duration-sec="mediaInfo?.duration_sec || 0"
+            :aspect-hint="mainAspect"
+            @video-dimensions="onVideoDimensions"
             @remux-seek="onRemuxSeek"
             @media-error="onPlayerMediaError"
             @timeupdate="onPlayerTimeUpdate"
@@ -816,34 +822,12 @@ defineExpose({
     'below side';
 }
 
-.mpp-video-box { grid-area: video; background: #000; border-radius: 10px; overflow: hidden; min-width: 0; }
-
-.mpp-below-col {
-  grid-area: below;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.mpp-side-col {
-  grid-area: side;
-  min-width: 0;
-}
-.mpp-stage.theater-active .mpp-video-box {
-  border-radius: 0;
-  width: 100%;
-}
-
-.mpp-stage.theater-active :deep(.pvp-root) {
-  border-radius: 0;
-  border-left: none;
-  border-right: none;
-}
-
-.mpp-stage.theater-active :deep(.pvp-stage) {
-  height: clamp(440px, 76vh, 860px);
-}
+.mpp-video-box { grid-area: video; background: transparent; border-radius: 10px; overflow: hidden; min-width: 0; position: relative; }
+.mpp-below-col { grid-area: below; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.mpp-side-col { grid-area: side; min-width: 0; }
+.mpp-stage.theater-active .mpp-video-box { border-radius: 0; width: 100%; background: #000; --pvp-max-h: min(84vh, 920px); }
+.mpp-stage.theater-active :deep(.pvp-root) { border-radius: 0; border-left: none; border-right: none; }
+.mpp-stage.theater-active :deep(.pvp-stage) { height: auto; max-height: var(--pvp-max-h, 84vh); }
 
 .mpp-stage.theater-active .mpp-below-col {
   padding-left: 20px;
@@ -888,8 +872,8 @@ defineExpose({
 .mpp-stage:fullscreen :deep(.psh-root), .mpp-stage:-webkit-full-screen :deep(.psh-root),
 .mpp-stage:fullscreen :deep(.psh-cell.single), .mpp-stage:-webkit-full-screen :deep(.psh-cell.single) { height: 100% !important; }
 
-.mpp-stage:fullscreen :deep(.pvp-root), .mpp-stage:-webkit-full-screen :deep(.pvp-root) { height: 100% !important; }
-.mpp-stage:fullscreen :deep(.pvp-stage), .mpp-stage:-webkit-full-screen :deep(.pvp-stage) { flex: 1 1 0 !important; min-height: 0 !important; height: auto !important; }
+.mpp-stage:fullscreen :deep(.pvp-root), .mpp-stage:-webkit-full-screen :deep(.pvp-root) { height: 100% !important; max-width: none !important; }
+.mpp-stage:fullscreen :deep(.pvp-stage), .mpp-stage:-webkit-full-screen :deep(.pvp-stage) { flex: 1 1 0 !important; min-height: 0 !important; height: auto !important; max-height: none !important; aspect-ratio: auto !important; }
 .mpp-stage.stage-idle,
 .mpp-stage.stage-idle :deep(.pvp-stage),
 .mpp-stage.stage-idle :deep(.pvp-video) {
@@ -958,7 +942,6 @@ defineExpose({
 }
 .mpp-dd-item:hover { background: var(--bg-hover); }
 .mpp-dd-item.active { background: var(--brand-surface); border-color: var(--brand); color: var(--brand); }
-.mpp-video-box { position: relative; }
 .mpp-outro-overlay { position: absolute; right: 18px; bottom: 72px; z-index: 30; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: var(--radius-md); background: var(--bg-raised); border: 1px solid var(--brand); box-shadow: var(--shadow-2); font-size: 13px; color: var(--fg-default); }
 .mpp-skip-btn { border-color: var(--brand) !important; background: var(--brand-surface) !important; color: var(--brand) !important; }
 </style>

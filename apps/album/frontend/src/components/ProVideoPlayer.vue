@@ -8,6 +8,7 @@ import PlayerContextMenu from './player/PlayerContextMenu.vue';
 import PlayerControlBar from './player/PlayerControlBar.vue';
 import PlayerSettingsPanel, { type PlayerSettingsTab } from './player/PlayerSettingsPanel.vue';
 import { formatSec } from './player/playerUtils';
+import { resolveStageAspect } from './player/stageAspect';
 import { useHlsAttachment } from './player/useHlsAttachment';
 import { SPLIT_CHROME, usePaneControl } from '../domains/cinema/composables/usePaneControl';
 import { createStageClickController } from '../domains/cinema/composables/useStageClick';
@@ -45,6 +46,8 @@ const props = withDefaults(
     paneId?: string;
     /** Another pane is soloed over the wall: keep playing, make no sound. */
     silent?: boolean;
+    /** Optional initial aspect ratio (width / height) before video metadata loads. */
+    aspectHint?: number;
   }>(),
   {
     episodeIndex: 0,
@@ -63,6 +66,7 @@ const props = withDefaults(
     pageActions: true,
     paneId: '',
     silent: false,
+    aspectHint: 0,
   }
 );
 
@@ -77,6 +81,7 @@ const emit = defineEmits<{
   (e: 'remux-seek', targetSec: number): void;
   (e: 'media-error', code: number, message: string): void;
   (e: 'request-solo'): void;
+  (e: 'video-dimensions', width: number, height: number): void;
 }>();
 
 const rootRef = ref<HTMLDivElement | null>(null);
@@ -222,6 +227,19 @@ const controlsVisible = computed(() => {
   // and any pointer movement brings the bar back.
   return controlsAwake.value;
 });
+
+const stageAspect = computed(() =>
+  resolveStageAspect({
+    videoWidth: videoInfo.value.width,
+    videoHeight: videoInfo.value.height,
+    hintAspect: props.aspectHint,
+    aspectMode: aspectMode.value,
+    rotationDeg: rotationDeg.value,
+  })
+);
+const rootAspectStyle = computed(() =>
+  isAnyFullscreen.value ? undefined : ({ '--pvp-aspect': String(stageAspect.value) } as Record<string, string>)
+);
 
 const videoStyle = computed(() => {
   const transforms: string[] = [];
@@ -444,10 +462,10 @@ function selectAudioTrack(index: number) {
 
 function refreshVideoInfo() {
   const v = videoRef.value;
-  videoInfo.value = {
-    width: v?.videoWidth || 0,
-    height: v?.videoHeight || 0,
-  };
+  const w = v?.videoWidth || 0;
+  const h = v?.videoHeight || 0;
+  videoInfo.value = { width: w, height: h };
+  if (w > 0 && h > 0) emit('video-dimensions', w, h);
 }
 
 function updateBuffered() {
@@ -959,6 +977,7 @@ watch(
     didInitialSeek = false;
     isPlaying.value = false;
     isBuffering.value = false;
+    videoInfo.value = { width: 0, height: 0 };
     mediaErrorText.value = '';
     currentTime.value = 0;
     duration.value = 0;
@@ -1060,6 +1079,7 @@ defineExpose({
       'pvp-floating-fs': floatingControls,
       'pvp-cursor-hidden': floatingControls && !controlsVisible,
     }"
+    :style="rootAspectStyle"
     tabindex="0"
     @pointermove.passive="onPointerActivity"
     @contextmenu.capture.prevent="openContextMenu"
@@ -1077,6 +1097,7 @@ defineExpose({
         class="pvp-video"
         :style="videoStyle"
         @loadedmetadata="onLoadedMetadata"
+        @resize="refreshVideoInfo"
         @timeupdate="onTimeUpdate"
         @progress="updateBuffered"
         @play="onPlay"
@@ -1226,42 +1247,12 @@ defineExpose({
 </template>
 
 <style scoped>
-.pvp-root {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  background: #000;
-  border-radius: 10px;
-  overflow: hidden;
-  border: 1px solid var(--ui-border);
-  isolation: isolate;
-  outline: none;
-  user-select: none;
-}
-
-.pvp-root.pvp-fullscreen { height: 100%; border: none; border-radius: 0; }
+.pvp-root { position: relative; display: flex; flex-direction: column; width: 100%; max-width: max(480px, calc(var(--pvp-max-h, 76vh) * var(--pvp-aspect, 1.7778))); margin: 0 auto; background: #000; border-radius: 10px; overflow: hidden; border: 1px solid var(--ui-border); isolation: isolate; outline: none; user-select: none; }
+.pvp-root.pvp-fullscreen { max-width: none; height: 100%; border: none; border-radius: 0; }
 .pvp-root.pvp-cursor-hidden, .pvp-root.pvp-cursor-hidden .pvp-stage, .pvp-root.pvp-cursor-hidden .pvp-video { cursor: none !important; }
-.pvp-root.pvp-web-fullscreen { position: fixed; inset: 0; z-index: 9999; width: 100vw; height: 100vh; }
-
-.pvp-stage {
-  position: relative;
-  width: 100%;
-  height: min(68vh, 54vw);
-  min-height: 240px;
-  background: #000;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-
-.pvp-root.pvp-fullscreen .pvp-stage {
-  flex: 1;
-  min-height: 0;
-  height: auto;
-}
+.pvp-root.pvp-web-fullscreen { position: fixed; inset: 0; z-index: 9999; width: 100vw; height: 100vh; max-width: none; }
+.pvp-stage { position: relative; width: 100%; height: auto; aspect-ratio: var(--pvp-aspect, 16 / 9); max-height: var(--pvp-max-h, 76vh); min-height: 220px; background: #000; overflow: hidden; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.pvp-root.pvp-fullscreen .pvp-stage { flex: 1; min-height: 0; height: auto; max-height: none; aspect-ratio: auto; }
 
 .pvp-video { width: 100%; height: 100%; display: block; position: relative; z-index: 1; transition: transform 0.2s ease; }
 
