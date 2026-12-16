@@ -51,23 +51,22 @@ function fillCurrentTitle() {
   emit('update:year', props.target.year || '');
 }
 
-function confidenceLabel(conf?: string) {
-  if (conf === 'high') return { text: '高匹配', color: 'var(--success)' };
-  if (conf === 'medium') return { text: '中匹配', color: 'var(--warning)' };
-  if (conf === 'low') return { text: '低匹配', color: 'var(--danger)' };
+function confidenceMeta(conf?: string) {
+  if (conf === 'high') return { text: '高匹配', cls: 'mmm-conf-high' };
+  if (conf === 'medium') return { text: '中匹配', cls: 'mmm-conf-mid' };
+  if (conf === 'low') return { text: '低匹配', cls: 'mmm-conf-low' };
   return null;
 }
 </script>
 
 <template>
   <div v-if="visible && target" class="modal-backdrop" @click.self="emit('close')">
-    <div class="modal-box" style="max-width: 860px; width: 94vw; max-height: 90vh; display: flex; flex-direction: column; gap: 12px;">
+    <div class="modal-box mmm-box">
       <div class="modal-header">
         <span>🔍 手动网络匹配 · {{ target.title }}</span>
-        <div style="display: flex; align-items: center; gap: 10px;">
+        <div class="mmm-header-right">
           <label
-            class="chk-lbl"
-            style="font-size: 12px; color: var(--ui-text-soft);"
+            class="chk-lbl mmm-client-chk"
             title="开启后直接通过你当前浏览器的网络/代理请求 TMDB、Bangumi、TVMaze、Jikan 并上传海报到 NAS，绕过服务器代理（豆瓣/iTunes/JAV 因浏览器跨域限制仍自动走服务端）"
           >
             <input
@@ -82,10 +81,7 @@ function confidenceLabel(conf?: string) {
       </div>
 
       <div class="toolbar">
-        <select
-          :value="source"
-          @change="emit('update:source', ($event.target as HTMLSelectElement).value)"
-        >
+        <select :value="source" @change="emit('update:source', ($event.target as HTMLSelectElement).value)">
           <option value="auto">
             {{ hideJav ? '🌐 智能全源 (TMDB + Bangumi + TVMaze + 豆瓣 + iTunes)' : '🌐 智能全源 (TMDB + Bangumi + TVMaze + 豆瓣 + iTunes + JAV)' }}
           </option>
@@ -100,16 +96,16 @@ function confidenceLabel(conf?: string) {
         <input
           :value="query"
           type="text"
+          class="mmm-query-in"
           :placeholder="hideJav ? '确认或修改片名、剧集名或原名后点击搜索...' : '确认或修改片名、原名或番号后点击搜索...'"
-          style="flex: 1; min-width: 220px;"
           @input="emit('update:query', ($event.target as HTMLInputElement).value)"
           @keyup.enter="emit('search', false)"
         />
         <input
           :value="year"
           type="text"
+          class="mmm-year-in"
           placeholder="年份 (可选)"
-          style="max-width: 96px;"
           @input="emit('update:year', ($event.target as HTMLInputElement).value)"
           @keyup.enter="emit('search', false)"
         />
@@ -127,9 +123,9 @@ function confidenceLabel(conf?: string) {
         </button>
       </div>
 
-      <div style="font-size: 12px; color: var(--muted); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
-        <span style="word-break: break-all;">当前路径：{{ target.folder_path }}</span>
-        <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+      <div class="mmm-meta-bar">
+        <span class="mmm-path">当前路径：{{ target.folder_path }}</span>
+        <div class="mmm-meta-actions">
           <button
             v-if="rawSourceHint && rawSourceHint !== query"
             class="btn-sm"
@@ -138,102 +134,68 @@ function confidenceLabel(conf?: string) {
           >
             📂 填原文件名
           </button>
-          <button
-            v-if="target.title && target.title !== query"
-            class="btn-sm"
-            title="填入当前片名"
-            @click="fillCurrentTitle"
-          >
+          <button v-if="target.title && target.title !== query" class="btn-sm" title="填入当前片名" @click="fillCurrentTitle">
             🎬 填当前片名
           </button>
-          <span v-if="viaClient" class="tag" style="color: var(--success);">🌐 本机浏览器网络直连</span>
-          <span v-else-if="fromCache" class="tag" style="color: var(--brand);">💾 命中数据库缓存</span>
-          <span v-if="target.has_nfo" style="color: var(--warning);">重新应用后自动清理旧 NFO/旧海报</span>
+          <span v-if="viaClient" class="tag mmm-ok">🌐 本机浏览器网络直连</span>
+          <span v-else-if="fromCache" class="tag mmm-brand">💾 命中数据库缓存</span>
+          <span v-if="target.has_nfo" class="mmm-warn">重新应用后自动清理旧 NFO/旧海报</span>
         </div>
       </div>
 
-      <!-- 统一数据库搜刮历史（零网络开销一键复用） -->
-      <div
-        v-if="history && history.length"
-        style="background: var(--bg-sunken); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;"
-      >
-        <div style="font-size: 12px; color: var(--ui-text-soft); display: flex; justify-content: space-between; align-items: center;">
+      <div v-if="history && history.length" class="mmm-history-box">
+        <div class="mmm-history-head">
           <span>🗂️ 搜刮历史与本地数据库缓存（点一下直接载入，无需重复联网）</span>
-          <span style="color: var(--muted);">{{ history.length }} 条</span>
+          <span class="mmm-muted">{{ history.length }} 条</span>
         </div>
-        <div style="display: flex; gap: 6px; flex-wrap: wrap; max-height: 76px; overflow-y: auto;">
+        <div class="mmm-history-list">
           <button
             v-for="h in history.slice(0, 12)"
             :key="h.history_id"
-            class="btn-sm"
-            style="font-size: 11.5px; padding: 3px 8px;"
+            class="btn-sm mmm-hist-btn"
             :title="`关键词: ${h.query} · 命中 ${h.candidate_count} 项 (${h.created_at})`"
             @click="emit('load-history', h)"
           >
             <span>{{ h.action === 'apply' || h.action === 'auto_scrape' ? '✅' : '🕘' }}</span>
             <span>{{ h.matched_title || h.query }}</span>
-            <span v-if="h.year" style="opacity: 0.7;">({{ h.year }})</span>
-            <span v-if="h.candidates?.length" style="opacity: 0.65;">· {{ h.candidates.length }}</span>
+            <span v-if="h.year" class="mmm-dim">({{ h.year }})</span>
+            <span v-if="h.candidates?.length" class="mmm-dim">· {{ h.candidates.length }}</span>
           </button>
         </div>
       </div>
 
-      <div style="display: flex; flex-direction: column; gap: 10px; overflow-y: auto; max-height: 54vh; padding-right: 4px;">
-        <div v-if="loading" style="text-align: center; padding: 30px; color: var(--muted);">
-          ⏳ 正在向网络媒体库查询匹配结果（结果将自动存入数据库缓存）...
-        </div>
-        <div v-else-if="!hasSearched && !candidates.length" style="text-align: center; padding: 32px 18px; color: var(--muted); border: 1px dashed var(--border); border-radius: 10px;">
-          <div style="font-size: 14px; color: var(--ui-text-soft); margin-bottom: 6px;">
-            ✋ 已默认暂停自动搜索，请先检查上方片名、年份或数据源
-          </div>
-          <div style="font-size: 12px; line-height: 1.6;">
+      <div class="mmm-results">
+        <div v-if="loading" class="mmm-empty">⏳ 正在向网络媒体库查询匹配结果（结果将自动存入数据库缓存）...</div>
+        <div v-else-if="!hasSearched && !candidates.length" class="mmm-empty mmm-empty-dashed">
+          <div class="mmm-empty-title">✋ 已默认暂停自动搜索，请先检查上方片名、年份或数据源</div>
+          <div class="mmm-empty-sub">
             确认无误后点击 <strong>「🔎 搜索候选」</strong>（按 Enter 也可搜索），或直接点击上方历史缓存记录瞬间复用。
           </div>
         </div>
-        <div v-else-if="!candidates.length" style="text-align: center; padding: 30px; color: var(--muted);">
+        <div v-else-if="!candidates.length" class="mmm-empty">
           未找到匹配候选，请尝试删减文件名中的分辨率/字幕组标签，仅保留片名或番号重新搜索。
         </div>
         <div
           v-for="cand in candidates"
           :key="`${cand.source}-${cand.source_id}-${cand.media_type}`"
-          class="row-card"
-          style="align-items: flex-start; gap: 14px;"
+          class="row-card mmm-cand-row"
         >
-          <img
-            v-if="cand.poster_url"
-            :src="cand.poster_url"
-            style="width: 72px; aspect-ratio: 2/3; object-fit: cover; border-radius: 6px; flex-shrink: 0; background: var(--ui-bg-deep);"
-          />
-          <div style="flex: 1; display: flex; flex-direction: column; gap: 4px;">
-            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-              <strong style="color: var(--ui-text-bright); font-size: 15px;">{{ cand.title }}</strong>
+          <img v-if="cand.poster_url" :src="cand.poster_url" class="mmm-cand-poster" />
+          <div class="mmm-cand-body">
+            <div class="mmm-cand-head">
+              <strong class="mmm-cand-title">{{ cand.title }}</strong>
               <span v-if="cand.year" class="tag">{{ cand.year }}</span>
               <span class="tag art">{{ cand.source.toUpperCase() }} · {{ cand.media_type }}</span>
-              <span
-                v-if="confidenceLabel(cand.match_confidence)"
-                class="tag"
-                :style="{ color: confidenceLabel(cand.match_confidence)!.color }"
-              >
-                {{ confidenceLabel(cand.match_confidence)!.text }}
+              <span v-if="confidenceMeta(cand.match_confidence)" :class="['tag', confidenceMeta(cand.match_confidence)!.cls]">
+                {{ confidenceMeta(cand.match_confidence)!.text }}
               </span>
-              <span v-if="cand.rating > 0" class="tag" style="color: var(--ui-warn);">★ {{ cand.rating }}</span>
+              <span v-if="cand.rating > 0" class="tag mmm-warn">★ {{ cand.rating }}</span>
             </div>
-            <div v-if="cand.original_title && cand.original_title !== cand.title" style="font-size: 12px; color: var(--muted);">
-              {{ cand.original_title }}
-            </div>
-            <div v-if="cand.actors && cand.actors.length" style="font-size: 12px; color: var(--ui-text-soft);">
-              演员：{{ cand.actors.slice(0, 5).join(' / ') }}
-            </div>
-            <p v-if="cand.overview" style="margin: 2px 0 0; font-size: 12px; color: var(--ui-muted); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;">
-              {{ cand.overview }}
-            </p>
+            <div v-if="cand.original_title && cand.original_title !== cand.title" class="mmm-cand-sub">{{ cand.original_title }}</div>
+            <div v-if="cand.actors && cand.actors.length" class="mmm-cand-actors">演员：{{ cand.actors.slice(0, 5).join(' / ') }}</div>
+            <p v-if="cand.overview" class="mmm-cand-plot">{{ cand.overview }}</p>
           </div>
-          <button
-            class="primary btn-sm"
-            style="flex-shrink: 0;"
-            :disabled="applying"
-            @click="emit('apply', cand)"
-          >
+          <button class="primary btn-sm mmm-apply-btn" :disabled="applying" @click="emit('apply', cand)">
             {{ applying ? '写入中...' : '✅ 应用匹配' }}
           </button>
         </div>
@@ -241,3 +203,38 @@ function confidenceLabel(conf?: string) {
     </div>
   </div>
 </template>
+
+<style scoped>
+.mmm-box { max-width: 860px; width: 94vw; max-height: 90vh; display: flex; flex-direction: column; gap: 12px; }
+.mmm-header-right { display: flex; align-items: center; gap: 10px; }
+.mmm-client-chk { font-size: 12px; color: var(--fg-muted); }
+.mmm-query-in { flex: 1; min-width: 220px; }
+.mmm-year-in { max-width: 96px; }
+.mmm-meta-bar { font-size: 12px; color: var(--fg-muted); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.mmm-path { word-break: break-all; }
+.mmm-meta-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.mmm-ok, .mmm-conf-high { color: var(--success); }
+.mmm-brand { color: var(--brand); }
+.mmm-warn, .mmm-conf-mid { color: var(--warning); }
+.mmm-conf-low { color: var(--danger); }
+.mmm-muted { color: var(--fg-muted); }
+.mmm-dim { opacity: 0.7; }
+.mmm-history-box { background: var(--bg-sunken); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.mmm-history-head { font-size: 12px; color: var(--fg-default); display: flex; justify-content: space-between; align-items: center; }
+.mmm-history-list { display: flex; gap: 6px; flex-wrap: wrap; max-height: 76px; overflow-y: auto; }
+.mmm-hist-btn { font-size: 11.5px; padding: 3px 8px; }
+.mmm-results { display: flex; flex-direction: column; gap: 10px; overflow-y: auto; max-height: 54vh; padding-right: 4px; }
+.mmm-empty { text-align: center; padding: 30px; color: var(--fg-muted); }
+.mmm-empty-dashed { padding: 32px 18px; border: 1px dashed var(--border-subtle); border-radius: 10px; }
+.mmm-empty-title { font-size: 14px; color: var(--fg-default); margin-bottom: 6px; }
+.mmm-empty-sub { font-size: 12px; line-height: 1.6; }
+.mmm-cand-row { align-items: flex-start; gap: 14px; }
+.mmm-cand-poster { width: 72px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 6px; flex-shrink: 0; background: var(--bg-sunken); }
+.mmm-cand-body { flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.mmm-cand-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mmm-cand-title { color: var(--fg-default); font-size: 15px; }
+.mmm-cand-sub { font-size: 12px; color: var(--fg-muted); }
+.mmm-cand-actors { font-size: 12px; color: var(--fg-default); }
+.mmm-cand-plot { margin: 2px 0 0; font-size: 12px; color: var(--fg-muted); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.mmm-apply-btn { flex-shrink: 0; }
+</style>

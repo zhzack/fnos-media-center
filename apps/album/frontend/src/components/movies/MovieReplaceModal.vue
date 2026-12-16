@@ -29,7 +29,6 @@ const hasSearched = ref(false);
 const results = ref<any[]>([]);
 const selectedIndices = ref<Set<number>>(new Set());
 
-// 多源竞速与低速切换策略
 const concurrency = ref(2);
 const minSpeedKbps = ref(150);
 const stallTimeoutSec = ref(90);
@@ -87,7 +86,6 @@ async function handleSearch() {
     });
     if (!res.success) throw new Error(res.error || '全网检索失败');
     results.value = res.results || [];
-    // 自动预选前 concurrency 条健康种源，用户也可自由增删勾选
     const init = new Set<number>();
     for (let i = 0; i < Math.min(concurrency.value, results.value.length); i += 1) {
       init.add(i);
@@ -109,16 +107,13 @@ async function handleStartRace() {
   const chosenIdx = Array.from(selectedIndices.value).sort((a, b) => a - b);
   let ordered: any[] = [];
   if (chosenIdx.length > 0) {
-    // 勾选的片源优先竞速，未勾选的其余结果自动排入低速备用故障切换队列
     ordered = [
       ...chosenIdx.map((i) => results.value[i]).filter(Boolean),
       ...results.value.filter((_, i) => !selectedIndices.value.has(i)),
     ];
   } else {
     const best = pickBestTorrent(results.value, { preferChinese: preferChinese.value, preferRes: resFilter.value });
-    ordered = best
-      ? [best.item, ...results.value.filter((x) => x !== best.item)]
-      : [...results.value];
+    ordered = best ? [best.item, ...results.value.filter((x) => x !== best.item)] : [...results.value];
   }
 
   starting.value = true;
@@ -155,36 +150,27 @@ async function handleStartRace() {
 
 <template>
   <div v-if="visible && movie" class="modal-backdrop" @click.self="emit('close')">
-    <div
-      class="modal-box"
-      style="max-width: 900px; width: 95vw; max-height: 90vh; display: flex; flex-direction: column; gap: 12px;"
-    >
+    <div class="modal-box mrm-box">
       <div class="modal-header">
         <span>🔄 网络换源洗版 · {{ movie.title }}</span>
         <button class="modal-close" @click="emit('close')">✕</button>
       </div>
 
-      <!-- 当前本地资源信息 -->
-      <div
-        style="background: var(--bg-sunken); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 10px 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;"
-      >
-        <div style="display: flex; flex-direction: column; gap: 3px; min-width: 0;">
-          <div style="font-size: 13px; color: var(--ui-text-bright);">
-            当前本地文件：<strong>{{ movie.videos?.[0]?.name || movie.folder_path }}</strong>
-          </div>
-          <div style="font-size: 12px; color: var(--muted);">
+      <div class="mrm-local-box">
+        <div class="mrm-local-col">
+          <div class="mrm-local-title">当前本地文件：<strong>{{ movie.videos?.[0]?.name || movie.folder_path }}</strong></div>
+          <div class="mrm-muted">
             规格：{{ currentSpecs }} · 替换时原文件自动安全移入 <code>replaced_backup/</code>，保留海报、NFO、喜欢与观影记录
           </div>
         </div>
       </div>
 
-      <!-- 搜索条 -->
-      <div class="toolbar" style="margin: 0;">
+      <div class="toolbar mrm-searchbar">
         <input
           v-model="searchQuery"
           type="text"
+          class="mrm-query"
           placeholder="输入片名或英文原名搜索高质量网络片源..."
-          style="flex: 1; min-width: 220px;"
           @keyup.enter="handleSearch"
         />
         <select v-model="resFilter">
@@ -192,83 +178,62 @@ async function handleStartRace() {
           <option value="4k">仅 4K / 2160p</option>
           <option value="1080p">仅 1080p</option>
         </select>
-        <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 12px; cursor: pointer;">
-          <input v-model="preferChinese" type="checkbox" /> 优先中字
-        </label>
+        <label class="mrm-inline-chk"><input v-model="preferChinese" type="checkbox" /> 优先中字</label>
         <button class="primary btn-sm" :disabled="searching" @click="handleSearch">
           {{ searching ? '⏳ 检索中...' : '🔎 搜索网络片源' }}
         </button>
       </div>
 
-      <!-- 多源竞速 & 低速自动切换配置条 -->
-      <div
-        style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 10px; background: var(--bg-sunken); border: 1px solid var(--border-subtle); font-size: 12px;"
-      >
-        <label style="display: inline-flex; align-items: center; gap: 4px;">
+      <div class="mrm-strategy">
+        <label class="mrm-opt">
           <span>🏁 同时竞速任务:</span>
-          <select v-model.number="concurrency" style="padding: 3px 6px;">
+          <select v-model.number="concurrency" class="mrm-sel">
             <option :value="1">1 源（单源 + 低速换源）</option>
             <option :value="2">2 源并发竞速（推荐）</option>
             <option :value="3">3 源并发竞速</option>
           </select>
         </label>
-        <label style="display: inline-flex; align-items: center; gap: 4px;">
+        <label class="mrm-opt">
           <span>⚡ 低速自动切换阈值:</span>
-          <select v-model.number="minSpeedKbps" style="padding: 3px 6px;">
+          <select v-model.number="minSpeedKbps" class="mrm-sel">
             <option :value="80">&lt; 80 KB/s</option>
             <option :value="150">&lt; 150 KB/s (推荐)</option>
             <option :value="500">&lt; 500 KB/s</option>
             <option :value="1024">&lt; 1 MB/s</option>
           </select>
         </label>
-        <label style="display: inline-flex; align-items: center; gap: 4px;">
+        <label class="mrm-opt">
           <span>🔄 替换时机:</span>
-          <select v-model="replaceMode" style="padding: 3px 6px;">
+          <select v-model="replaceMode" class="mrm-sel">
             <option value="manual">完成后手动确认替换 (最安全)</option>
             <option value="auto">首源完成后自动备份旧片并替换</option>
           </select>
         </label>
-        <label style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
-          <input v-model="autoCancelOthers" type="checkbox" /> 首源完成后自动删除其余慢速任务
-        </label>
+        <label class="mrm-inline-chk"><input v-model="autoCancelOthers" type="checkbox" /> 首源完成后自动删除其余慢速任务</label>
       </div>
 
-      <!-- 搜索结果列表 -->
-      <div style="display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 44vh; padding-right: 4px;">
-        <div v-if="searching" style="text-align: center; padding: 32px; color: var(--muted);">
-          ⏳ 正在通过 Media Hub 检索高质量磁力与种子片源...
-        </div>
-        <div
-          v-else-if="!hasSearched"
-          style="text-align: center; padding: 32px; color: var(--muted); border: 1px dashed var(--border); border-radius: 10px;"
-        >
+      <div class="mrm-results">
+        <div v-if="searching" class="mrm-empty">⏳ 正在通过 Media Hub 检索高质量磁力与种子片源...</div>
+        <div v-else-if="!hasSearched" class="mrm-empty mrm-empty-dashed">
           点击上方 <strong>「🔎 搜索网络片源」</strong> 查找 4K / HDR / 高码率版本，勾选多个片源同时竞速下载，下载完成后一键安全替换当前本地文件。
         </div>
-        <div v-else-if="!results.length" style="text-align: center; padding: 32px; color: var(--muted);">
+        <div v-else-if="!results.length" class="mrm-empty">
           暂未搜到可用片源，可尝试缩短关键词、改用英文原名或取消分辨率限制后重试。
         </div>
         <div
           v-for="(item, idx) in results"
           :key="item.hash || item.magnet || idx"
-          class="row-card"
-          style="gap: 10px; cursor: pointer;"
-          :style="selectedIndices.has(idx) ? 'border-color: var(--brand); background: var(--brand-surface);' : ''"
+          class="row-card mrm-row"
+          :class="{ 'mrm-selected': selectedIndices.has(idx) }"
           @click="toggleSelect(idx)"
         >
-          <input
-            type="checkbox"
-            :checked="selectedIndices.has(idx)"
-            @click.stop
-            @change="toggleSelect(idx)"
-          />
-          <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px;">
-            <div style="font-size: 13px; color: var(--ui-text-bright); font-weight: 600; word-break: break-all;">
-              {{ item.title }}
-            </div>
-            <div style="display: flex; gap: 6px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted);">
+          <input type="checkbox" :checked="selectedIndices.has(idx)" @click.stop @change="toggleSelect(idx)" />
+          <div class="mrm-row-body">
+            <div class="mrm-row-title">{{ item.title }}</div>
+            <div class="mrm-row-tags">
               <span v-if="item.resolution" class="tag art">{{ item.resolution }}</span>
               <span v-if="item.size" class="tag">💾 {{ item.size }}</span>
-              <span v-if="item.seeders > 0" class="tag" style="color: var(--success);">🌱 {{ item.seeders }} 做种</span>
+              <span v-if="item.seeders > 0" class="tag mrm-seeder">🌱 {{ item.seeders }} 做种</span>
               <span v-if="item.source" class="tag">{{ item.source }}</span>
               <span v-for="tg in (item.tags || []).slice(0, 4)" :key="tg" class="tag">{{ tg }}</span>
             </div>
@@ -276,18 +241,13 @@ async function handleStartRace() {
         </div>
       </div>
 
-      <!-- 底部确认操作栏 -->
-      <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; border-top: 1px solid var(--border); padding-top: 10px;">
-        <span style="font-size: 12px; color: var(--muted);">
+      <div class="mrm-footer">
+        <span class="mrm-muted">
           已勾选 {{ selectedIndices.size }} 条优先源 · 其余 {{ Math.max(0, results.length - selectedIndices.size) }} 条自动作为低速备用切换队列
         </span>
-        <div style="display: flex; gap: 8px;">
+        <div class="mrm-footer-btns">
           <button class="btn-sm" @click="emit('close')">取消</button>
-          <button
-            class="primary btn-sm"
-            :disabled="starting || !results.length"
-            @click="handleStartRace"
-          >
+          <button class="primary btn-sm" :disabled="starting || !results.length" @click="handleStartRace">
             {{ starting ? '⏳ 正在推入 Aria2...' : `🏁 启动多源竞速洗版 (${Math.min(concurrency, Math.max(1, selectedIndices.size || results.length))} 源并发)` }}
           </button>
         </div>
@@ -295,3 +255,28 @@ async function handleStartRace() {
     </div>
   </div>
 </template>
+
+<style scoped>
+.mrm-box { max-width: 900px; width: 95vw; max-height: 90vh; display: flex; flex-direction: column; gap: 12px; }
+.mrm-local-box { background: var(--bg-sunken); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 10px 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.mrm-local-col { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.mrm-local-title { font-size: 13px; color: var(--fg-default); }
+.mrm-muted { font-size: 12px; color: var(--fg-muted); }
+.mrm-searchbar { margin: 0; }
+.mrm-query { flex: 1; min-width: 220px; }
+.mrm-inline-chk { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; cursor: pointer; }
+.mrm-strategy { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 10px; background: var(--bg-sunken); border: 1px solid var(--border-subtle); font-size: 12px; }
+.mrm-opt { display: inline-flex; align-items: center; gap: 4px; }
+.mrm-sel { padding: 3px 6px; }
+.mrm-results { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 44vh; padding-right: 4px; }
+.mrm-empty { text-align: center; padding: 32px; color: var(--fg-muted); }
+.mrm-empty-dashed { border: 1px dashed var(--border-subtle); border-radius: 10px; }
+.mrm-row { gap: 10px; cursor: pointer; }
+.mrm-selected { border-color: var(--brand); background: var(--brand-surface); }
+.mrm-row-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.mrm-row-title { font-size: 13px; color: var(--fg-default); font-weight: 600; word-break: break-all; }
+.mrm-row-tags { display: flex; gap: 6px; flex-wrap: wrap; font-size: 11.5px; color: var(--fg-muted); }
+.mrm-seeder { color: var(--success); }
+.mrm-footer { display: flex; justify-content: space-between; align-items: center; gap: 10px; border-top: 1px solid var(--border-subtle); padding-top: 10px; }
+.mrm-footer-btns { display: flex; gap: 8px; }
+</style>
